@@ -123,6 +123,56 @@ describe("FlowchartToolComponent", () => {
     expect(content.selection).toEqual([rectId]);
   });
 
+  it("moves a dragged shape in the model once, when the drag ends", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    const node = nodeElt(container, rectId);
+    const moves: unknown[] = [];
+    const origMoveNodes = content.moveNodes;
+    const spy = jest.spyOn(content, "moveNodes").mockImplementation(m => { moves.push(m); origMoveNodes(m); });
+
+    act(() => {
+      fireEvent.mouseDown(node, { button: 0, view: window, clientX: 20, clientY: 30 });
+      fireEvent.mouseMove(window, { view: window, clientX: 40, clientY: 50 });
+      fireEvent.mouseMove(window, { view: window, clientX: 60, clientY: 80 });
+    });
+    // Nothing reaches the model while the drag is under way, but the shape follows the pointer.
+    expect(moves).toHaveLength(0);
+    expect([content.getNode(rectId)!.x, content.getNode(rectId)!.y]).toEqual([10, 20]);
+    const [, x, y] = nodeElt(container, rectId).style.transform.match(/translate\((.+)px,(.+)px\)/)!.map(Number);
+    expect([x, y]).not.toEqual([10, 20]);
+
+    act(() => { fireEvent.mouseUp(window, { view: window, clientX: 60, clientY: 80 }); });
+    // Then the position it was dropped at arrives in a single moveNodes call.
+    expect(moves).toEqual([[{ id: rectId, x, y }]]);
+    expect([content.getNode(rectId)!.x, content.getNode(rectId)!.y]).toEqual([x, y]);
+    expect(nodeElt(container, rectId).style.transform).toBe(`translate(${x}px,${y}px)`);
+    spy.mockRestore();
+  });
+
+  it("moves all the selected shapes together in one moveNodes call", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.setSelectedIds([rectId, diamondId]); });
+    const spy = jest.spyOn(content, "moveNodes");
+
+    act(() => {
+      fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+      fireEvent.mouseMove(window, { view: window, clientX: 60, clientY: 80 });
+      fireEvent.mouseUp(window, { view: window, clientX: 60, clientY: 80 });
+    });
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    const [moves] = spy.mock.calls[0];
+    expect(moves.map(m => m.id).sort()).toEqual([rectId, diamondId].sort());
+    // Both shapes moved by the same amount.
+    const rect = content.getNode(rectId)!;
+    const diamond = content.getNode(diamondId)!;
+    expect([rect.x - 10, rect.y - 20]).toEqual([diamond.x - 200, diamond.y - 20]);
+    expect(rect.x).not.toBe(10);
+    spy.mockRestore();
+  });
+
   describe("delete keys", () => {
     const canvas = (container: HTMLElement) =>
       container.querySelector(".flowchart-canvas") as HTMLElement;
