@@ -79,6 +79,14 @@ describe("FlowchartContent", () => {
     expect({ x: node.x, y: node.y }).toEqual({ x: 75, y: 90 });
   });
 
+  it("moves several shapes in one action", () => {
+    const content = FlowchartContentModel.create();
+    const a = content.addNode("rectangle");
+    const b = content.addNode("diamond");
+    content.moveNodes([{ id: a.id, x: 1, y: 2 }, { id: "missing", x: 0, y: 0 }, { id: b.id, x: 3, y: 4 }]);
+    expect([a.x, a.y, b.x, b.y]).toEqual([1, 2, 3, 4]);
+  });
+
   it("ignores a move for a shape that doesn't exist", () => {
     const content = FlowchartContentModel.create();
     expect(() => content.moveNode("missing", 1, 2)).not.toThrow();

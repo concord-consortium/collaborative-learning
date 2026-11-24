@@ -1,8 +1,8 @@
-import { render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import React from "react";
 import { ITileApi } from "../../components/tiles/tile-api";
 import { TileModel } from "../../models/tiles/tile-model";
-import { defaultFlowchartContent } from "./flowchart-content";
+import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
 
 // The flowchart tile needs to be registered so the TileModel.create
@@ -10,8 +10,20 @@ import { FlowchartToolComponent } from "./flowchart-tile";
 import "./flowchart-registration";
 
 describe("FlowchartToolComponent", () => {
-  const content = defaultFlowchartContent();
-  const model = TileModel.create({content});
+  let content: FlowchartContentModelType;
+  let model: ReturnType<typeof TileModel.create>;
+  let rectId: string;
+  let diamondId: string;
+
+  beforeEach(() => {
+    content = defaultFlowchartContent();
+    rectId = content.addNode("rectangle", { x: 10, y: 20 }).id;
+    diamondId = content.addNode("diamond", { x: 200, y: 20 }).id;
+    model = TileModel.create({content});
+  });
+
+  const nodeElt = (container: HTMLElement, id: string) =>
+    container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement;
 
   const defaultProps = {
     tileElt: null,
@@ -36,18 +48,101 @@ describe("FlowchartToolComponent", () => {
     }
   };
 
-  it("renders a single rectangle node with the custom rectangle shape", () => {
-    const {container, getByTestId} =
-      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
-    expect(container.querySelectorAll(".react-flow__node")).toHaveLength(1);
-    expect(container.querySelector(".react-flow__node-rectangle")).toBeInTheDocument();
-    expect(getByTestId("flowchart-node-rectangle")).toBeInTheDocument();
-  });
-
-  it("does not make the static node a keyboard tab stop", () => {
+  it("renders a node for each saved shape, using the shape's node type", () => {
     const {container} =
       render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
-    const node = container.querySelector(".react-flow__node");
+    expect(container.querySelectorAll(".react-flow__node")).toHaveLength(2);
+    expect(nodeElt(container, rectId)).toHaveClass("react-flow__node-rectangle");
+    expect(nodeElt(container, diamondId)).toHaveClass("react-flow__node-diamond");
+  });
+
+  it("renders nothing for a flowchart with no shapes", () => {
+    const empty = TileModel.create({content: defaultFlowchartContent()});
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} model={empty} />);
+    expect(container.querySelectorAll(".react-flow__node")).toHaveLength(0);
+  });
+
+  it("places each shape at its saved position", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    expect(nodeElt(container, diamondId).style.transform).toBe("translate(200px,20px)");
+  });
+
+  it("shows shapes added and removed in the model", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.addNode("diamond"); });
+    expect(container.querySelectorAll(".react-flow__node")).toHaveLength(3);
+    act(() => { content.deleteNodes([rectId]); });
+    expect(nodeElt(container, rectId)).toBeNull();
+    expect(container.querySelectorAll(".react-flow__node")).toHaveLength(2);
+  });
+
+  it("follows a move in the model", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.moveNode(rectId, 50, 60); });
+    expect(nodeElt(container, rectId).style.transform).toBe("translate(50px,60px)");
+  });
+
+  it("shows the selection border on the shapes selected in the model", () => {
+    const {container, getAllByTestId} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.setSelectedIds([diamondId]); });
+    expect(getAllByTestId("flowchart-selection-box")).toHaveLength(1);
+    expect(nodeElt(container, diamondId)).toHaveClass("selected");
+    expect(nodeElt(container, rectId)).not.toHaveClass("selected");
+  });
+
+  it("clears the selection when the empty canvas is pressed", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.setSelectedIds([rectId, diamondId]); });
+    const pane = container.querySelector(".react-flow__pane")!;
+    fireEvent.mouseDown(pane, { button: 0 });
+    fireEvent.mouseUp(pane, { button: 0 });
+    expect(content.hasSelection).toBe(false);
+  });
+
+  it("selects a shape when it is clicked, replacing the selection", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { content.setSelectedIds([diamondId]); });
+    const node = nodeElt(container, rectId);
+    fireEvent.mouseDown(node, { button: 0, view: window });
+    fireEvent.mouseUp(node, { button: 0, view: window });
+    fireEvent.click(node);
+    expect(content.selection).toEqual([rectId]);
+  });
+
+  describe("read-only", () => {
+    it("hides the selection and can't be selected or dragged", () => {
+      content.setSelectedIds([rectId]);
+      const {container, queryByTestId} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
+      expect(queryByTestId("flowchart-selection-box")).toBeNull();
+      const node = nodeElt(container, rectId);
+      expect(node).not.toHaveClass("selectable");
+      expect(node).not.toHaveClass("draggable");
+    });
+
+    it("leaves the model's selection alone when its canvas is clicked", () => {
+      content.setSelectedIds([rectId]);
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
+      const pane = container.querySelector(".react-flow__pane")!;
+      fireEvent.mouseDown(pane, { button: 0 });
+      fireEvent.mouseUp(pane, { button: 0 });
+      fireEvent.click(pane);
+      expect(content.selection).toEqual([rectId]);
+    });
+  });
+
+  it("does not make shapes keyboard tab stops", () => {
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    const node = nodeElt(container, rectId);
     expect(node).not.toHaveAttribute("tabindex");
     expect(node).not.toHaveAttribute("role", "button");
   });

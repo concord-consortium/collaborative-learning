@@ -97,6 +97,10 @@ export const FlowchartContentModel = TileContentModel
     moveNode(id: string, x: number, y: number) {
       self.getNode(id)?.setPosition(x, y);
     },
+    /** Moves several shapes in one action, so dragging a selection is a single undo step. */
+    moveNodes(moves: { id: string, x: number, y: number }[]) {
+      moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
+    },
     deleteNodes(ids: string[]) {
       const toDelete = new Set(ids);
       self.nodes

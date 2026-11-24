@@ -8,9 +8,21 @@
     flex: 1;
     min-height: 0;
 
-    // The canvas is static, so don't show React Flow's grab cursor.
+    // The canvas can't be panned, so don't show React Flow's grab cursor.
     .react-flow__pane {
       cursor: default;
+    }
+
+    // The box drawn while drag-selecting, styled like the selection border on a shape.
+    .react-flow__selection {
+      background: none;
+      border: 1.5px dashed #777;
+    }
+
+    // After a drag-select React Flow draws its own box around everything selected. Each shape
+    // already shows its own selection border, so hide it.
+    .react-flow__nodesselection-rect {
+      display: none;
     }
 
     // The shape nodes draw their own outlines, so drop the box React Flow puts around a selected
