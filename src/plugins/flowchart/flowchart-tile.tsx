@@ -3,15 +3,19 @@ import React, { useId } from "react";
 import { Node, ReactFlow } from "reactflow";
 import { BasicEditableTileTitle } from "../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../components/tiles/tile-component";
+import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
+import { kFlowchartMinSize } from "./flowchart-types";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
-const kNodes: Node[] = [
+// Still a fixed shape: the tile shows the shapes saved in its content once it's connected to
+// the model.
+const kNodes: Node<IFlowchartNodeData>[] = [
   {
     id: "1",
+    type: "rectangle",
     position: { x: 50, y: 50 },
-    data: { label: "Step" },
-    style: { width: 120, height: 60 }
+    data: { ...kFlowchartMinSize.rectangle }
   }
 ];
 
@@ -26,6 +30,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(() => {
         <ReactFlow
           id={flowId}
           nodes={kNodes}
+          nodeTypes={kFlowchartNodeTypes}
           fitView
           nodesDraggable={false}
           nodesConnectable={false}

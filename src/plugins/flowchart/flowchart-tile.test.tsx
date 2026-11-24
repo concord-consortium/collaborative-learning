@@ -36,11 +36,12 @@ describe("FlowchartToolComponent", () => {
     }
   };
 
-  it("renders a single rectangle node", () => {
-    const {container, getByText} =
+  it("renders a single rectangle node with the custom rectangle shape", () => {
+    const {container, getByTestId} =
       render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
     expect(container.querySelectorAll(".react-flow__node")).toHaveLength(1);
-    expect(getByText("Step")).toBeInTheDocument();
+    expect(container.querySelector(".react-flow__node-rectangle")).toBeInTheDocument();
+    expect(getByTestId("flowchart-node-rectangle")).toBeInTheDocument();
   });
 
   it("does not make the static node a keyboard tab stop", () => {

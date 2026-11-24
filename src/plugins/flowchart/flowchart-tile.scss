@@ -13,11 +13,16 @@
       cursor: default;
     }
 
-    // Set explicitly: the Diagram tile's React Flow stylesheet also styles default nodes, and
-    // whichever loads last would otherwise win.
-    .react-flow__node-default {
-      border: 1px solid #1a192b;
-      color: #1a192b;
+    // The shape nodes draw their own outlines, so drop the box React Flow puts around a selected
+    // node.
+    .react-flow__node.selected,
+    .react-flow__node:focus-visible {
+      box-shadow: none;
+      outline: none;
+    }
+
+    .flowchart-node svg {
+      display: block;
     }
 
     // Nodes can't be connected yet, so hide the connection handles.
