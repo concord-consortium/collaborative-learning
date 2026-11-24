@@ -8,6 +8,11 @@
     flex: 1;
     min-height: 0;
 
+    // Focusable only so it can receive the delete keys, so don't draw a focus ring.
+    &:focus {
+      outline: none;
+    }
+
     // The canvas can't be panned, so don't show React Flow's grab cursor.
     .react-flow__pane {
       cursor: default;

@@ -123,6 +123,48 @@ describe("FlowchartToolComponent", () => {
     expect(content.selection).toEqual([rectId]);
   });
 
+  describe("delete keys", () => {
+    const canvas = (container: HTMLElement) =>
+      container.querySelector(".flowchart-canvas") as HTMLElement;
+
+    it.each(["Delete", "Backspace"])("%s deletes the selected shapes", key => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId]); });
+      const event = new KeyboardEvent("keydown",
+        { key, keyCode: key === "Delete" ? 46 : 8, bubbles: true, cancelable: true });
+      act(() => { canvas(container).dispatchEvent(event); });
+      expect(content.nodes.map(n => n.id)).toEqual([diamondId]);
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("does nothing, and leaves the key's default action alone, when nothing is selected", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const event = new KeyboardEvent("keydown",
+        { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true });
+      canvas(container).dispatchEvent(event);
+      expect(content.nodes.length).toBe(2);
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it("ignores the keys in a read-only copy", () => {
+      content.setSelectedIds([rectId]);
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
+      fireEvent.keyDown(canvas(container), { key: "Delete", keyCode: 46 });
+      expect(content.nodes.length).toBe(2);
+    });
+
+    it("doesn't delete shapes when Backspace is typed in the title", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId]); });
+      fireEvent.keyDown(container.querySelector(".title-area")!, { key: "Backspace", keyCode: 8 });
+      expect(content.nodes.length).toBe(2);
+    });
+  });
+
   describe("read-only", () => {
     it("hides the selection and can't be selected or dragged", () => {
       content.setSelectedIds([rectId]);

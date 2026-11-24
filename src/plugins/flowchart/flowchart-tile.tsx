@@ -4,6 +4,7 @@ import { Node, NodeChange, ReactFlow, XYPosition } from "reactflow";
 import { BasicEditableTileTitle } from "../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../components/tiles/tile-component";
 import { TileToolbar } from "../../components/toolbar/tile-toolbar";
+import { HotKeys } from "../../utilities/hot-keys";
 import { FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
@@ -41,6 +42,23 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     // otherwise show it too. Drawing hides it there as well.
     selected: !readOnly && content.isSelected(node.id)
   }));
+
+  // Delete and Backspace delete the selected shapes, the same as the toolbar's Delete button.
+  // The keys are handled on the canvas, which takes focus when a shape or the canvas is clicked,
+  // so typing Backspace in the tile's title never reaches this.
+  const hotKeys = useRef<HotKeys>();
+  if (!hotKeys.current) {
+    const deleteSelection = () => {
+      if (!content.hasSelection) return false;
+      content.deleteSelection();
+      return true; // cancels the key's default action
+    };
+    hotKeys.current = new HotKeys();
+    hotKeys.current.register({ "delete": deleteSelection, "backspace": deleteSelection });
+  }
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    if (!readOnly) hotKeys.current?.dispatch(e);
+  }, [readOnly]);
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     // Selection: apply React Flow's changes to the model's selection, in one action.
@@ -86,7 +104,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     <div className="tile-content flowchart-tool">
       <BasicEditableTileTitle />
       <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-      <div className="flowchart-canvas">
+      <div className="flowchart-canvas" tabIndex={-1} onKeyDown={handleKeyDown}>
         <ReactFlow
           id={flowId}
           nodes={nodes}
