@@ -3,7 +3,9 @@ import React, { useCallback, useId, useRef, useState } from "react";
 import { Node, NodeChange, ReactFlow, XYPosition } from "reactflow";
 import { BasicEditableTileTitle } from "../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../components/tiles/tile-component";
+import { TileToolbar } from "../../components/toolbar/tile-toolbar";
 import { FlowchartContentModelType } from "./flowchart-content";
+import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
@@ -14,7 +16,7 @@ const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 
 type DragPositions = Record<string, XYPosition>;
 
-export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly }) => {
+export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
   const content = model.content as FlowchartContentModelType;
   // React Flow builds its element ids from this, so each instance (including read-only copies
   // and thumbnails of the same tile) needs its own.
@@ -80,8 +82,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }, [content, updateDragPositions]);
 
   return (
+    <FlowchartContentModelContext.Provider value={content}>
     <div className="tile-content flowchart-tool">
       <BasicEditableTileTitle />
+      <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
       <div className="flowchart-canvas">
         <ReactFlow
           id={flowId}
@@ -114,6 +118,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         />
       </div>
     </div>
+    </FlowchartContentModelContext.Provider>
   );
 });
 FlowchartToolComponent.displayName = "FlowchartToolComponent";

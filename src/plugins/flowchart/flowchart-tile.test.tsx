@@ -1,6 +1,8 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender } from "@testing-library/react";
+import { Provider } from "mobx-react";
 import React from "react";
 import { ITileApi } from "../../components/tiles/tile-api";
+import { specStores } from "../../models/stores/spec-stores";
 import { TileModel } from "../../models/tiles/tile-model";
 import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
@@ -8,6 +10,11 @@ import { FlowchartToolComponent } from "./flowchart-tile";
 // The flowchart tile needs to be registered so the TileModel.create
 // knows it is a supported tile type
 import "./flowchart-registration";
+
+// The tile toolbar reads the app's stores.
+const stores = specStores();
+const render = (ui: React.ReactElement) =>
+  rtlRender(ui, { wrapper: ({ children }) => <Provider stores={stores}>{children}</Provider> });
 
 describe("FlowchartToolComponent", () => {
   let content: FlowchartContentModelType;
