@@ -22,7 +22,10 @@ registerTileComponentInfo({
   Component: FlowchartToolComponent,
   tileEltClass: "flowchart-tool-tile",
   Icon,
-  HeaderIcon
+  HeaderIcon,
+  // The tile selects itself (see FlowchartToolComponent), so a modifier-click on a shape doesn't
+  // also toggle the tile out of the selected tiles.
+  tileHandlesOwnSelection: true
 });
 
 registerTileToolbarButtons("flowchart", [

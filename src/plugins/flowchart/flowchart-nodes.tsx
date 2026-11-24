@@ -8,7 +8,7 @@ const kStroke = "#000000";
 const kFill = "none";
 const kStrokeWidth = 2;
 const kSelectionColor = "#777";
-const kSelectionPadding = 10;
+export const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
 const kSelectionDashArray = "10 5";
 
@@ -41,8 +41,9 @@ function DiamondOutline({ width, height }: IShapeProps) {
     [inset, height / 2]
   ].map(([x, y]) => `${x},${y}`).join(" ");
   return (
+    // Round joins, since mitered ones would stick out past the node's left and right edges.
     <polygon className="flowchart-shape-outline" points={points}
-      stroke={kStroke} fill={kFill} strokeWidth={kStrokeWidth} strokeLinejoin="miter" />
+      stroke={kStroke} fill={kFill} strokeWidth={kStrokeWidth} strokeLinejoin="round" />
   );
 }
 

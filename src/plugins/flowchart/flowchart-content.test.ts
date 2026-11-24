@@ -1,7 +1,7 @@
-import { getSnapshot } from "mobx-state-tree";
+import { applySnapshot, getSnapshot } from "mobx-state-tree";
 import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
 import {
-  kFlowchartMinSize, kFlowchartNewNodeCascade, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin
+  kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots
 } from "./flowchart-types";
 
 describe("FlowchartContent", () => {
@@ -41,17 +41,33 @@ describe("FlowchartContent", () => {
       expect({ x: node.x, y: node.y }).toEqual({ x: 200, y: 150 });
     });
 
-    it("shifts each new shape so they don't stack, then starts over", () => {
+    const spot = (step: number) => ({
+      x: kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
+      y: kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
+    });
+    const position = (node: { x: number, y: number }) => ({ x: node.x, y: node.y });
+
+    it("puts each new shape at the next spot down the diagonal, so they don't stack", () => {
+      const content = FlowchartContentModel.create();
+      expect(position(content.addNode("rectangle"))).toEqual(spot(0));
+      expect(position(content.addNode("diamond"))).toEqual(spot(1));
+    });
+
+    it("reuses the first free spot after a shape is deleted or moved away", () => {
       const content = FlowchartContentModel.create();
       const first = content.addNode("rectangle");
-      const second = content.addNode("diamond");
-      expect({ x: first.x, y: first.y }).toEqual(kFlowchartNewNodeOrigin);
-      expect(second.x).toBe(kFlowchartNewNodeOrigin.x + kFlowchartNewNodeOffset);
-      expect(second.y).toBe(kFlowchartNewNodeOrigin.y + kFlowchartNewNodeOffset);
+      content.addNode("diamond");
+      content.addNode("rectangle");
+      content.deleteNodes([first.id]);
+      expect(position(content.addNode("diamond"))).toEqual(spot(0));
+      content.moveNode(content.nodes[0].id, 300, 300);
+      expect(position(content.addNode("diamond"))).toEqual(spot(1));
+    });
 
-      for (let i = 2; i < kFlowchartNewNodeCascade; i++) content.addNode("rectangle");
-      const wrapped = content.addNode("rectangle");
-      expect({ x: wrapped.x, y: wrapped.y }).toEqual(kFlowchartNewNodeOrigin);
+    it("starts over at the origin once every spot is taken", () => {
+      const content = FlowchartContentModel.create();
+      for (let i = 0; i < kFlowchartNewNodeSpots; i++) content.addNode("rectangle");
+      expect(position(content.addNode("rectangle"))).toEqual(spot(0));
     });
 
     it("does not select a new shape", () => {
@@ -72,6 +88,11 @@ describe("FlowchartContent", () => {
     expect(content.getNode("b")).toMatchObject({ width: 300, height: 200 });
   });
 
+  it("leaves an unknown shape for MST to reject, rather than throwing a TypeError", () => {
+    expect(() => FlowchartContentModel.create({ nodes: [{ shape: "oval" as any }] }))
+      .toThrow(/FlowchartShape/);
+  });
+
   it("moves a shape", () => {
     const content = FlowchartContentModel.create();
     const node = content.addNode("rectangle");
@@ -79,7 +100,7 @@ describe("FlowchartContent", () => {
     expect({ x: node.x, y: node.y }).toEqual({ x: 75, y: 90 });
   });
 
-  it("moves several shapes in one action", () => {
+  it("moves several shapes at once", () => {
     const content = FlowchartContentModel.create();
     const a = content.addNode("rectangle");
     const b = content.addNode("diamond");
@@ -115,6 +136,29 @@ describe("FlowchartContent", () => {
       const a = content.addNode("rectangle");
       content.setSelectedIds([a.id]);
       expect(getSnapshot(content)).not.toHaveProperty("selection");
+    });
+  });
+
+  describe("shapes removed outside the delete actions", () => {
+    // As happens on undo, redo or a remote change.
+    it("stop counting as selected, so Delete has nothing to act on", () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle");
+      const aId = a.id;
+      content.setSelectedIds([aId]);
+      applySnapshot(content.nodes, []);
+      expect(content.hasSelection).toBe(false);
+      expect(content.isSelected(aId)).toBe(false);
+    });
+
+    it("are not selected when they come back", () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle");
+      const saved = getSnapshot(content.nodes);
+      content.setSelectedIds([a.id]);
+      applySnapshot(content.nodes, []);
+      applySnapshot(content.nodes, saved);
+      expect(content.hasSelection).toBe(false);
     });
   });
 

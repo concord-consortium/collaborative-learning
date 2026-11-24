@@ -41,7 +41,6 @@ describe("Flowchart toolbar buttons", () => {
     const keep = content.addNode("rectangle").id;
     const remove = content.addNode("diamond").id;
     const { container } = renderButtons();
-    // The toolbar marks disabled buttons with aria-disabled so they stay keyboard-focusable.
     const deleteButton = button(container, "delete");
     expect(deleteButton).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(deleteButton);

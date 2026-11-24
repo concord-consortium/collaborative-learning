@@ -8,8 +8,8 @@
     flex: 1;
     min-height: 0;
 
-    // Focusable only so it can receive the delete keys, so don't draw a focus ring.
-    &:focus {
+    // Focusable only so a click can give it the delete keys; it's never a Tab stop.
+    &:focus:not(:focus-visible) {
       outline: none;
     }
 
@@ -18,24 +18,17 @@
       cursor: default;
     }
 
-    // The box drawn while drag-selecting, styled like the selection border on a shape.
+    // The box drawn while drag-selecting: dashed grey, like a shape's selection border.
     .react-flow__selection {
       background: none;
       border: 1.5px dashed #777;
     }
 
-    // After a drag-select React Flow draws its own box around everything selected. Each shape
-    // already shows its own selection border, so hide it.
+    // After a drag-select React Flow draws a box around everything selected, which could be
+    // dragged by its empty middle. Each shape already shows its own selection border and drags
+    // the whole selection, so hide it.
     .react-flow__nodesselection-rect {
       display: none;
-    }
-
-    // The shape nodes draw their own outlines, so drop the box React Flow puts around a selected
-    // node.
-    .react-flow__node.selected,
-    .react-flow__node:focus-visible {
-      box-shadow: none;
-      outline: none;
     }
 
     .flowchart-node svg {

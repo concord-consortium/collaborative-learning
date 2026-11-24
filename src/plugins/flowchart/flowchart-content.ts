@@ -1,11 +1,12 @@
-import { getSnapshot, types, Instance, SnapshotIn } from "mobx-state-tree";
+import { reaction } from "mobx";
+import { addDisposer, getSnapshot, types, Instance, SnapshotIn } from "mobx-state-tree";
 import stringify from "json-stringify-pretty-compact";
 import { TileContentModel } from "../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../models/tiles/tile-content-info";
 import { uniqueId } from "../../utilities/js-utils";
 import {
-  FlowchartShape, kFlowchartMinSize, kFlowchartNewNodeCascade, kFlowchartNewNodeOffset,
-  kFlowchartNewNodeOrigin, kFlowchartShapes, kFlowchartTileType
+  FlowchartShape, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
+  kFlowchartNewNodeSpots, kFlowchartShapes, kFlowchartTileType
 } from "./flowchart-types";
 
 export const FlowchartNodeModel = types
@@ -14,13 +15,15 @@ export const FlowchartNodeModel = types
     shape: types.enumeration<FlowchartShape>("FlowchartShape", kFlowchartShapes),
     x: 0,
     y: 0,
-    // The size is saved (rather than derived from the shape) so that it can grow to fit text.
+    // Saved rather than derived from the shape, so a shape can be bigger than its minimum.
     width: 0,
     height: 0
   })
   .preProcessSnapshot(snapshot => {
-    // Fill in the minimum size for a shape created without one.
+    // Raise a missing or too-small size to the shape's minimum. An unknown shape is left for
+    // MST's own validation to reject.
     const minSize = kFlowchartMinSize[snapshot.shape];
+    if (!minSize) return snapshot;
     return {
       ...snapshot,
       width: Math.max(snapshot.width ?? 0, minSize.width),
@@ -54,26 +57,41 @@ export const FlowchartContentModel = TileContentModel
     get isUserResizable() {
       return true;
     },
-    get hasSelection() {
-      return self.selection.length > 0;
-    },
-    isSelected(id: string) {
-      return self.selection.includes(id);
-    },
     getNode(id: string) {
       return self.nodes.find(node => node.id === id);
+    }
+  }))
+  .views(self => ({
+    // Undo, redo and remote changes can remove a selected shape without going through the
+    // actions below, so selection is always read through the shapes that still exist.
+    get selectedIds() {
+      return self.selection.filter(id => self.getNode(id));
+    }
+  }))
+  .views(self => ({
+    get hasSelection() {
+      return self.selectedIds.length > 0;
+    },
+    isSelected(id: string) {
+      return self.selectedIds.includes(id);
     },
     exportJson(options?: ITileExportOptions) {
       return stringify(getSnapshot(self), {maxLength: 200});
     }
   }))
   .views(self => ({
+    /** The first spot down the diagonal from the origin that no shape is sitting on exactly. */
     get nextNodePosition() {
-      const step = self.nodes.length % kFlowchartNewNodeCascade;
-      return {
+      const spot = (step: number) => ({
         x: kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
         y: kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
-      };
+      });
+      const isTaken = ({ x, y }: { x: number, y: number }) =>
+        self.nodes.some(node => node.x === x && node.y === y);
+      for (let step = 0; step < kFlowchartNewNodeSpots; step++) {
+        if (!isTaken(spot(step))) return spot(step);
+      }
+      return spot(self.nodes.length % kFlowchartNewNodeSpots);
     }
   }))
   .actions(self => ({
@@ -85,10 +103,16 @@ export const FlowchartContentModel = TileContentModel
     }
   }))
   .actions(self => ({
-    /**
-     * Adds a shape at `position`, or at the next cascaded position if none is given.
-     * The new shape is not selected.
-     */
+    afterCreate() {
+      // Drop the ids of shapes that have gone, so a shape brought back by redo isn't selected.
+      addDisposer(self, reaction(
+        () => self.selectedIds.length !== self.selection.length,
+        isStale => { if (isStale) self.setSelectedIds(self.selection); }
+      ));
+    }
+  }))
+  .actions(self => ({
+    /** Adds a shape at `position`, or at `nextNodePosition`. The new shape is not selected. */
     addNode(shape: FlowchartShape, position?: { x: number, y: number }) {
       const { x, y } = position ?? self.nextNodePosition;
       self.nodes.push({ shape, x, y });
@@ -97,7 +121,7 @@ export const FlowchartContentModel = TileContentModel
     moveNode(id: string, x: number, y: number) {
       self.getNode(id)?.setPosition(x, y);
     },
-    /** Moves several shapes in one action, so dragging a selection is a single undo step. */
+    /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
     },
@@ -111,7 +135,7 @@ export const FlowchartContentModel = TileContentModel
   }))
   .actions(self => ({
     deleteSelection() {
-      self.deleteNodes([...self.selection]);
+      self.deleteNodes(self.selectedIds);
     }
   }));
 

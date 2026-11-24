@@ -5,6 +5,7 @@ import { ITileApi } from "../../components/tiles/tile-api";
 import { specStores } from "../../models/stores/spec-stores";
 import { TileModel } from "../../models/tiles/tile-model";
 import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
+import { kSelectionPadding } from "./flowchart-nodes";
 import { FlowchartToolComponent } from "./flowchart-tile";
 
 // The flowchart tile needs to be registered so the TileModel.create
@@ -12,6 +13,17 @@ import { FlowchartToolComponent } from "./flowchart-tile";
 import "./flowchart-registration";
 
 // The tile toolbar reads the app's stores.
+// React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
+// DOMMatrixReadOnly. jsdom has neither. Once React Flow has seen a ResizeObserver it keeps
+// using it, so these stay for the whole file.
+(window as any).DOMMatrixReadOnly = class { m22 = 1; };
+(window as any).ResizeObserver = class {
+  constructor(private report: (entries: { target: Element }[]) => void) {}
+  observe(target: Element) { this.report([{ target }]); }
+  unobserve() { /* nothing to stop */ }
+  disconnect() { /* nothing to stop */ }
+};
+
 const stores = specStores();
 const render = (ui: React.ReactElement) =>
   rtlRender(ui, { wrapper: ({ children }) => <Provider stores={stores}>{children}</Provider> });
@@ -173,6 +185,155 @@ describe("FlowchartToolComponent", () => {
     spy.mockRestore();
   });
 
+  describe("selection with a modifier key", () => {
+    // React Flow tracks the modifier from keydown/keyup on the document, and CLUE from the press.
+    const withKey = (key: string, fn: () => void) => {
+      const code = key === "Shift" ? "ShiftLeft" : key === "Meta" ? "MetaLeft" : "ControlLeft";
+      const flag = key === "Shift" ? "shiftKey" : key === "Meta" ? "metaKey" : "ctrlKey";
+      act(() => { fireEvent.keyDown(document, { key, code, [flag]: true }); });
+      fn();
+      act(() => { fireEvent.keyUp(document, { key, code }); });
+    };
+    const click = (el: Element, init: object = {}) => act(() => {
+      fireEvent.mouseDown(el, { button: 0, view: window, ...init });
+      fireEvent.mouseUp(el, { button: 0, view: window, ...init });
+      fireEvent.mouseUp(window, { button: 0, view: window, ...init });
+      fireEvent.click(el, init);
+    });
+
+    it.each(["Shift", "Meta", "Control"])("%s-click adds a shape to the selection", key => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId]); });
+      const flag = key === "Shift" ? "shiftKey" : key === "Meta" ? "metaKey" : "ctrlKey";
+      withKey(key, () => click(nodeElt(container, diamondId), { [flag]: true }));
+      expect(content.selection).toEqual([rectId, diamondId]);
+    });
+
+    it("Shift-click takes a selected shape out of the selection", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      withKey("Shift", () => click(nodeElt(container, rectId), { shiftKey: true }));
+      expect(content.selection).toEqual([diamondId]);
+    });
+
+    it("Shift-dragging a selected shape keeps it selected and moves the whole selection", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      withKey("Shift", () => act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId),
+          { button: 0, view: window, shiftKey: true, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, shiftKey: true, clientX: 60, clientY: 80 });
+        fireEvent.mouseUp(window, { view: window, shiftKey: true, clientX: 60, clientY: 80 });
+      }));
+      expect(content.selection).toEqual([rectId, diamondId]);
+      expect(content.getNode(rectId)!.x).not.toBe(10);
+      expect(content.getNode(diamondId)!.x).not.toBe(200);
+    });
+
+    it("keeps this the one selected tile, so the toolbar stays up", async () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      stores.ui.setSelectedTileId(model.id);
+      withKey("Shift", () => click(nodeElt(container, diamondId), { shiftKey: true }));
+      expect(stores.ui.selectedTileIds).toEqual([model.id]);
+
+      stores.ui.setSelectedTileId("another-tile");
+      // Tile selection ignores a second press within 50ms (see userSelectTile).
+      await act(() => new Promise(resolve => setTimeout(resolve, 60)));
+      withKey("Shift", () => click(nodeElt(container, rectId), { shiftKey: true }));
+      expect(stores.ui.selectedTileIds).toEqual([model.id]);
+    });
+  });
+
+  describe("drag-select box", () => {
+    // React Flow needs the canvas's bounds and each shape's size to tell what is in the box,
+    // and jsdom has no layout (see also the ResizeObserver at the top of the file).
+    let restore: () => void;
+    beforeEach(() => {
+      const rectSpy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+        { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
+      const width = jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
+      const height = jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+      restore = () => {
+        rectSpy.mockRestore(); width.mockRestore(); height.mockRestore();
+      };
+    });
+    afterEach(() => restore());
+
+    // Separate act() calls, so React Flow re-renders between events as it would in a browser.
+    const dragBox = (pane: Element, init: object = {}) => {
+      act(() => { fireEvent.mouseDown(pane, { button: 0, view: window, clientX: 0, clientY: 0, ...init }); });
+      act(() => { fireEvent.mouseMove(pane, { view: window, clientX: 150, clientY: 100, ...init }); });
+      act(() => { fireEvent.mouseUp(pane, { button: 0, view: window, clientX: 150, clientY: 100, ...init }); });
+    };
+
+    it("selects the shapes inside it, replacing the selection", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([diamondId]); });
+      dragBox(container.querySelector(".react-flow__pane")!);
+      expect(content.selection).toEqual([rectId]);
+    });
+
+    it("adds to the selection when Shift is held", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([diamondId]); });
+      act(() => { fireEvent.keyDown(document, { key: "Shift", code: "ShiftLeft", shiftKey: true }); });
+      dragBox(container.querySelector(".react-flow__pane")!, { shiftKey: true });
+      act(() => { fireEvent.keyUp(document, { key: "Shift", code: "ShiftLeft" }); });
+      expect(content.selection).toEqual([rectId, diamondId]);
+    });
+  });
+
+  describe("dragging to the edge of the canvas", () => {
+    let rectSpy: jest.SpyInstance;
+    beforeEach(() => {
+      jest.useFakeTimers();
+      rectSpy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+        { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
+    });
+    afterEach(() => {
+      rectSpy.mockRestore();
+      jest.useRealTimers();
+    });
+
+    it("doesn't scroll the canvas, and keeps the shape on it", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const viewport = container.querySelector(".react-flow__viewport") as HTMLElement;
+      const before = viewport.style.transform;
+      act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 2, clientY: 30 });
+      });
+      act(() => { jest.advanceTimersByTime(500); });
+      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 2, clientY: 30 }); });
+      expect(viewport.style.transform).toBe(before);
+      // Kept far enough in that its selection border isn't cut off.
+      expect(content.getNode(rectId)!.x).toBe(kSelectionPadding);
+    });
+
+    it("stops a dragged selection at the edge without changing its arrangement", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 2, clientY: 30 });
+      });
+      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 2, clientY: 30 }); });
+      const rect = content.getNode(rectId)!;
+      const diamond = content.getNode(diamondId)!;
+      expect(rect.x).toBe(kSelectionPadding);
+      // The diamond started 190 to the right of the rectangle, and still is.
+      expect(diamond.x - rect.x).toBe(190);
+    });
+  });
+
   describe("delete keys", () => {
     const canvas = (container: HTMLElement) =>
       container.querySelector(".flowchart-canvas") as HTMLElement;
@@ -206,7 +367,7 @@ describe("FlowchartToolComponent", () => {
       expect(content.nodes.length).toBe(2);
     });
 
-    it("doesn't delete shapes when Backspace is typed in the title", () => {
+    it("ignores the keys outside the canvas, such as in the title area", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId]); });
@@ -223,7 +384,19 @@ describe("FlowchartToolComponent", () => {
       expect(queryByTestId("flowchart-selection-box")).toBeNull();
       const node = nodeElt(container, rectId);
       expect(node).not.toHaveClass("selectable");
-      expect(node).not.toHaveClass("draggable");
+      // React Flow marks a draggable node with its "nopan" class.
+      expect(node).not.toHaveClass("nopan");
+      expect(nodeElt(render(<FlowchartToolComponent {...defaultProps} {...{model}} />).container, rectId))
+        .toHaveClass("nopan");
+    });
+
+    it("leaves the default action of the selection keys alone", () => {
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
+      const event = new KeyboardEvent("keydown",
+        { key: "Shift", code: "ShiftLeft", shiftKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      fireEvent.keyUp(document.body, { key: "Shift", code: "ShiftLeft" });
     });
 
     it("leaves the model's selection alone when its canvas is clicked", () => {
