@@ -80,13 +80,26 @@ const buildTimeoutStores = (primaryDocumentKey?: string, document?: any) => ({
 });
 
 describe("DocumentWorkspaceComponent when the primary document does not open", () => {
+  let logSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+  });
+
+  const timedOutComponent = (primaryDocumentKey?: string, document?: any) => {
+    const component: any = new WrappedComponent({ stores: buildTimeoutStores(primaryDocumentKey, document) });
+    component.setState = jest.fn();
+    return component;
+  };
+
   // Nothing rejects or times out the promise the primary document is awaited on, so without this the
   // workspace stays blank with no record anywhere that it did.
   it("reports the failure once the wait is up", () => {
-    const stores = buildTimeoutStores();
-    const component: any = new WrappedComponent({ stores });
-    component.setState = jest.fn();
-    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+    const component = timedOutComponent();
 
     component.handleDocumentOpenTimeout();
 
@@ -94,36 +107,27 @@ describe("DocumentWorkspaceComponent when the primary document does not open", (
     expect(logSpy).toHaveBeenCalledWith(
       LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.objectContaining({ waitedMs: 10000 })
     );
-    logSpy.mockRestore();
   });
 
   // The document arriving a moment before the timer fires is the common case on a slow connection,
   // and a student whose document is on screen must never be told it is missing.
   it("says nothing when the document arrived before the wait was up", () => {
-    const stores = buildTimeoutStores("doc-1", { key: "doc-1" });
-    const component: any = new WrappedComponent({ stores });
-    component.setState = jest.fn();
-    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+    const component = timedOutComponent("doc-1", { key: "doc-1" });
 
     component.handleDocumentOpenTimeout();
 
     expect(component.setState).not.toHaveBeenCalled();
     expect(logSpy).not.toHaveBeenCalled();
-    logSpy.mockRestore();
   });
 
   it("says nothing after the workspace has gone away", () => {
-    const stores = buildTimeoutStores();
-    const component: any = new WrappedComponent({ stores });
-    component.setState = jest.fn();
+    const component = timedOutComponent();
     component.unmounted = true;
-    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
 
     component.handleDocumentOpenTimeout();
 
     expect(component.setState).not.toHaveBeenCalled();
     expect(logSpy).not.toHaveBeenCalled();
-    logSpy.mockRestore();
   });
 });
 

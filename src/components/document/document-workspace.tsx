@@ -110,30 +110,6 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     this.groupChangeDisposer?.();
   }
 
-  private clearOpenTimeout() {
-    if (this.openTimeout !== undefined) {
-      window.clearTimeout(this.openTimeout);
-      this.openTimeout = undefined;
-    }
-  }
-
-  // The promise the primary document is awaited on has no reject path and no timeout, so a listener
-  // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
-  // is bounded here because this is the only place that knows the student is looking at the gap.
-  private handleDocumentOpenTimeout = () => {
-    this.openTimeout = undefined;
-    const { persistentUI: { problemWorkspace }, user } = this.stores;
-    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
-
-    this.setState({ primaryDocumentOpenFailed: true });
-    // The log message already carries the student, their class, the problem and any disconnect
-    // counts, so only what is particular to this failure is worth naming.
-    const detail = { waitedMs: kDocumentOpenTimeoutMs, startsInGroupDocument: this.startsInGroupDocumentAsStudent };
-    Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
-    reportErrorToRollbar(new Error("The student's primary document did not open"),
-      { ...detail, userId: `${user.id}@${user.portal}` });
-  };
-
   public componentDidUpdate(): void {
     // ----------------------- Logging Loading & Document Measurements -------------------------
     if (!this.primaryDocumentLoaded) {
@@ -232,6 +208,30 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
       return this.renderDocument("single-workspace", "primary", Primary);
     }
   }
+
+  private clearOpenTimeout() {
+    if (this.openTimeout !== undefined) {
+      window.clearTimeout(this.openTimeout);
+      this.openTimeout = undefined;
+    }
+  }
+
+  // The promise the primary document is awaited on has no reject path and no timeout, so a listener
+  // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
+  // is bounded here because this is the only place that knows the student is looking at the gap.
+  private handleDocumentOpenTimeout = () => {
+    this.openTimeout = undefined;
+    const { persistentUI: { problemWorkspace }, user } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+
+    this.setState({ primaryDocumentOpenFailed: true });
+    // The log message already carries the student, their class, the problem and any disconnect
+    // counts, so only what is particular to this failure is worth naming.
+    const detail = { waitedMs: kDocumentOpenTimeoutMs, startsInGroupDocument: this.startsInGroupDocumentAsStudent };
+    Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
+    reportErrorToRollbar(new Error("The student's primary document did not open"),
+      { ...detail, userId: `${user.id}@${user.portal}` });
+  };
 
   private getDefaultDocumentContentSpec() {
     const { appConfig: { defaultDocumentType, defaultDocumentTemplate, defaultDocumentTemplateEnabled } }
@@ -351,8 +351,8 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     );
   }
 
-  // Agreed wording -- in one place so that changing it stays one edit. It names the two ways back
-  // in, because the alternative is a student who assumes the blank workspace is the lesson.
+  // Wording settled with the product owner, so it is not to be reworded in passing. It names the two
+  // ways back in, because the alternative is a student who assumes the blank workspace is the lesson.
   private renderOpenFailureMessage() {
     return (
       <div className="document-open-failure">

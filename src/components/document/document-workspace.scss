@@ -12,8 +12,8 @@
   position: relative;
   height: 100%;
 
-  // Matched to .comparison-placeholder, the codebase's existing "there is nothing on this side"
-  // block, so the screen a student gets when their document is missing is not a stranger.
+  // Deliberately the same block as .comparison-placeholder, the other "there is nothing on this
+  // side" panel: the two should keep looking alike, so restyling one means restyling both.
   .document-open-failure {
     position: absolute;
     top: 0;
