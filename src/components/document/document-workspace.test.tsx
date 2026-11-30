@@ -119,3 +119,27 @@ describe("DocumentWorkspaceComponent when the primary document does not open", (
     logSpy.mockRestore();
   });
 });
+
+describe("DocumentWorkspaceComponent blank workspace", () => {
+  const renderWorkspace = (primaryDocumentOpenFailed: boolean) => {
+    const stores: any = {
+      appMode: "test",
+      appConfig: { toolbar: [] },
+      documents: { getDocument: jest.fn().mockReturnValue(undefined) },
+      persistentUI: { problemWorkspace: {} },
+      groups: { virtualDocumentForGroup: jest.fn() }
+    };
+    const component: any = new WrappedComponent({ stores });
+    component.state = { primaryDocumentOpenFailed };
+    return component.render();
+  };
+
+  // Until the wait is up, a document still on its way must not be announced as missing.
+  it("stays empty while the document may still arrive", () => {
+    expect(JSON.stringify(renderWorkspace(false))).not.toContain("document-open-failure");
+  });
+
+  it("shows the message once the document is known not to have opened", () => {
+    expect(JSON.stringify(renderWorkspace(true))).toContain("document-open-failure");
+  });
+});

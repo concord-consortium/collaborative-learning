@@ -166,7 +166,8 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
       && groups.virtualDocumentForGroup(comparisonDocumentKey);
 
     if (!primaryDocument) {
-      return this.renderDocument("single-workspace", "primary");
+      return this.renderDocument("single-workspace", "primary",
+        this.state.primaryDocumentOpenFailed ? this.renderOpenFailureMessage() : undefined);
     }
 
     const CompareDocument = groupVirtualDocument
@@ -335,6 +336,16 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
         onClick={this.handleClick}
       >
         {child}
+      </div>
+    );
+  }
+
+  // Agreed wording -- in one place so that changing it stays one edit. It names the two ways back
+  // in, because the alternative is a student who assumes the blank workspace is the lesson.
+  private renderOpenFailureMessage() {
+    return (
+      <div className="document-open-failure">
+        <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
       </div>
     );
   }
