@@ -1,6 +1,8 @@
 import { AnnotationDescriberParams, TileHandlerParams } from "../ai-summarizer-types";
-import { decipherDotId } from "../../annotations/object-ids";
-import { pluralize } from "../ai-summarizer-utils";
+import {
+  decipherDotId, decipherMovableLineAnnotationId, decipherPlottedVariablesId
+} from "../../annotations/object-ids";
+import { finiteNumber, genericObjectPhrase, pluralize, roundForDisplay } from "../ai-summarizer-utils";
 
 export function handleGraphTile({ dataSets, tile }: TileHandlerParams): string|undefined {
   const { content } = tile.model;
@@ -78,9 +80,9 @@ export function handleGraphTile({ dataSets, tile }: TileHandlerParams): string|u
  * case and the x attribute: a graph can plot several layers, so the tile's own data set is not
  * enough to say which one a dot belongs to.
  *
- * The adornment ids come from the adornment models (`movable_line_handle:{key}:lower`,
- * `var:{xId}:{yId}`). They are parsed only as far as the phrase needs; the line key itself means
- * nothing to a reader, so it is used to look the line up and then dropped.
+ * The adornment ids are read back with the shared format helpers the adornment models write them
+ * with. The line key itself means nothing to a reader, so it is used to look the line up and then
+ * dropped.
  */
 export function describeGraphObject(
   { tile, objectId, objectType, dataSets, variables }: AnnotationDescriberParams
@@ -93,35 +95,40 @@ export function describeGraphObject(
       const dataSet = dataSets.find(ds =>
         (ds.caseIds?.includes(caseId) ?? false) && ds.attributes.some(attr => attr.id === xAttributeId));
       const rowIndex = dataSet?.caseIds?.indexOf(caseId) ?? -1;
-      const x = dataSet?.attributes.find(attr => attr.id === xAttributeId)?.values[rowIndex];
-      const y = dataSet?.attributes.find(attr => attr.id === yAttributeId)?.values[rowIndex];
+      // The client plots a dot only where both values are numbers: clearing one cell of a plotted
+      // row takes the dot off the graph while leaving the case, the attributes and the other value
+      // in place, so a value that is merely present is not enough to say the dot is still there.
+      const x = finiteNumber(dataSet?.attributes.find(attr => attr.id === xAttributeId)?.values[rowIndex]);
+      const y = finiteNumber(dataSet?.attributes.find(attr => attr.id === yAttributeId)?.values[rowIndex]);
       if (x === undefined || y === undefined) { return undefined; }
       return `the dot at (${x}, ${y})`;
     }
     case "movable-line-handle": {
-      const parts = objectId.split(":");
-      const position = parts[parts.length - 1] === "upper" ? "upper" : "lower";
-      const line = movableLine(tile, parts.slice(1, -1).join(":"));
+      const { lineKey, position } = decipherMovableLineAnnotationId(objectId);
+      if (!lineKey || !position) { return undefined; }
+      const line = movableLine(tile, lineKey);
       if (!line) { return undefined; }
       return `the ${position} handle of the movable line${lineEquation(line)}`;
     }
     case "movable-line-equation": {
-      const line = movableLine(tile, objectId.split(":").slice(1).join(":"));
+      const { lineKey } = decipherMovableLineAnnotationId(objectId);
+      if (!lineKey) { return undefined; }
+      const line = movableLine(tile, lineKey);
       if (!line) { return undefined; }
       return `the equation of the movable line${lineEquation(line)}`;
     }
     case "variable": {
-      const match = objectId.match(/^var:{(.+)}:{(.+)}$/);
-      if (!match) { return undefined; }
-      if (!plotsVariablePair(tile, match[1], match[2])) { return undefined; }
+      const { xVariableId, yVariableId } = decipherPlottedVariablesId(objectId);
+      if (!xVariableId || !yVariableId) { return undefined; }
+      if (!plotsVariablePair(tile, xVariableId, yVariableId)) { return undefined; }
       const name = (id: string) => {
         const variable = variables.find(candidate => candidate.id === id);
         return variable?.displayName || variable?.name || id;
       };
-      return `the plotted point for ${name(match[1])} against ${name(match[2])}`;
+      return `the plotted point for ${name(xVariableId)} against ${name(yVariableId)}`;
     }
     default:
-      return undefined;
+      return genericObjectPhrase(objectType, objectId);
   }
 }
 
@@ -133,18 +140,19 @@ function movableLine(tile: any, lineKey: string): any {
 }
 
 /**
- * The line written the way the student reads it off the graph. A vertical line serializes its
- * slope as the string "Infinity" and keeps the x-coordinate in `intercept`, and a horizontal one
- * has no x term, so both take the forms `equationString` gives them rather than y = mx + b.
+ * The line written the way the student reads it off the graph, rounded as the tile rounds it. A
+ * vertical line serializes its slope as the string "Infinity" and keeps the x-coordinate in
+ * `intercept`, and a horizontal one has no x term, so both take the forms `equationString` gives
+ * them rather than y = mx + b.
  */
 function lineEquation(line: any): string {
   const slope = Number(line.slope);
-  const intercept = Number(line.intercept);
+  const intercept = roundForDisplay(Number(line.intercept));
   if (isNaN(slope) || !isFinite(intercept)) { return ""; }
   if (!isFinite(slope)) { return ` x = ${intercept}`; }
   if (slope === 0) { return ` y = ${intercept}`; }
   const sign = intercept < 0 ? "-" : "+";
-  return ` y = ${slope}x ${sign} ${Math.abs(intercept)}`;
+  return ` y = ${roundForDisplay(slope)}x ${sign} ${Math.abs(intercept)}`;
 }
 
 /**

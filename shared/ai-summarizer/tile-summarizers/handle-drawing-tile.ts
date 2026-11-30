@@ -1,4 +1,4 @@
-import { AnnotationDescriberParams, TileHandlerParams } from "../ai-summarizer-types";
+import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
 import { drawingToTable } from "./drawing-to-table";
 
 // There is an alternative drawing tile handler in `ai-summarizer.ts` that outputs the SVG of the
@@ -24,13 +24,25 @@ export function handleDrawingTile({ tile }: TileHandlerParams): string|undefined
  * shape, so a reader can take the id from a sparrow straight to the row describing the shape.
  */
 export function describeDrawingObject(
-  { tile, objectId, objectType }: AnnotationDescriberParams
+  { tile, objectId, objectType, variables }: AnnotationDescriberParams
 ): string | undefined {
   const object = findDrawingObject(tile?.content?.objects, objectId);
   if (!object) { return undefined; }
+  // A chip's own id says nothing; the variable it shows is the whole of what the student sees on
+  // it, and a reader given the id would take it for the variable's.
+  if (object.type === "variable") { return variableChipPhrase(object, variables); }
   const kind = object.type ?? objectType ?? "object";
   const text = typeof object.text === "string" && object.text.trim() ? ` reading "${object.text}"` : "";
   return `${kind} ${objectId}${text}`;
+}
+
+function variableChipPhrase(object: any, variables: NormalizedVariable[]): string {
+  const variable = variables.find(candidate => candidate.id === object.variableId);
+  const name = variable?.displayName || variable?.name || object.variableId || object.id;
+  const value = variable?.value !== undefined
+    ? ` (${variable.value}${variable.unit ? ` ${variable.unit}` : ""})`
+    : "";
+  return `the variable chip for ${name}${value}`;
 }
 
 // Grouping moves a shape into its group's own `objects` array without changing its id, and the

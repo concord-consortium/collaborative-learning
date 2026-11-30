@@ -786,8 +786,7 @@ export function computeSlopeAndIntercept(xAxis?: IAxisModel, yAxis?: IAxisModel)
   return {slope, intercept};
 }
 
-// Defined in shared/ so the AI summarizer reads annotation endpoints with the same format the
-// client writes them with. Re-exported here because src/ already imports them from this file.
+// Re-exported from shared/annotations/object-ids.ts, which says why the format lives there.
 export { decipherDotId, getDotId };
 
 export function updateGraphContentWithNewSharedModelIds(

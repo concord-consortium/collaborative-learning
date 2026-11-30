@@ -2,7 +2,7 @@ import {
   AiSummarizerOptions, AnnotationDescriberParams, NormalizedAttribute, NormalizedDataSet, TileHandlerParams
 } from "../ai-summarizer-types";
 import { decipherCellId } from "../../annotations/object-ids";
-import { generateMarkdownTable, pluralize } from "../ai-summarizer-utils";
+import { generateMarkdownTable, genericObjectPhrase, pluralize } from "../ai-summarizer-utils";
 
 // After this many rows a table is truncated with a "...and N more rows" note. Applies regardless
 // of AiSummarizerOptions.dataSetTables -- unlike the document-level "Data Sets" summary, "full"
@@ -92,7 +92,7 @@ function renderCappedTable(headers: string[], rows: string[][]): string {
 export function describeTableObject(
   { tile, objectId, objectType, dataSets }: AnnotationDescriberParams
 ): string | undefined {
-  if (objectType !== "cell") { return undefined; }
+  if (objectType !== "cell") { return genericObjectPhrase(objectType, objectId); }
   const { caseId, attributeId } = decipherCellId(objectId);
   if (!caseId || !attributeId) { return undefined; }
 

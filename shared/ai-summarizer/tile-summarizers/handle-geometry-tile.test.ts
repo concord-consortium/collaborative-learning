@@ -6,6 +6,9 @@ const content = {
     p1: { id: "p1", type: "point", x: 1, y: 2 },
     p2: { id: "p2", type: "point", x: 3, y: 4, name: "B" },
     poly1: { id: "poly1", type: "polygon", points: ["p1", "p2"] },
+    // Polygons can be drawn on points the tile never stored -- a linked table's, plotted.
+    poly2: { id: "poly2", type: "polygon", points: ["c1:ay", "c2:ay", "gone:ay"] },
+    poly3: { id: "poly3", type: "polygon", points: ["p1", "c2:ay"] },
     line1: { id: "line1", type: "line", point1: "p1", point2: "p2" }
   }
 };
@@ -21,15 +24,13 @@ const linkedDataSet = {
   ]
 };
 
-function describe_(objectId: string, objectType?: string, dataSets: any[] = []) {
+function describe_(objectId: string, objectType?: string, dataSets: any[] = [], tileContent: any = content) {
   return describeGeometryObject({
-    tile: { id: "g1", content }, objectId, objectType, dataSets, variables: []
+    tile: { id: "g1", content: tileContent }, objectId, objectType, dataSets, variables: []
   });
 }
 
 describe("describeGeometryObject", () => {
-  // The geometry tile has no summarizer of its own, so a label that said only "point n4Kx" would
-  // name an id nothing else in the summary prints. The coordinates have to carry the phrase.
   it("names an unnamed point by its coordinates", () => {
     expect(describe_("p1", "point")).toBe("the point at (1, 2)");
   });
@@ -42,14 +43,33 @@ describe("describeGeometryObject", () => {
     expect(describe_("poly1", "polygon")).toBe("the polygon with 2 vertices");
   });
 
-  // A segment is never stored as an object: it is derived from its polygon, and its id carries the
-  // two point ids. Nothing but those points can name it.
   it("names a segment by the points it joins", () => {
     expect(describe_("p1::p2", "segment")).toBe("the segment from (1, 2) to (3, 4)");
   });
 
   it("reports nothing for a segment whose points are gone", () => {
     expect(describe_("p1::deleted", "segment")).toBeUndefined();
+  });
+
+  it("reports nothing for a segment whose polygon was deleted", () => {
+    const withoutPolygon = { type: "Geometry", objects: { p1: content.objects.p1, p2: content.objects.p2 } };
+    expect(describe_("p1::p2", "segment", [], withoutPolygon)).toBeUndefined();
+  });
+
+  // Removing a vertex between two others closes the gap, which makes a new segment of the pair it
+  // leaves adjacent and unmakes the two it had.
+  it("reports nothing for a pair of vertices a polygon does not join", () => {
+    const triangle = {
+      type: "Geometry",
+      objects: {
+        p1: content.objects.p1, p2: content.objects.p2, p3: { id: "p3", type: "point", x: 5, y: 6 },
+        poly: { id: "poly", type: "polygon", points: ["p1", "p2", "p3"] }
+      }
+    };
+    expect(describe_("p1::p3", "segment", [], triangle)).toBe("the segment from (1, 2) to (5, 6)");
+    expect(describe_("p2::p1", "segment", [], triangle)).toBe("the segment from (3, 4) to (1, 2)");
+    const openPair = { ...triangle, objects: { ...triangle.objects, poly: undefined as any } };
+    expect(describe_("p1::p3", "segment", [], openPair)).toBeUndefined();
   });
 
   it("names a line by the points it runs through", () => {
@@ -60,24 +80,29 @@ describe("describeGeometryObject", () => {
     expect(describe_("gone", "point")).toBeUndefined();
   });
 
-  // A linked point is plotted from a table case, so it is named the way the table names it.
   it("names a linked point by the row and column it comes from", () => {
-    const result = describeGeometryObject({
-      tile: { id: "g1", content },
-      objectId: "c2:a1",
-      objectType: "linkedPoint",
-      dataSets: [{
-        id: "ds1", providerId: "t1", tileIds: ["g1"], numCases: 2, data: [],
-        caseIds: ["c1", "c2"],
-        attributes: [{ id: "a1", name: "distance", values: ["10", "24.5"] }]
-      }],
-      variables: []
-    });
-    expect(result).toBe("the point from row 2 of distance (24.5)");
+    expect(describe_("c2:ay", "linkedPoint", [linkedDataSet]))
+      .toBe("the point from row 2 of distance (24.5)");
   });
 
-  // A polygon can be drawn on points the tile never stored -- the table's, plotted -- so looking
-  // only in `objects` would report every segment between them deleted.
+  it("reports nothing for a linked point from a data set this tile is not linked to", () => {
+    const unlinked = { ...linkedDataSet, tileIds: ["table1"] };
+    expect(describe_("c2:ay", "linkedPoint", [unlinked])).toBeUndefined();
+  });
+
+  it("reports nothing for a linked point whose value is not a number", () => {
+    const text = {
+      ...linkedDataSet,
+      attributes: [linkedDataSet.attributes[0], { id: "ay", name: "distance", values: ["10", "far"] }]
+    };
+    expect(describe_("c2:ay", "linkedPoint", [text])).toBeUndefined();
+  });
+
+  // The first attribute is the x axis, never a point of its own.
+  it("reports nothing for a linked point on the data set's first attribute", () => {
+    expect(describe_("c2:ax", "linkedPoint", [linkedDataSet])).toBeUndefined();
+  });
+
   it("names a segment between two linked table points", () => {
     expect(describe_("c1:ay::c2:ay", "segment", [linkedDataSet]))
       .toBe("the segment from (1, 10) to (2, 24.5)");

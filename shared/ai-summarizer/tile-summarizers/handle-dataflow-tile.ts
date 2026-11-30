@@ -35,10 +35,11 @@ export function handleDataflowTile({ tile }: TileHandlerParams): string|undefine
 }
 
 /**
- * Names a node with the same expression dataflow-to-graphviz.ts uses for its graph identifiers, so
- * a sparrow and the program diagram in the same summary call the node by one name. `name` holds
- * the raw internal type for nodes saved before orderedDisplayName existed, which is why the
- * fallback goes through displayNameForType rather than printing it.
+ * Names a node the way the program diagram in the same summary names it. The diagram's identifier
+ * is `Type:Name`, with a `#n` suffix where two nodes share both, so the phrase here is the name
+ * half of it: two same-named nodes read alike in a sparrow while the diagram still tells them
+ * apart. `name` holds the raw internal type for nodes saved before orderedDisplayName existed,
+ * which is why the fallback goes through displayNameForType rather than printing it.
  */
 export function describeDataflowObject(
   { tile, objectId }: AnnotationDescriberParams

@@ -24,9 +24,6 @@ describe("describeSimulatorObject", () => {
     expect(describe_("Z9", "pin")).toBeUndefined();
   });
 
-  // The simulator's mini-nodes mirror a Dataflow program through a shared model whose node list is
-  // volatile -- never written to the document. The ids match the program's, so the program is where
-  // the name comes from.
   it("names a mini-node after the dataflow node it mirrors", () => {
     expect(describe_("n1", "node")).toBe("the Sensor 1 node, shown in the simulation");
   });
@@ -41,5 +38,9 @@ describe("describeSimulatorObject", () => {
     const program = { nodes: { n2: { name: "Sensor" } } };
     const tileMap = { df1: { id: "df1", content: { type: "Dataflow", program } } };
     expect(describe_("n1", "node", tileMap)).toBeUndefined();
+  });
+
+  it("falls back to a clumsy phrase for an object type it does not handle", () => {
+    expect(describe_("d4", "dial")).toBe("dial d4");
   });
 });

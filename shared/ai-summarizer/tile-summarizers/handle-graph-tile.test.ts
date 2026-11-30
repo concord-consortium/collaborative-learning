@@ -92,6 +92,18 @@ describe("describeGraphObject", () => {
     expect(describe_("dot:{deleted}:{ax}:{ay}", "dot")).toBeUndefined();
   });
 
+  it.each([["an empty", ""], ["a non-numeric", "soon"]])(
+    "reports nothing for a dot with %s value", (_label, value) => {
+      const cleared = {
+        ...graphDataSet,
+        attributes: [graphDataSet.attributes[0], { id: "ay", name: "distance", values: ["10", value] }]
+      };
+      expect(describeGraphObject({
+        tile: { id: "graph1", content: plottingTimeAgainstDistance },
+        objectId: "dot:{c2}:{ax}:{ay}", objectType: "dot", dataSets: [cleared], variables: []
+      })).toBeUndefined();
+    });
+
   it("names a movable line handle, with the line's equation", () => {
     const content = {
       type: "Graph",
@@ -107,8 +119,6 @@ describe("describeGraphObject", () => {
     expect(describe_("movable_line_handle:{}:upper", "movable-line-handle")).toBeUndefined();
   });
 
-  // A vertical line's slope serializes as the string "Infinity", with the x-coordinate in
-  // intercept; `y = Infinityx + 3` would misstate the line the student drew.
   it("writes a vertical movable line as x = its intercept", () => {
     const content = {
       type: "Graph",
@@ -137,8 +147,6 @@ describe("describeGraphObject", () => {
     expect(describe_("movable_line_handle:{}:lower", "movable-line-handle", content)).toBeUndefined();
   });
 
-  // Changing which columns a graph plots leaves the data set, the case and the old attributes all
-  // in place, so the values behind a stale dot stay findable long after the dot is gone.
   it("reports nothing for a dot the graph no longer plots", () => {
     const content = {
       type: "Graph",
@@ -175,11 +183,25 @@ describe("describeGraphObject", () => {
       .toBe("the equation of the movable line y = 0.5x + 1");
   });
 
+  it("rounds a dragged movable line's equation the way the tile does", () => {
+    const content = {
+      type: "Graph",
+      adornments: [{
+        type: "Movable Line",
+        lines: { "{}": { slope: 1.9873015, intercept: -3.0416666 } }
+      }]
+    };
+    expect(describe_("movable_line_equation:{}", "movable-line-equation", content))
+      .toBe("the equation of the movable line y = 1.99x - 3.04");
+  });
+
   it("names a plotted variable point by its two variables", () => {
     expect(describe_("var:{v1}:{v2}", "variable")).toBe("the plotted point for speed against drag");
   });
 
-  it("reports nothing for an object type it does not handle", () => {
-    expect(describe_("whatever", "mystery")).toBeUndefined();
+  // An object type no describer here knows is not an object that has been deleted: saying nothing
+  // would have the summary report it as gone. A clumsy phrase is the signal that a case is owed.
+  it("falls back to a clumsy phrase for an object type it does not handle", () => {
+    expect(describe_("whatever", "mystery")).toBe("mystery whatever");
   });
 });

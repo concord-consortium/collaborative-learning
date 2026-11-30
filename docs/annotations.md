@@ -34,10 +34,16 @@ to and whose edges are the sparrows themselves, labelled with the student's own 
 
 Each tile type contributes one `describe<Tile>Object` function, exported from its summarizer in
 `shared/ai-summarizer/tile-summarizers/` and registered by content type in
-`shared/ai-summarizer/annotations-summary.ts`. It takes an `objectId` and `objectType` and returns a
-short phrase naming the object as a reader would recognise it -- `row 5 of distance (34.5)`, `the
-point at 1` -- or `undefined` if the tile no longer holds such an object, in which case the sparrow
-is left out of the graph and counted in the section's closing line.
+`shared/ai-summarizer/annotations-summary.ts`. It is given the tile's snapshot, the `objectId` and
+`objectType`, and the document's data sets and variables (`AnnotationDescriberParams`), and returns
+a short phrase naming the object as a reader would recognize it -- `row 5 of distance (34.5)`, `the
+point at 1` -- or `undefined` if the tile no longer holds such an object.
+
+`undefined` does not drop the sparrow. One surviving anchor still holds the arrow on screen, so the
+end that went missing is drawn as a bare point and the sparrow is rendered; only a sparrow whose
+ends have both gone is left out of the graph and counted in the section's closing line. This is why
+a describer must say `undefined` for a deleted object and nothing else: it is the only way the
+summary can tell a deleted anchor from one it merely has no words for.
 
 Two things to know when writing one:
 

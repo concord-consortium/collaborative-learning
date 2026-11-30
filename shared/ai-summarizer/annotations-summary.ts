@@ -6,14 +6,15 @@
  * "+10" arrows are one strategy, not two arrows, and only a graph makes the chain visible. The
  * document's Dataflow tiles already serialize to DOT for the same reason.
  *
- * Node ids are `tileId:objectId`, so the same anchor in two sparrows is the same node and the path
- * through them survives.
+ * An anchor's node id is `tileId:objectId`, so the same anchor in two sparrows is the same node
+ * and the path through them survives. A loose end gets a `freeN` point of its own instead: two
+ * sparrows pointing at nothing are not pointing at the same nothing.
  */
 import {
   AiSummarizerOptions, AnnotationDescriber, AnnotationDescriberParams, NormalizedAnnotation,
   NormalizedDataSet, NormalizedVariable, TileMap
 } from "./ai-summarizer-types";
-import { heading, pluralize } from "./ai-summarizer-utils";
+import { genericObjectPhrase, heading, pluralize } from "./ai-summarizer-utils";
 import { escapeDotString } from "./tile-summarizers/dataflow-to-graphviz";
 import { describeDataflowObject } from "./tile-summarizers/handle-dataflow-tile";
 import { describeDrawingObject } from "./tile-summarizers/handle-drawing-tile";
@@ -25,7 +26,7 @@ import { describeTableObject } from "./tile-summarizers/handle-table-tile";
 import { describeTextObject } from "./tile-summarizers/handle-text-tile";
 
 // Keyed on tile content type rather than tried in turn like `defaultTileHandlers`, so that
-// `undefined` from a describer means one thing: no such object any more. With a first-match array
+// `undefined` from a describer means one thing: no such object anymore. With a first-match array
 // it would also mean "not my tile type", and a sparrow anchored to a deleted object could not be
 // told from one whose describer simply declined it. A type with no entry falls to the backstop.
 const describersByType: Record<string, AnnotationDescriber> = {
@@ -46,8 +47,8 @@ const describersByType: Record<string, AnnotationDescriber> = {
  */
 function describeObjectGenerically({ tile, objectId, objectType }: AnnotationDescriberParams) {
   const found = findObjectById(tile?.content, objectId);
-  const kind = (typeof found?.type === "string" && found.type) || objectType || "object";
-  return `${kind} ${objectId}`;
+  const kind = (typeof found?.type === "string" && found.type) || objectType;
+  return genericObjectPhrase(kind, objectId);
 }
 
 function findObjectById(node: any, objectId: string): any {
@@ -93,8 +94,8 @@ export function annotationsSummary({
     const source = resolveEnd(annotation.sourceObject, { dataSets, variables, tileMap });
     const target = resolveEnd(annotation.targetObject, { dataSets, variables, tileMap });
     // One surviving anchor is enough to draw an arrow: the client positions the other end relative
-    // to the anchor it still has, so a sparrow that lost one of its objects is on screen, now
-    // pointing at bare canvas. Only when neither end resolves does it stop rendering.
+    // to the anchor it still has, so a sparrow that lost one of its objects is still on screen,
+    // with that end on bare canvas. Only when neither end resolves does it stop rendering.
     if (typeof source === "string" && typeof target === "string") {
       skipped++;
       continue;
@@ -147,9 +148,18 @@ function resolveEnd(
   if (!object) { return "free"; }
   const tile = context.tileMap?.[object.tileId];
   if (!tile) { return "missing"; }
-  const phrase = describeAnchoredObject({
-    tile, objectId: object.objectId, objectType: object.objectType, ...context
-  });
+  let phrase: string | undefined;
+  try {
+    phrase = describeAnchoredObject({
+      tile, objectId: object.objectId, objectType: object.objectType, ...context
+    });
+  } catch (error) {
+    // A describer splits and matches its way through ids and snapshots the client wrote, so a
+    // document stored in a shape it does not expect can throw. Nothing between here and
+    // documentSummarizer catches, and neither do its callers, so an unguarded throw costs the
+    // whole summary -- every tile in the document -- to save one end of one arrow.
+    console.error("Error describing annotation endpoint:", error, object);
+  }
   if (!phrase) { return "missing"; }
   return {
     // Escaped like the labels are: an object id is not always inert text. A movable line's key is

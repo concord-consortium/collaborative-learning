@@ -54,8 +54,6 @@ describe("describeDrawingObject", () => {
     expect(describe_("o1", "rectangle")).toBe("rectangle o1");
   });
 
-  // The drawing summarizer already prints an id column for every shape, so the id in the label is
-  // what lets a reader find the shape there.
   it("quotes a text object's words, which are the student's", () => {
     expect(describe_("o2", "text")).toBe('text o2 reading "goes up by 10"');
   });
@@ -76,5 +74,14 @@ describe("describeDrawingObject", () => {
 
   it("finds a shape inside a group within a group", () => {
     expect(describe_("o6", "vector")).toBe("vector o6");
+  });
+
+  it("names the variable a chip shows, not the chip", () => {
+    const withChip = { type: "Drawing", objects: [{ id: "c1", type: "variable", variableId: "v1" }] };
+    const result = describeDrawingObject({
+      tile: { id: "d1", content: withChip }, objectId: "c1", objectType: "variable", dataSets: [],
+      variables: [{ id: "v1", name: "speed", value: 12, unit: "m/s" }]
+    });
+    expect(result).toBe("the variable chip for speed (12 m/s)");
   });
 });

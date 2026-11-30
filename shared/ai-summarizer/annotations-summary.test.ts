@@ -2,8 +2,10 @@ import { documentSummarizer } from "./ai-summarizer";
 import { annotationsSummary } from "./annotations-summary";
 import { NormalizedAnnotation, TileMap } from "./ai-summarizer-types";
 
-function params(annotations: NormalizedAnnotation[], tileMap: TileMap, minimal = false) {
-  return { annotations, tileMap, dataSets: [], variables: [], options: { minimal }, headingLevel: 1 };
+function params(
+  annotations: NormalizedAnnotation[], tileMap: TileMap, minimal = false, dataSets: any[] = []
+) {
+  return { annotations, tileMap, dataSets, variables: [], options: { minimal }, headingLevel: 1 };
 }
 
 // An Expression tile has no describer, so every endpoint here falls to the generic backstop.
@@ -114,8 +116,6 @@ describe("annotationsSummary", () => {
     expect(result).toContain('[label="goes up by \\"10\\"\\nevery time"];');
   });
 
-  // A movable line's key is `JSON.stringify(subPlotKey)`, so its object id can carry double quotes
-  // and would otherwise close the DOT identifier partway through.
   it("escapes a quote in the object id, not just in the label", () => {
     const result = annotationsSummary(params([{
       id: "a1",
@@ -142,11 +142,9 @@ describe("annotationsSummary", () => {
 
 describe("annotationsSummary with endpoints that no longer exist", () => {
   // Nothing prunes an annotation when its anchor is deleted: the arrow stops rendering only when
-  // it has lost both of them. A skipped sparrow is one the teacher cannot see either.
+  // it has no anchor left. A skipped sparrow is one the teacher cannot see either.
   const tileMap: TileMap = { t1: { id: "t1", content: { type: "Expression" } } };
 
-  // One anchor still holds the arrow on screen -- the client positions the loose end relative to
-  // it -- so the sparrow is drawn, with the end that went missing marked for what it is.
   it("draws a sparrow that has lost one of its two anchors", () => {
     const withOneAnchor: TileMap = {
       t1: { id: "t1", content: { type: "Expression", objects: [{ id: "o1", type: "blob" }] } }
@@ -186,8 +184,6 @@ describe("annotationsSummary with endpoints that no longer exist", () => {
     expect(result).toContain("3 are not shown");
   });
 
-  // With nothing left to draw, an empty digraph says only that the summarizer ran. The count line
-  // is the whole of what is known.
   it("writes no digraph when every sparrow is skipped", () => {
     const result = annotationsSummary(params([
       { id: "a1", sourceObject: { tileId: "gone", objectId: "o1" } }
@@ -259,5 +255,87 @@ describe("sparrows across a whole document", () => {
     expect(result).toContain('"table1:cell:{c1}:{a1}" [label="row 1 of distance (10) — Table \\"Trip\\""];');
     expect(result).toContain('"n1:p1" [label="the point at 10 — Numberline"];');
     expect(result).toContain('"table1:cell:{c1}:{a1}" -> "n1:p1" [label="same distance"];');
+  });
+
+  // Students' own documents are sectioned, and that is the path the section takes to a real
+  // summary: one row with no section header is the shape only a fixture usually has.
+  it("writes the section into a document that has sections", () => {
+    const sectioned = {
+      ...document,
+      rowOrder: ["header1", "row1", "header2", "row2"],
+      rowMap: {
+        header1: { isSectionHeader: true, sectionId: "introduction" },
+        row1: { id: "row1", tiles: [{ tileId: "table1" }] },
+        header2: { isSectionHeader: true, sectionId: "now-what-do-you-know" },
+        row2: { id: "row2", tiles: [{ tileId: "n1" }] }
+      }
+    };
+    const result = documentSummarizer(sectioned, {});
+
+    expect(result).toContain("## Sparrows");
+    expect(result).toContain('"table1:cell:{c1}:{a1}" -> "n1:p1" [label="same distance"];');
+    expect(result).toContain("now-what-do-you-know");
+  });
+
+  // The annotations map is not a sparrow list: it is where anything anchored to the document goes.
+  // Counting an entry with no endpoint at all would overstate what the student drew.
+  it("leaves an annotation with neither endpoint out of the count", () => {
+    const withStray = {
+      ...document,
+      annotations: { ...document.annotations, stray: { id: "stray", type: "arrowAnnotation" } }
+    };
+    const result = documentSummarizer(withStray, {});
+
+    expect(result).toContain("This document has 1 sparrow.");
+    expect(result).not.toContain("not shown");
+  });
+});
+
+// Each registered type gets its own describer, and a describer that cannot find the object says
+// so. An unregistered type would instead reach the generic backstop, which always has a phrase --
+// so a sparrow end that resolves to "a deleted object" is proof the registry entry is wired up.
+describe("the describer registry", () => {
+  const deletedObject: Array<[string, string]> = [
+    ["Dataflow", "node"],
+    ["Drawing", "object"],
+    ["Geometry", "point"],
+    ["Graph", "dot"],
+    ["Numberline", "point"],
+    ["Simulator", "node"],
+    ["Table", "cell"],
+    ["Text", "highlight"]
+  ];
+
+  it.each(deletedObject)("sends a %s object to its own describer", (type, objectType) => {
+    const result = annotationsSummary(params([{
+      id: "a1",
+      text: "gone",
+      sourceObject: { tileId: "anchor", objectId: "o1" },
+      targetObject: { tileId: "t1", objectId: "o1", objectType }
+    }], {
+      anchor: { id: "anchor", content: { type: "Expression", objects: [{ id: "o1", type: "blob" }] } },
+      t1: { id: "t1", content: { type } }
+    }));
+
+    expect(result).toContain('"free1" [label="a deleted object", shape=point];');
+    expect(result).toContain('"anchor:o1" -> "free1" [label="gone"];');
+    expect(result).not.toContain("t1:o1");
+  });
+
+  it("marks an end missing when its describer throws", () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = annotationsSummary(params([{
+      id: "a1",
+      sourceObject: { tileId: "anchor", objectId: "o1" },
+      targetObject: { tileId: "t1", objectId: "cell:{c1}:{a1}", objectType: "cell" }
+    }], {
+      anchor: { id: "anchor", content: { type: "Expression", objects: [{ id: "o1", type: "blob" }] } },
+      t1: { id: "t1", content: { type: "Table" } }
+      // A shared data set entry with no tile list is a shape the describers walk straight into.
+    }, false, [{ id: "ds1" }]));
+
+    expect(result).toContain('"free1" [label="a deleted object", shape=point];');
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

@@ -180,9 +180,10 @@ export interface AnnotationDescriberParams {
 }
 
 /**
- * Returns `undefined` only when the tile no longer holds such an object, which is what drops the
- * sparrow from the graph. A describer that cannot phrase an object it does have should say
- * something clumsy rather than nothing.
+ * Returns `undefined` only when the tile no longer holds such an object. That end of the sparrow is
+ * then drawn as a bare point, since one surviving anchor still holds the arrow on screen; a sparrow
+ * is dropped from the graph only when neither end resolves. A describer that cannot phrase an
+ * object it does have should say something clumsy rather than nothing.
  */
 export interface AnnotationDescriber {
   (params: AnnotationDescriberParams): string | undefined;

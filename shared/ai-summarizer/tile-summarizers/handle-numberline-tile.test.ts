@@ -21,6 +21,10 @@ describe("describeNumberlineObject", () => {
     expect(describe_("p1", { p1: { id: "p1", xValue: 2, isOpen: true } })).toBe("the open point at 2");
   });
 
+  it("rounds a dragged point to the precision the tile shows", () => {
+    expect(describe_("p1", { p1: { id: "p1", xValue: 2.3746268 } })).toBe("the point at 2.37");
+  });
+
   it("reports nothing for a point the tile no longer holds", () => {
     expect(describe_("gone", { p1: { id: "p1", xValue: 1 } })).toBeUndefined();
   });

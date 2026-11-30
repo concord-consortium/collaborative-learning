@@ -1,5 +1,6 @@
 import { slateToMarkdown } from "../../slate-to-markdown";
 import { AnnotationDescriberParams, TileHandlerParams } from "../ai-summarizer-types";
+import { genericObjectPhrase } from "../ai-summarizer-utils";
 
 export function handleTextTile({ tile, options }: TileHandlerParams): string|undefined {
   const content: any = tile.model.content;
@@ -55,5 +56,5 @@ export function describeTextObject(
     return `the variable chip for ${name}${value}`;
   }
 
-  return undefined;
+  return genericObjectPhrase(objectType, objectId);
 }

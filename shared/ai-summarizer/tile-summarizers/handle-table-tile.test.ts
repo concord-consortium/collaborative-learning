@@ -44,7 +44,7 @@ describe("describeTableObject", () => {
     expect(describe_("cell:{c1}:{deleted}")).toBeUndefined();
   });
 
-  it("reports nothing for an object type it does not handle", () => {
-    expect(describe_("c1", "row")).toBeUndefined();
+  it("falls back to a clumsy phrase for an object type it does not handle", () => {
+    expect(describe_("c1", "row")).toBe("row c1");
   });
 });
