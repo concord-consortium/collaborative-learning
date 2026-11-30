@@ -13,6 +13,9 @@ import {
 import { createDefaultSectionedContent } from "../../models/document/sectioned-content";
 import { kImageTileType } from "../../models/tiles/image/image-content";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
+import { Logger } from "../../lib/logger";
+import { LogEventName } from "../../lib/logger-types";
+import { reportErrorToRollbar } from "../../lib/misc";
 import {
   removeLoadingMessage, showLoadingMessage, logLoadingAndDocumentMeasurements
 } from "../../utilities/loading-utils";
@@ -25,21 +28,32 @@ import "./document-workspace.scss";
 // single switch, which is the realistic case; the bound is what stops a run of switches from spinning.
 const kGroupDocumentOpenAttempts = 2;
 
+// How long a student waits before being told their document did not open. Long enough that a slow
+// school network usually wins the race, short enough that nobody settles into a workspace that will
+// never hold their work. A document that arrives after this replaces the message.
+const kDocumentOpenTimeoutMs = 10 * 1000;
+
 interface IProps extends IBaseProps {
+}
+
+interface IState {
+  primaryDocumentOpenFailed: boolean;
 }
 
 
 @inject("stores")
 @observer
-export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
+export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private imageDragDrop: ImageDragDrop;
   private primaryDocument?: DocumentModelType;
   private primaryDocumentLoaded = false;
   private groupChangeDisposer?: IReactionDisposer;
   private unmounted = false;
+  private openTimeout?: number;
 
   constructor(props: IProps) {
     super(props);
+    this.state = { primaryDocumentOpenFailed: false };
 
     showLoadingMessage(`Building ${translate("workspace")}`);
     this.imageDragDrop = new ImageDragDrop({
@@ -48,6 +62,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   }
 
   public componentDidMount() {
+    this.openTimeout = window.setTimeout(this.handleDocumentOpenTimeout, kDocumentOpenTimeoutMs);
     this.guaranteeInitialDocuments();
 
     // Keep the primary document in step with the user's group. Watching the primary's group id
@@ -90,8 +105,33 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
 
   public componentWillUnmount() {
     this.unmounted = true;
+    this.clearOpenTimeout();
     this.groupChangeDisposer?.();
   }
+
+  private clearOpenTimeout() {
+    if (this.openTimeout !== undefined) {
+      window.clearTimeout(this.openTimeout);
+      this.openTimeout = undefined;
+    }
+  }
+
+  // The promise the primary document is awaited on has no reject path and no timeout, so a listener
+  // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
+  // is bounded here because this is the only place that knows the student is looking at the gap.
+  private handleDocumentOpenTimeout = () => {
+    this.openTimeout = undefined;
+    const { persistentUI: { problemWorkspace }, user } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+
+    this.setState({ primaryDocumentOpenFailed: true });
+    // The log message already carries the student, their class, the problem and any disconnect
+    // counts, so only what is particular to this failure is worth naming.
+    const detail = { waitedMs: kDocumentOpenTimeoutMs, startsInGroupDocument: this.startsInGroupDocumentAsStudent };
+    Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
+    reportErrorToRollbar(new Error("The student's primary document did not open"),
+      { ...detail, userId: `${user.id}@${user.portal}` });
+  };
 
   public componentDidUpdate(): void {
     // ----------------------- Logging Loading & Document Measurements -------------------------

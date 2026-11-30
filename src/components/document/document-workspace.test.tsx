@@ -1,5 +1,7 @@
 import { DocumentWorkspaceComponent } from "./document-workspace";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
+import { Logger } from "../../lib/logger";
+import { LogEventName } from "../../lib/logger-types";
 
 // The component reads everything through `this.props.stores`, so the File ▸ Group Doc handler can be
 // exercised on a bare instance. Only the three collaborators it touches are stubbed.
@@ -60,5 +62,60 @@ describe("DocumentWorkspaceComponent File ▸ Group Doc", () => {
     await openGroupDocument(stores);
     expect(stores.ui.setError).toHaveBeenCalledWith(failure);
     expect(stores.persistentUI.problemWorkspace.setPrimaryDocument).not.toHaveBeenCalled();
+  });
+});
+
+const buildTimeoutStores = (primaryDocumentKey?: string, document?: any) => ({
+  persistentUI: { problemWorkspace: { primaryDocumentKey } },
+  documents: { getDocument: jest.fn().mockReturnValue(document) },
+  appConfig: { startsInGroupDocument: false },
+  user: { id: "42", portal: "learn.concord.org", isStudent: true }
+});
+
+describe("DocumentWorkspaceComponent when the primary document does not open", () => {
+  // Nothing rejects or times out the promise the primary document is awaited on, so without this the
+  // workspace stays blank with no record anywhere that it did.
+  it("reports the failure once the wait is up", () => {
+    const stores = buildTimeoutStores();
+    const component: any = new WrappedComponent({ stores });
+    component.setState = jest.fn();
+    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+
+    component.handleDocumentOpenTimeout();
+
+    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentOpenFailed: true });
+    expect(logSpy).toHaveBeenCalledWith(
+      LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.objectContaining({ waitedMs: 10000 })
+    );
+    logSpy.mockRestore();
+  });
+
+  // The document arriving a moment before the timer fires is the common case on a slow connection,
+  // and a student whose document is on screen must never be told it is missing.
+  it("says nothing when the document arrived before the wait was up", () => {
+    const stores = buildTimeoutStores("doc-1", { key: "doc-1" });
+    const component: any = new WrappedComponent({ stores });
+    component.setState = jest.fn();
+    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+
+    component.handleDocumentOpenTimeout();
+
+    expect(component.setState).not.toHaveBeenCalled();
+    expect(logSpy).not.toHaveBeenCalled();
+    logSpy.mockRestore();
+  });
+
+  it("says nothing after the workspace has gone away", () => {
+    const stores = buildTimeoutStores();
+    const component: any = new WrappedComponent({ stores });
+    component.setState = jest.fn();
+    component.unmounted = true;
+    const logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+
+    component.handleDocumentOpenTimeout();
+
+    expect(component.setState).not.toHaveBeenCalled();
+    expect(logSpy).not.toHaveBeenCalled();
+    logSpy.mockRestore();
   });
 });
