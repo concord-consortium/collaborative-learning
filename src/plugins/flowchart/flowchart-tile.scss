@@ -8,7 +8,7 @@
     flex: 1;
     min-height: 0;
 
-    // Focusable only so a click can give it the delete keys; it's never a Tab stop.
+    // Focused by clicks, for the delete keys; no focus ring for mouse focus.
     &:focus:not(:focus-visible) {
       outline: none;
     }
@@ -18,7 +18,7 @@
       cursor: default;
     }
 
-    // The box drawn while drag-selecting: dashed grey, like a shape's selection border.
+    // The box drawn while drag-selecting: dashed gray, like a shape's selection border.
     .react-flow__selection {
       background: none;
       border: 1.5px dashed #777;

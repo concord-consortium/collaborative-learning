@@ -23,8 +23,7 @@ registerTileComponentInfo({
   tileEltClass: "flowchart-tool-tile",
   Icon,
   HeaderIcon,
-  // The tile selects itself (see FlowchartToolComponent), so a modifier-click on a shape doesn't
-  // also toggle the tile out of the selected tiles.
+  // FlowchartToolComponent selects the tile itself (see handlePressCapture).
   tileHandlesOwnSelection: true
 });
 

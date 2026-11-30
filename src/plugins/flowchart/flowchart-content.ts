@@ -1,5 +1,5 @@
 import { reaction } from "mobx";
-import { addDisposer, getSnapshot, types, Instance, SnapshotIn } from "mobx-state-tree";
+import { addDisposer, getSnapshot, types, Instance } from "mobx-state-tree";
 import stringify from "json-stringify-pretty-compact";
 import { TileContentModel } from "../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../models/tiles/tile-content-info";
@@ -36,8 +36,6 @@ export const FlowchartNodeModel = types
       self.y = y;
     }
   }));
-export interface FlowchartNodeModelType extends Instance<typeof FlowchartNodeModel> {}
-export interface FlowchartNodeSnapshotIn extends SnapshotIn<typeof FlowchartNodeModel> {}
 
 export function defaultFlowchartContent(): FlowchartContentModelType {
   return FlowchartContentModel.create();
@@ -80,7 +78,10 @@ export const FlowchartContentModel = TileContentModel
     }
   }))
   .views(self => ({
-    /** The first spot down the diagonal from the origin that no shape is sitting on exactly. */
+    /**
+     * The first spot down the diagonal that no shape is sitting on exactly. When every spot is
+     * taken, it cycles through them by shape count.
+     */
     get nextNodePosition() {
       const spot = (step: number) => ({
         x: kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
@@ -97,14 +98,11 @@ export const FlowchartContentModel = TileContentModel
   .actions(self => ({
     setSelectedIds(ids: string[]) {
       self.selection = ids.filter(id => self.getNode(id));
-    },
-    clearSelection() {
-      self.selection = [];
     }
   }))
   .actions(self => ({
     afterCreate() {
-      // Drop the ids of shapes that have gone, so a shape brought back by redo isn't selected.
+      // Prune stale ids (see selectedIds), so a shape brought back by redo isn't reselected.
       addDisposer(self, reaction(
         () => self.selectedIds.length !== self.selection.length,
         isStale => { if (isStale) self.setSelectedIds(self.selection); }
@@ -117,9 +115,6 @@ export const FlowchartContentModel = TileContentModel
       const { x, y } = position ?? self.nextNodePosition;
       self.nodes.push({ shape, x, y });
       return self.nodes[self.nodes.length - 1];
-    },
-    moveNode(id: string, x: number, y: number) {
-      self.getNode(id)?.setPosition(x, y);
     },
     /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {

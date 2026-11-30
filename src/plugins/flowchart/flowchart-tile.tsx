@@ -11,7 +11,7 @@ import { hasSelectionModifier } from "../../utilities/event-utils";
 import { HotKeys } from "../../utilities/hot-keys";
 import { FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { IFlowchartNodeData, kFlowchartNodeTypes, kSelectionPadding } from "./flowchart-nodes";
+import { IFlowchartNodeData, kFlowchartNodeTypes, kSelectionMargin } from "./flowchart-nodes";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
@@ -23,17 +23,36 @@ const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 
 type DragPositions = Record<string, XYPosition>;
 
+interface ISize { width: number; height: number; }
+
 /**
- * Stops dragged shapes from going so far up or left that they (or their selection border) are
- * off the canvas, which can't be scrolled to bring them back. All the shapes in one drag are
- * shifted by the same amount, so a selection keeps its arrangement.
+ * How far to shift the span [start, end] so that it, plus the selection margin, fits in
+ * [0, size]. The start edge wins when the span is too big to fit.
  */
-function keepDraggedShapesOnCanvas(changes: NodeChange[]) {
+function shiftOntoCanvas(start: number, end: number, size: number) {
+  const intoEnd = size > 0 ? Math.min(0, size - kSelectionMargin - end) : 0;
+  return Math.max(intoEnd, kSelectionMargin - start);
+}
+
+/**
+ * Keeps dragged shapes, and their selection borders, inside the canvas, which can't be panned
+ * to bring them back. All the shapes in one drag are shifted by the same amount, so a selection
+ * keeps its arrangement. A canvas size of 0 (not laid out yet) only limits the top and left.
+ */
+function keepDraggedShapesOnCanvas(changes: NodeChange[], canvas: ISize,
+    sizeOf: (id: string) => ISize | undefined) {
   const dragged = changes.filter((c): c is NodePositionChange & { position: XYPosition } =>
     c.type === "position" && !!c.dragging && !!c.position);
   if (!dragged.length) return;
-  const dx = Math.max(0, kSelectionPadding - Math.min(...dragged.map(c => c.position.x)));
-  const dy = Math.max(0, kSelectionPadding - Math.min(...dragged.map(c => c.position.y)));
+  const bounds = dragged.map(c => {
+    const size = sizeOf(c.id) ?? { width: 0, height: 0 };
+    return { x: c.position.x, y: c.position.y, right: c.position.x + size.width,
+      bottom: c.position.y + size.height };
+  });
+  const dx = shiftOntoCanvas(Math.min(...bounds.map(b => b.x)),
+    Math.max(...bounds.map(b => b.right)), canvas.width);
+  const dy = shiftOntoCanvas(Math.min(...bounds.map(b => b.y)),
+    Math.max(...bounds.map(b => b.bottom)), canvas.height);
   if (dx || dy) {
     dragged.forEach(c => { c.position = { x: c.position.x + dx, y: c.position.y + dy }; });
   }
@@ -46,6 +65,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // React Flow builds its element ids from flowId, so each instance (including read-only copies
   // and thumbnails of the same tile) needs its own.
   const flowId = useId();
+
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   // While a drag is under way the shapes follow the pointer here, and the model is only told
   // where they ended up once the drag stops, in one moveNodes call.
@@ -66,8 +87,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     selected: !readOnly && content.isSelected(node.id)
   }));
 
-  // React Flow only knows about one press at a time, so two selection cases that Drawing
-  // supports need help from here (both are set up on the press and used in handleNodesChange):
+  // Two selection cases that Drawing supports and React Flow doesn't are handled here. Both are
+  // set up on the press, then finished in handleNodesChange or on the release:
   // - A modifier-press on empty canvas starts a box that adds to the selection. React Flow
   //   clears the selection first, so the shapes selected before the press are kept here.
   // - A modifier-press on a selected shape takes it out of the selection as soon as the button
@@ -77,19 +98,26 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const pendingDeselect = useRef<string | null>(null);
 
   useEffect(() => {
-    const handlePointerUp = () => {
-      boxBaseSelection.current = null;
+    const applyPendingDeselect = () => {
       const id = pendingDeselect.current;
       pendingDeselect.current = null;
       if (id && content.isSelected(id)) {
         content.setSelectedIds(content.selectedIds.filter(selectedId => selectedId !== id));
       }
     };
-    window.addEventListener("mouseup", handlePointerUp);
-    window.addEventListener("touchend", handlePointerUp);
+    const endBox = () => { boxBaseSelection.current = null; };
+    // The two cases need opposite phases on the release. React Flow drags shapes with d3-drag,
+    // which stops the release from going any further, so the deselect listens in the capture
+    // phase (d3's own capture listener is added on each press, after this one, so this runs
+    // first). React Flow's empty-canvas release clears the selection again unless a box was
+    // drawn, so the box's base selection lasts until after that, in the bubble phase.
+    const listeners: [string, () => void, boolean][] = [
+      ["mouseup", applyPendingDeselect, true], ["touchend", applyPendingDeselect, true],
+      ["mouseup", endBox, false], ["touchend", endBox, false]
+    ];
+    listeners.forEach(([type, listener, capture]) => window.addEventListener(type, listener, capture));
     return () => {
-      window.removeEventListener("mouseup", handlePointerUp);
-      window.removeEventListener("touchend", handlePointerUp);
+      listeners.forEach(([type, listener, capture]) => window.removeEventListener(type, listener, capture));
     };
   }, [content]);
 
@@ -148,7 +176,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     }
 
     // Dragging: positions arrive while dragging, then a final change with no position.
-    keepDraggedShapesOnCanvas(changes);
+    const canvas = canvasRef.current;
+    keepDraggedShapesOnCanvas(changes,
+      { width: canvas?.clientWidth ?? 0, height: canvas?.clientHeight ?? 0 }, id => content.getNode(id));
     let nextDrag: DragPositions | undefined;
     const moves: { id: string, x: number, y: number }[] = [];
     changes.forEach(c => {
@@ -178,14 +208,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
       <BasicEditableTileTitle />
       <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-      <div className="flowchart-canvas" tabIndex={-1} onKeyDown={handleKeyDown}>
+      <div className="flowchart-canvas" ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown}>
         <ReactFlow
           id={flowId}
           nodes={nodes}
           nodeTypes={kFlowchartNodeTypes}
           onNodesChange={readOnly ? undefined : handleNodesChange}
           defaultViewport={kDefaultViewport}
-          // Otherwise dragging a shape to the edge scrolls the canvas, which can't be scrolled back.
+          // Otherwise dragging a shape to the edge pans the view, which can't be panned back.
           autoPanOnNodeDrag={false}
           nodesDraggable={!readOnly}
           elementsSelectable={!readOnly}
@@ -202,7 +232,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           disableKeyboardA11y
           attributionPosition="bottom-left"
           // React Flow listens for these keys on the whole document and cancels their default
-          // action, so only the selection keys are turned on, and only where shapes can be
+          // action, so only the multi-selection keys are turned on, and only where shapes can be
           // selected. Deleting goes through the toolbar and handleKeyDown instead.
           deleteKeyCode={null}
           selectionKeyCode={null}

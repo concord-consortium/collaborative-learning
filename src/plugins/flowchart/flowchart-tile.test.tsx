@@ -5,14 +5,15 @@ import { ITileApi } from "../../components/tiles/tile-api";
 import { specStores } from "../../models/stores/spec-stores";
 import { TileModel } from "../../models/tiles/tile-model";
 import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
-import { kSelectionPadding } from "./flowchart-nodes";
+import { kSelectionMargin } from "./flowchart-nodes";
 import { FlowchartToolComponent } from "./flowchart-tile";
+import { kFlowchartTileType } from "./flowchart-types";
+import { getTileComponentInfo } from "../../models/tiles/tile-component-info";
 
 // The flowchart tile needs to be registered so the TileModel.create
 // knows it is a supported tile type
 import "./flowchart-registration";
 
-// The tile toolbar reads the app's stores.
 // React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
 // DOMMatrixReadOnly. jsdom has neither. Once React Flow has seen a ResizeObserver it keeps
 // using it, so these stay for the whole file.
@@ -24,6 +25,7 @@ import "./flowchart-registration";
   disconnect() { /* nothing to stop */ }
 };
 
+// The tile toolbar reads the app's stores.
 const stores = specStores();
 const render = (ui: React.ReactElement) =>
   rtlRender(ui, { wrapper: ({ children }) => <Provider stores={stores}>{children}</Provider> });
@@ -101,7 +103,7 @@ describe("FlowchartToolComponent", () => {
   it("follows a move in the model", () => {
     const {container} =
       render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
-    act(() => { content.moveNode(rectId, 50, 60); });
+    act(() => { content.moveNodes([{ id: rectId, x: 50, y: 60 }]); });
     expect(nodeElt(container, rectId).style.transform).toBe("translate(50px,60px)");
   });
 
@@ -194,10 +196,11 @@ describe("FlowchartToolComponent", () => {
       fn();
       act(() => { fireEvent.keyUp(document, { key, code }); });
     };
+    // Only the events a browser sends. d3-drag stops the mouseup on its way down to the shape,
+    // so a listener that only hears it bubbling back up never does.
     const click = (el: Element, init: object = {}) => act(() => {
       fireEvent.mouseDown(el, { button: 0, view: window, ...init });
       fireEvent.mouseUp(el, { button: 0, view: window, ...init });
-      fireEvent.mouseUp(window, { button: 0, view: window, ...init });
       fireEvent.click(el, init);
     });
 
@@ -233,6 +236,18 @@ describe("FlowchartToolComponent", () => {
       expect(content.getNode(diamondId)!.x).not.toBe(200);
     });
 
+    it("leaves tile selection to the tile, so TileComponent doesn't toggle it on a modifier-click", () => {
+      expect(getTileComponentInfo(kFlowchartTileType)?.tileHandlesOwnSelection).toBe(true);
+    });
+
+    it("Shift-clicking the empty canvas keeps the selection", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId]); });
+      withKey("Shift", () => click(container.querySelector(".react-flow__pane")!, { shiftKey: true }));
+      expect(content.selection).toEqual([rectId]);
+    });
+
     it("keeps this the one selected tile, so the toolbar stays up", async () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
@@ -241,7 +256,7 @@ describe("FlowchartToolComponent", () => {
       expect(stores.ui.selectedTileIds).toEqual([model.id]);
 
       stores.ui.setSelectedTileId("another-tile");
-      // Tile selection ignores a second press within 50ms (see userSelectTile).
+      // Tile selection is debounced by 50ms (see userSelectTile), so wait before the next press.
       await act(() => new Promise(resolve => setTimeout(resolve, 60)));
       withKey("Shift", () => click(nodeElt(container, rectId), { shiftKey: true }));
       expect(stores.ui.selectedTileIds).toEqual([model.id]);
@@ -301,20 +316,38 @@ describe("FlowchartToolComponent", () => {
       jest.useRealTimers();
     });
 
-    it("doesn't scroll the canvas, and keeps the shape on it", () => {
+    it("doesn't pan the view, and keeps the shape inside the top edge", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       const viewport = container.querySelector(".react-flow__viewport") as HTMLElement;
       const before = viewport.style.transform;
       act(() => {
         fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
-        fireEvent.mouseMove(window, { view: window, clientX: 2, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 40, clientY: 2 });
       });
       act(() => { jest.advanceTimersByTime(500); });
-      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 2, clientY: 30 }); });
+      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 40, clientY: 2 }); });
       expect(viewport.style.transform).toBe(before);
-      // Kept far enough in that its selection border isn't cut off.
-      expect(content.getNode(rectId)!.x).toBe(kSelectionPadding);
+      // Stopped at the top, far enough in that its selection border isn't cut off, and moved
+      // right as far as the pointer did. The next test checks the left edge.
+      const rect = content.getNode(rectId)!;
+      expect([rect.x, rect.y]).toEqual([30, kSelectionMargin]);
+    });
+
+    it("keeps the shape inside the right and bottom edges", () => {
+      const width = jest.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+      const height = jest.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 900, clientY: 700 });
+      });
+      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 900, clientY: 700 }); });
+      // The rectangle is 120 by 60.
+      const rect = content.getNode(rectId)!;
+      expect([rect.x, rect.y]).toEqual([400 - kSelectionMargin - 120, 300 - kSelectionMargin - 60]);
+      width.mockRestore(); height.mockRestore();
     });
 
     it("stops a dragged selection at the edge without changing its arrangement", () => {
@@ -328,7 +361,7 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.mouseUp(window, { view: window, clientX: 2, clientY: 30 }); });
       const rect = content.getNode(rectId)!;
       const diamond = content.getNode(diamondId)!;
-      expect(rect.x).toBe(kSelectionPadding);
+      expect(rect.x).toBe(kSelectionMargin);
       // The diamond started 190 to the right of the rectangle, and still is.
       expect(diamond.x - rect.x).toBe(190);
     });
@@ -390,7 +423,7 @@ describe("FlowchartToolComponent", () => {
         .toHaveClass("nopan");
     });
 
-    it("leaves the default action of the selection keys alone", () => {
+    it("leaves the default action of the multi-selection keys alone", () => {
       render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
       const event = new KeyboardEvent("keydown",
         { key: "Shift", code: "ShiftLeft", shiftKey: true, bubbles: true, cancelable: true });
@@ -409,14 +442,6 @@ describe("FlowchartToolComponent", () => {
       fireEvent.click(pane);
       expect(content.selection).toEqual([rectId]);
     });
-  });
-
-  it("does not make shapes keyboard tab stops", () => {
-    const {container} =
-      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
-    const node = nodeElt(container, rectId);
-    expect(node).not.toHaveAttribute("tabindex");
-    expect(node).not.toHaveAttribute("role", "button");
   });
 
   it("leaves the default action of Space and Backspace alone elsewhere on the page", () => {

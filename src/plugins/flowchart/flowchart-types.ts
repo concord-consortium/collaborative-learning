@@ -11,8 +11,8 @@ export const kFlowchartMinSize: Record<FlowchartShape, { width: number, height: 
   diamond: { width: 120, height: 80 }
 };
 
-// New shapes go at the first free spot on a diagonal from the origin, each spot this far from
-// the last, so shapes added one after another don't sit exactly on top of each other.
+// New shapes go at the first free spot on a diagonal starting at kFlowchartNewNodeOrigin, each
+// spot this far from the last, so shapes added one after another don't sit on top of each other.
 export const kFlowchartNewNodeOrigin = { x: 40, y: 40 };
 export const kFlowchartNewNodeOffset = 20;
 export const kFlowchartNewNodeSpots = 8;

@@ -60,11 +60,11 @@ describe("FlowchartContent", () => {
       content.addNode("rectangle");
       content.deleteNodes([first.id]);
       expect(position(content.addNode("diamond"))).toEqual(spot(0));
-      content.moveNode(content.nodes[0].id, 300, 300);
+      content.moveNodes([{ id: content.nodes[0].id, x: 300, y: 300 }]);
       expect(position(content.addNode("diamond"))).toEqual(spot(1));
     });
 
-    it("starts over at the origin once every spot is taken", () => {
+    it("starts over at the first spot once every spot is taken", () => {
       const content = FlowchartContentModel.create();
       for (let i = 0; i < kFlowchartNewNodeSpots; i++) content.addNode("rectangle");
       expect(position(content.addNode("rectangle"))).toEqual(spot(0));
@@ -93,24 +93,12 @@ describe("FlowchartContent", () => {
       .toThrow(/FlowchartShape/);
   });
 
-  it("moves a shape", () => {
-    const content = FlowchartContentModel.create();
-    const node = content.addNode("rectangle");
-    content.moveNode(node.id, 75, 90);
-    expect({ x: node.x, y: node.y }).toEqual({ x: 75, y: 90 });
-  });
-
   it("moves several shapes at once", () => {
     const content = FlowchartContentModel.create();
     const a = content.addNode("rectangle");
     const b = content.addNode("diamond");
     content.moveNodes([{ id: a.id, x: 1, y: 2 }, { id: "missing", x: 0, y: 0 }, { id: b.id, x: 3, y: 4 }]);
     expect([a.x, a.y, b.x, b.y]).toEqual([1, 2, 3, 4]);
-  });
-
-  it("ignores a move for a shape that doesn't exist", () => {
-    const content = FlowchartContentModel.create();
-    expect(() => content.moveNode("missing", 1, 2)).not.toThrow();
   });
 
   describe("selection", () => {
@@ -127,7 +115,7 @@ describe("FlowchartContent", () => {
       content.setSelectedIds([a.id, b.id]);
       expect(content.hasSelection).toBe(true);
 
-      content.clearSelection();
+      content.setSelectedIds([]);
       expect(content.hasSelection).toBe(false);
     });
 
