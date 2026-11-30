@@ -46,6 +46,20 @@ function initRollbar(stores: IStores, problemId: string) {
   }
 }
 
+/**
+ * Files an error occurrence with Rollbar for a failure the app handles rather than throws.
+ *
+ * The snippet only captures what goes uncaught, and the log listener in `problemLoaded` files every
+ * CLUE log event as `info` -- a breadcrumb on one person's trail, not something that can be searched
+ * or alerted on. A failure a student is being shown has to be findable without already knowing whose
+ * session to look at.
+ */
+export function reportErrorToRollbar(error: unknown, payload?: Record<string, unknown>) {
+  const _Rollbar = (window as any).Rollbar;
+  if (typeof _Rollbar?.error !== "function") return;
+  _Rollbar.error(error instanceof Error ? error : String(error), payload);
+}
+
 export function problemLoaded(stores: IStores, problemId: string) {
   setPageTitle(stores);
   initRollbar(stores, problemId);
