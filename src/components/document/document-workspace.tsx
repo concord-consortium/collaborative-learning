@@ -141,6 +141,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
       const primaryDocument = this.getPrimaryDocument(problemWorkspace.primaryDocumentKey);
       if (primaryDocument) {
         this.primaryDocumentLoaded = true;
+        this.clearOpenTimeout();
+        // The document arrived after the student was told it had not. Nothing else takes the message
+        // down, and it would otherwise sit on top of working content.
+        if (this.state.primaryDocumentOpenFailed) {
+          this.setState({ primaryDocumentOpenFailed: false });
+        }
         const sections = this.stores.problem.sections;
         // Take into account that teachers have extra "curriculum documents" in the TeacherGuide tab
         let curriculumDocSections = [...sections]; //these are for the "Problem" tab

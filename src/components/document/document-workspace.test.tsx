@@ -3,6 +3,13 @@ import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointe
 import { Logger } from "../../lib/logger";
 import { LogEventName } from "../../lib/logger-types";
 
+// `componentDidUpdate` reports loading measurements through gtag, which no test page defines.
+jest.mock("../../utilities/loading-utils", () => ({
+  showLoadingMessage: jest.fn(),
+  removeLoadingMessage: jest.fn(),
+  logLoadingAndDocumentMeasurements: jest.fn()
+}));
+
 // The component reads everything through `this.props.stores`, so the File ▸ Group Doc handler can be
 // exercised on a bare instance. Only the three collaborators it touches are stubbed.
 const buildStores = (getOrCreateGroupDocument: jest.Mock) => ({
@@ -141,5 +148,40 @@ describe("DocumentWorkspaceComponent blank workspace", () => {
 
   it("shows the message once the document is known not to have opened", () => {
     expect(JSON.stringify(renderWorkspace(true))).toContain("document-open-failure");
+  });
+});
+
+describe("DocumentWorkspaceComponent when a late document arrives", () => {
+  const buildLateStores = (document: any) => ({
+    documents: { getDocument: jest.fn().mockReturnValue(document), all: [] },
+    teacherGuide: undefined,
+    problem: { sections: [] },
+    persistentUI: { problemWorkspace: { primaryDocumentKey: "doc-1" } },
+    curriculumDocSections: []
+  });
+
+  // The student has already been told the document is missing. Leaving the message up over a document
+  // that has since loaded is worse than never showing it.
+  it("takes the message down", () => {
+    const stores: any = buildLateStores({ key: "doc-1" });
+    const component: any = new WrappedComponent({ stores });
+    component.state = { primaryDocumentOpenFailed: true };
+    component.setState = jest.fn();
+
+    component.componentDidUpdate();
+
+    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentOpenFailed: false });
+  });
+
+  // setState in componentDidUpdate re-enters it, so it has to be reached only when something changes.
+  it("does not set state when no message is showing", () => {
+    const stores: any = buildLateStores({ key: "doc-1" });
+    const component: any = new WrappedComponent({ stores });
+    component.state = { primaryDocumentOpenFailed: false };
+    component.setState = jest.fn();
+
+    component.componentDidUpdate();
+
+    expect(component.setState).not.toHaveBeenCalled();
   });
 });
