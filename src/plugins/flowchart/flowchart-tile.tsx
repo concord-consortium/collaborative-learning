@@ -43,7 +43,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const content = model.content as FlowchartContentModelType;
   const ui = useUIStore();
   const containerContext = useContainerContext();
-  // React Flow builds its element ids from this, so each instance (including read-only copies
+  // React Flow builds its element ids from flowId, so each instance (including read-only copies
   // and thumbnails of the same tile) needs its own.
   const flowId = useId();
 
@@ -200,6 +200,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           zoomOnDoubleClick={false}
           preventScrolling={false}
           disableKeyboardA11y
+          attributionPosition="bottom-left"
           // React Flow listens for these keys on the whole document and cancels their default
           // action, so only the selection keys are turned on, and only where shapes can be
           // selected. Deleting goes through the toolbar and handleKeyDown instead.
@@ -208,7 +209,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           multiSelectionKeyCode={readOnly ? null : kMultiSelectionKeys}
           panActivationKeyCode={null}
           zoomActivationKeyCode={null}
-          attributionPosition="bottom-left"
         />
       </div>
     </div>
