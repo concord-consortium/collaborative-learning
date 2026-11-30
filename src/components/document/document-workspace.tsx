@@ -12,6 +12,7 @@ import {
 } from "../../models/document/document-types";
 import { createDefaultSectionedContent } from "../../models/document/sectioned-content";
 import { kImageTileType } from "../../models/tiles/image/image-content";
+import { DEBUG_OPEN_FAILURE } from "../../lib/debug";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
 import { Logger } from "../../lib/logger";
 import { LogEventName } from "../../lib/logger-types";
@@ -171,9 +172,13 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     const groupVirtualDocument = comparisonDocumentKey
       && groups.virtualDocumentForGroup(comparisonDocumentKey);
 
-    if (!primaryDocument) {
+    // `localStorage.debug = "openFailure"` blanks the workspace and leaves the message up, which is
+    // the only way to see it: the failure it stands for cannot be produced on demand, and the real
+    // message takes itself down as soon as the document arrives.
+    if (!primaryDocument || DEBUG_OPEN_FAILURE) {
       return this.renderDocument("single-workspace", "primary",
-        this.state.primaryDocumentOpenFailed ? this.renderOpenFailureMessage() : undefined);
+        this.state.primaryDocumentOpenFailed || DEBUG_OPEN_FAILURE
+          ? this.renderOpenFailureMessage() : undefined);
     }
 
     const CompareDocument = groupVirtualDocument
