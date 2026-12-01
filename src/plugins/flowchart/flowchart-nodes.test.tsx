@@ -1,7 +1,9 @@
-import { render } from "@testing-library/react";
+import { fireEvent, render } from "@testing-library/react";
 import React from "react";
 import { NodeProps } from "reactflow";
-import { DiamondNode, IFlowchartNodeData, kFlowchartNodeTypes, RectangleNode } from "./flowchart-nodes";
+import {
+  DiamondNode, IFlowchartLabelEditor, IFlowchartNodeData, kFlowchartNodeTypes, RectangleNode
+} from "./flowchart-nodes";
 import { kFlowchartShapes } from "./flowchart-types";
 
 function nodeProps(overrides: Partial<NodeProps<IFlowchartNodeData>> = {}) {
@@ -51,6 +53,14 @@ describe("Flowchart shape nodes", () => {
   });
 
   describe("labels", () => {
+    const editor = (overrides: Partial<IFlowchartLabelEditor> = {}): IFlowchartLabelEditor => ({
+      text: "Start",
+      onChange: jest.fn(),
+      onSave: jest.fn(),
+      onCancel: jest.fn(),
+      ...overrides
+    });
+
     it("shows no label for a shape with no text", () => {
       const { queryByTestId } = render(<RectangleNode {...nodeProps()} />);
       expect(queryByTestId("flowchart-label")).toBeNull();
@@ -64,6 +74,66 @@ describe("Flowchart shape nodes", () => {
       const tspans = label.querySelectorAll("tspan");
       expect(Array.from(tspans).map(t => t.textContent).join(" ")).toBe("Start");
       expect(tspans[0]).toHaveAttribute("x", "60");
+    });
+
+    it("shows a focused text box in place of the label while editing", () => {
+      const { getByTestId, queryByTestId } = render(<RectangleNode {...nodeProps({
+        data: { width: 120, height: 60, text: "Start", editor: editor({ text: "Sta" }) }
+      })} />);
+      expect(queryByTestId("flowchart-label")).toBeNull();
+      const textBox = getByTestId("flowchart-label-editor") as HTMLTextAreaElement;
+      expect(textBox.value).toBe("Sta");
+      expect(textBox).toHaveFocus();
+      expect(textBox.selectionStart).toBe(3);
+      // React Flow doesn't start a drag on a press in an element with this class.
+      expect(textBox).toHaveClass("nodrag");
+    });
+
+    it("reports typing, saves on Enter or losing focus, cancels on Escape, and leaves Shift+Enter", () => {
+      const ed = editor();
+      const { getByTestId } = render(<DiamondNode {...nodeProps({
+        type: "diamond", data: { width: 120, height: 80, text: "", editor: ed }
+      })} />);
+      const textBox = getByTestId("flowchart-label-editor");
+      fireEvent.change(textBox, { target: { value: "Done?" } });
+      expect(ed.onChange).toHaveBeenCalledWith("Done?");
+
+      expect(fireEvent.keyDown(textBox, { key: "Enter" })).toBe(false); // default prevented
+      expect(ed.onSave).toHaveBeenCalledTimes(1);
+      // Shift+Enter is left to the text box, to start a new line.
+      expect(fireEvent.keyDown(textBox, { key: "Enter", shiftKey: true })).toBe(true);
+      expect(ed.onSave).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(textBox, { key: "Escape" });
+      expect(ed.onCancel).toHaveBeenCalledTimes(1);
+      fireEvent.blur(textBox);
+      expect(ed.onSave).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the typed text when shown again with the text the edit started with", () => {
+      // React Flow hands a shape its data a render late, so the shape is drawn again with the
+      // old text after each keystroke. Putting that text back would move the cursor to the end.
+      const ed = editor({ text: "Is the value big" });
+      const props = nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } });
+      const { getByTestId, rerender } = render(<RectangleNode {...props} />);
+      const textBox = getByTestId("flowchart-label-editor") as HTMLTextAreaElement;
+      fireEvent.change(textBox, { target: { value: "Is thXe value big" } });
+      textBox.setSelectionRange(6, 6);
+
+      rerender(<RectangleNode {...props} data={{ ...props.data }} />);
+      expect(textBox.value).toBe("Is thXe value big");
+      expect(textBox.selectionStart).toBe(6);
+      expect(ed.onChange).toHaveBeenCalledWith("Is thXe value big");
+    });
+
+    it("keeps keys typed in the text box from reaching the canvas", () => {
+      const onCanvasKeyDown = jest.fn();
+      const { getByTestId } = render(
+        <div onKeyDown={onCanvasKeyDown}>
+          <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: editor() } })} />
+        </div>);
+      ["Backspace", "Delete", "a", "Enter", "Escape"].forEach(key =>
+        fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key }));
+      expect(onCanvasKeyDown).not.toHaveBeenCalled();
     });
   });
 

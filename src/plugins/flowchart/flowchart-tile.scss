@@ -32,6 +32,8 @@
     }
 
     .flowchart-node {
+      position: relative;
+
       svg {
         display: block;
       }
@@ -39,6 +41,24 @@
       .flowchart-label {
         font-family: Lato, sans-serif;
         fill: #000000;
+      }
+
+      // Sits over the label's box and looks like the label it replaces, so the text doesn't jump
+      // when editing starts. The shape's outline already marks where the text goes.
+      .flowchart-label-editor {
+        position: absolute;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: none;
+        outline: none;
+        background: none;
+        resize: none;
+        overflow: hidden;
+        font-family: Lato, sans-serif;
+        color: #000000;
+        text-align: center;
+        cursor: text;
       }
     }
 
