@@ -17,7 +17,8 @@ export const FlowchartNodeModel = types
     y: 0,
     // Saved rather than derived from the shape, so a shape can be bigger than its minimum.
     width: 0,
-    height: 0
+    height: 0,
+    text: ""
   })
   .preProcessSnapshot(snapshot => {
     // Raise a missing or too-small size to the shape's minimum. An unknown shape is left for
@@ -34,6 +35,16 @@ export const FlowchartNodeModel = types
     setPosition(x: number, y: number) {
       self.x = x;
       self.y = y;
+    },
+    /**
+     * Sets the label and the size that fits it, in one action so a label edit is one undo step.
+     * The size is never less than the shape's minimum.
+     */
+    setLabel(text: string, size: { width: number, height: number }) {
+      const minSize = kFlowchartMinSize[self.shape];
+      self.text = text;
+      self.width = Math.max(size.width, minSize.width);
+      self.height = Math.max(size.height, minSize.height);
     }
   }));
 
@@ -119,6 +130,9 @@ export const FlowchartContentModel = TileContentModel
     /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
+    },
+    setNodeLabel(id: string, text: string, size: { width: number, height: number }) {
+      self.getNode(id)?.setLabel(text, size);
     },
     deleteNodes(ids: string[]) {
       const toDelete = new Set(ids);
