@@ -31,8 +31,15 @@
       display: none;
     }
 
-    .flowchart-node svg {
-      display: block;
+    .flowchart-node {
+      svg {
+        display: block;
+      }
+
+      .flowchart-label {
+        font-family: Lato, sans-serif;
+        fill: #000000;
+      }
     }
 
     // Nodes can't be connected yet, so hide the connection handles.

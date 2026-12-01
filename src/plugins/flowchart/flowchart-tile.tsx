@@ -81,7 +81,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     id: node.id,
     type: node.shape,
     position: dragPositions[node.id] ?? { x: node.x, y: node.y },
-    data: { width: node.width, height: node.height },
+    data: { width: node.width, height: node.height, text: node.text },
     // Selection lives on the shared content, so a read-only copy of the same document would
     // otherwise show it too. Drawing hides it there as well.
     selected: !readOnly && content.isSelected(node.id)

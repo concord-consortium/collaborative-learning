@@ -8,7 +8,7 @@ function nodeProps(overrides: Partial<NodeProps<IFlowchartNodeData>> = {}) {
   return {
     id: "n1",
     type: "rectangle",
-    data: { width: 120, height: 60 },
+    data: { width: 120, height: 60, text: "" },
     selected: false,
     dragging: false,
     isConnectable: false,
@@ -33,7 +33,7 @@ describe("Flowchart shape nodes", () => {
 
   it("draws a diamond with its points at the middle of each side", () => {
     const { container } = render(
-      <DiamondNode {...nodeProps({ type: "diamond", data: { width: 120, height: 80 } })} />);
+      <DiamondNode {...nodeProps({ type: "diamond", data: { width: 120, height: 80, text: "" } })} />);
     const polygon = container.querySelector("polygon.flowchart-shape-outline")!;
     expect(polygon).toHaveAttribute("points", "60,1 119,40 60,79 1,40");
   });
@@ -48,6 +48,23 @@ describe("Flowchart shape nodes", () => {
     expect(box).toHaveAttribute("stroke-dasharray", "10 5");
     expect(box).toHaveAttribute("width", "140");
     expect(getByTestId("flowchart-node-rectangle")).toHaveClass("selected");
+  });
+
+  describe("labels", () => {
+    it("shows no label for a shape with no text", () => {
+      const { queryByTestId } = render(<RectangleNode {...nodeProps()} />);
+      expect(queryByTestId("flowchart-label")).toBeNull();
+    });
+
+    it("shows the label's lines centered in the shape", () => {
+      const { getByTestId } = render(
+        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "Start" } })} />);
+      const label = getByTestId("flowchart-label");
+      expect(label).toHaveAttribute("text-anchor", "middle");
+      const tspans = label.querySelectorAll("tspan");
+      expect(Array.from(tspans).map(t => t.textContent).join(" ")).toBe("Start");
+      expect(tspans[0]).toHaveAttribute("x", "60");
+    });
   });
 
   it("has a node type for every flowchart shape", () => {

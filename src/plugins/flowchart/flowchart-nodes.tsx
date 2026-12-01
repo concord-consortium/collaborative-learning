@@ -1,6 +1,7 @@
 import React from "react";
 import classNames from "classnames";
 import { NodeProps, NodeTypes } from "reactflow";
+import { kFlowchartLabelFontSize, kFlowchartLabelLineHeight, layoutLabel } from "./flowchart-label";
 import { FlowchartShape } from "./flowchart-types";
 
 // The same look as the Drawing tile's shapes (see DefaultToolbarSettings and drawing-layer.tsx).
@@ -17,6 +18,7 @@ const kSelectionDashArray = "10 5";
 export interface IFlowchartNodeData {
   width: number;
   height: number;
+  text: string;
 }
 
 interface IShapeProps {
@@ -54,11 +56,35 @@ const kOutlines: Record<FlowchartShape, React.FC<IShapeProps>> = {
   diamond: DiamondOutline
 };
 
+interface ILabelProps {
+  shape: FlowchartShape;
+  width: number;
+  height: number;
+  text: string;
+}
+
+/** The label's lines, centered in the shape. */
+function Label({ shape, width, height, text }: ILabelProps) {
+  const { lines } = layoutLabel(shape, text);
+  if (!lines.length) return null;
+  const middle = (lines.length - 1) / 2;
+  return (
+    <text className="flowchart-label" data-testid="flowchart-label" textAnchor="middle"
+        dominantBaseline="central" fontSize={kFlowchartLabelFontSize} pointerEvents="none">
+      {lines.map((line, i) =>
+        <tspan key={i} x={width / 2} y={height / 2 + (i - middle) * kFlowchartLabelLineHeight}>
+          {line}
+        </tspan>
+      )}
+    </text>
+  );
+}
+
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height }, selected }: IShapeNodeProps) {
+function ShapeNode({ shape, data: { width, height, text }, selected }: IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   return (
@@ -67,6 +93,7 @@ function ShapeNode({ shape, data: { width, height }, selected }: IShapeNodeProps
       {/* overflow is visible so the selection border can sit outside the shape, as in Drawing */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />
+        <Label shape={shape} width={width} height={height} text={text} />
         {selected &&
           <rect className="flowchart-selection-box" data-testid="flowchart-selection-box"
             x={-pad} y={-pad} width={width + 2 * pad} height={height + 2 * pad}
