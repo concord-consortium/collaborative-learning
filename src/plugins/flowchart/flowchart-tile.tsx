@@ -62,7 +62,8 @@ function keepDraggedShapesOnCanvas(changes: NodeChange[], canvas: ISize,
   }
 }
 
-export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
+export const FlowchartToolComponent: React.FC<ITileProps> = observer((
+    { model, readOnly, tileElt, onRegisterTileApi, onUnregisterTileApi }) => {
   const content = model.content as FlowchartContentModelType;
   const ui = useUIStore();
   const containerContext = useContainerContext();
@@ -112,6 +113,20 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }, [content, updateLabelEdit]);
 
   const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
+
+  // The tile's focus trap takes Escape before it reaches the label's text box, and leaves the
+  // tile. While a label is being edited, the trap is told to let Escape through so the text box
+  // can cancel the edit. Only the editable copy registers, as in Drawing.
+  useEffect(() => {
+    if (readOnly) return;
+    onRegisterTileApi({
+      getFocusableElements: () => ({
+        contentElement: canvasRef.current ?? undefined,
+        escapeHandlers: { content: () => labelEditRef.current ? "handled" : "exit" }
+      })
+    });
+    return () => onUnregisterTileApi();
+  }, [onRegisterTileApi, onUnregisterTileApi, readOnly]);
 
   // Undo, another user, or the toolbar's Delete button can remove the shape being edited.
   const editedNode = labelEdit && !readOnly ? content.getNode(labelEdit.id) : undefined;

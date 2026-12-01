@@ -66,12 +66,9 @@ describe("FlowchartToolComponent", () => {
     onRequestRowHeight: (tileId: string, height?: number, deltaHeight?: number): void => {
       throw new Error("Function not implemented.");
     },
-    onRegisterTileApi: (tileApi: ITileApi, facet?: string): void => {
-      throw new Error("Function not implemented.");
-    },
-    onUnregisterTileApi: (facet?: string): void => {
-      throw new Error("Function not implemented.");
-    }
+    // The tile registers an API so its focus trap leaves Escape to a label being edited.
+    onRegisterTileApi: (tileApi: ITileApi, facet?: string): void => { /* not needed here */ },
+    onUnregisterTileApi: (facet?: string): void => { /* not needed here */ }
   };
 
   it("renders a node for each saved shape, using the shape's node type", () => {
@@ -593,6 +590,25 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.doubleClick(nodeElt(container, rectId)); });
       pressEnter(canvas(container));
       expect(textBox(container)).toBeNull();
+    });
+
+    it("tells the tile's focus trap to leave Escape to the text box only while editing", () => {
+      const register = jest.fn();
+      const {container} = render(
+        <FlowchartToolComponent {...defaultProps} {...{model}} onRegisterTileApi={register} />);
+      const api: ITileApi = register.mock.calls[0][0];
+      const escape = () => api.getFocusableElements!()!.escapeHandlers!.content(new KeyboardEvent("keydown"));
+      expect(api.getFocusableElements!()!.contentElement).toBe(canvas(container));
+      expect(escape()).toBe("exit");
+      editByDoubleClick(container, rectId);
+      expect(escape()).toBe("handled");
+    });
+
+    it("doesn't register a tile API in a read-only copy", () => {
+      const register = jest.fn();
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true}
+        onRegisterTileApi={register} />);
+      expect(register).not.toHaveBeenCalled();
     });
   });
 
