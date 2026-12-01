@@ -85,7 +85,6 @@ describe("Flowchart shape nodes", () => {
       expect(textBox.value).toBe("Sta");
       expect(textBox).toHaveFocus();
       expect(textBox.selectionStart).toBe(3);
-      // React Flow doesn't start a drag on a press in an element with this class.
       expect(textBox).toHaveClass("nodrag");
     });
 
@@ -100,18 +99,55 @@ describe("Flowchart shape nodes", () => {
 
       expect(fireEvent.keyDown(textBox, { key: "Enter" })).toBe(false); // default prevented
       expect(ed.onSave).toHaveBeenCalledTimes(1);
-      // Shift+Enter is left to the text box, to start a new line.
       expect(fireEvent.keyDown(textBox, { key: "Enter", shiftKey: true })).toBe(true);
       expect(ed.onSave).toHaveBeenCalledTimes(1);
+      fireEvent.keyDown(textBox, { key: "Enter", ctrlKey: true });
+      fireEvent.keyDown(textBox, { key: "Enter", metaKey: true });
+      expect(ed.onSave).toHaveBeenCalledTimes(3);
       fireEvent.keyDown(textBox, { key: "Escape" });
       expect(ed.onCancel).toHaveBeenCalledTimes(1);
       fireEvent.blur(textBox);
-      expect(ed.onSave).toHaveBeenCalledTimes(2);
+      expect(ed.onSave).toHaveBeenCalledTimes(4);
+    });
+
+    it("leaves Enter and Escape to an input method while it is composing", () => {
+      const ed = editor();
+      const { getByTestId } = render(
+        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } })} />);
+      const textBox = getByTestId("flowchart-label-editor");
+      fireEvent.keyDown(textBox, { key: "Enter", isComposing: true });
+      fireEvent.keyDown(textBox, { key: "Escape", isComposing: true });
+      // Some browsers only report composing with keyCode 229.
+      fireEvent.keyDown(textBox, { key: "Enter", keyCode: 229 });
+      fireEvent.keyDown(textBox, { key: "Escape", keyCode: 229 });
+      expect(ed.onSave).not.toHaveBeenCalled();
+      expect(ed.onCancel).not.toHaveBeenCalled();
+    });
+
+    it("cancels on Escape before a document-level listener, like the tile's focus trap, can take it", () => {
+      // The trap listens on the document in the capture phase and stops Escape to leave the tile.
+      const trap = jest.fn((e: KeyboardEvent) => { if (e.key === "Escape") e.stopPropagation(); });
+      document.addEventListener("keydown", trap, true);
+      const ed = editor();
+      const { getByTestId } = render(
+        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } })} />);
+      fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key: "Escape" });
+      expect(ed.onCancel).toHaveBeenCalledTimes(1);
+      expect(trap).not.toHaveBeenCalled();
+      document.removeEventListener("keydown", trap, true);
+    });
+
+    it("has an accessible name, and is as tall as its lines, centered in the label's box", () => {
+      const { getByRole } = render(<DiamondNode {...nodeProps({
+        type: "diamond", data: { width: 200, height: 160, text: "", editor: editor({ text: "One\nTwo" }) }
+      })} />);
+      const textBox = getByRole("textbox", { name: "Shape label" });
+      // The diamond's label box is 100x80 at (50, 40); two 18px lines sit in its middle.
+      expect(textBox).toHaveStyle({ height: "36px", top: "62px", left: "58px", width: "84px" });
     });
 
     it("keeps the typed text when shown again with the text the edit started with", () => {
-      // React Flow hands a shape its data a render late, so the shape is drawn again with the
-      // old text after each keystroke. Putting that text back would move the cursor to the end.
+      // As React Flow does after each keystroke (see LabelEditor).
       const ed = editor({ text: "Is the value big" });
       const props = nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } });
       const { getByTestId, rerender } = render(<RectangleNode {...props} />);

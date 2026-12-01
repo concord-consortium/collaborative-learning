@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { NodeProps, NodeTypes } from "reactflow";
 import {
-  kFlowchartLabelFontSize, kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel
+  kFlowchartLabelFontFamily, kFlowchartLabelFontSize, kFlowchartLabelLineHeight, kFlowchartLabelPadding,
+  labelBox, layoutLabel
 } from "./flowchart-label";
 import { FlowchartShape } from "./flowchart-types";
 
@@ -83,7 +84,8 @@ function Label({ shape, width, height, text }: ILabelProps) {
   const middle = (lines.length - 1) / 2;
   return (
     <text className="flowchart-label" data-testid="flowchart-label" textAnchor="middle"
-        dominantBaseline="central" fontSize={kFlowchartLabelFontSize} pointerEvents="none">
+        dominantBaseline="central" fontFamily={kFlowchartLabelFontFamily} fontSize={kFlowchartLabelFontSize}
+        pointerEvents="none">
       {lines.map((line, i) =>
         <tspan key={i} x={width / 2} y={height / 2 + (i - middle) * kFlowchartLabelLineHeight}>
           {line}
@@ -97,13 +99,30 @@ interface ILabelEditorProps extends Omit<ILabelProps, "text"> {
   editor: IFlowchartLabelEditor;
 }
 
+/** True while an input method (IME) is composing, when Enter and Escape belong to the IME. */
+function isComposing(e: KeyboardEvent) {
+  return e.isComposing || e.keyCode === 229;
+}
+
+/**
+ * Ends an edit from its text box, then gives focus back to the canvas so Enter and Delete work on
+ * the shape again. The edit is over by then, so the text box losing focus does nothing more.
+ */
+function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
+  const canvas = textArea?.closest<HTMLElement>(".flowchart-canvas");
+  end();
+  canvas?.focus();
+}
+
 /** A text box over the label's box, as tall as the lines it holds so they stay centered. */
 function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   // The text box keeps its own text, starting from editor.text. React Flow hands a shape its
-  // data through its own store, one render late, so a text box showing editor.text would be set
-  // back to the text from before each keystroke, which moves the cursor to the end.
+  // data through its own store, one render late, so a text box showing the latest text from
+  // there would be set back to the text from before each keystroke, moving the cursor to the end.
   const [text, setText] = useState(editor.text);
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
 
   // Focus the text box when it opens, with the cursor after the text.
   useEffect(() => {
@@ -113,26 +132,30 @@ function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
     textArea.setSelectionRange(textArea.value.length, textArea.value.length);
   }, []);
 
+  // Escape cancels the edit. It's caught on the window, before the tile's focus trap (which
+  // listens on the document) can take it to leave the tile, which would save the edit instead.
+  useEffect(() => {
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.target !== textAreaRef.current || isComposing(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      endEdit(textAreaRef.current, () => editorRef.current.onCancel());
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, []);
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Keep keys like Backspace from reaching the canvas, which would delete the shape.
     e.stopPropagation();
-    if (e.key !== "Enter" && e.key !== "Escape") return;
     // Shift+Enter is left to the text box, which starts a new line.
-    if (e.key === "Enter" && e.shiftKey) return;
+    if (e.key !== "Enter" || e.shiftKey || isComposing(e.nativeEvent)) return;
     e.preventDefault();
-    if (e.key === "Enter") {
-      editor.onSave();
-    } else {
-      editor.onCancel();
-    }
-    // Give focus back to the canvas, so Enter and Delete work on the shape again. The edit is
-    // already over, so the text box losing focus doesn't save it a second time.
-    textAreaRef.current?.closest<HTMLElement>(".flowchart-canvas")?.focus();
+    endEdit(textAreaRef.current, editor.onSave);
   };
 
   const box = labelBox(shape, { width, height });
-  // At least one line per line break, so the line the cursor is on shows even when it's blank.
-  const lineCount = Math.max(layoutLabel(shape, text).lines.length, text.split(/\r?\n/).length);
+  const lineCount = Math.max(layoutLabel(shape, text).lines.length, 1);
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setText(e.target.value);
     editor.onChange(e.target.value);
@@ -149,6 +172,7 @@ function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
         top: box.y + (box.height - editorHeight) / 2,
         width: Math.max(box.width - 2 * kFlowchartLabelPadding, 0),
         height: editorHeight,
+        fontFamily: kFlowchartLabelFontFamily,
         fontSize: kFlowchartLabelFontSize,
         lineHeight: `${kFlowchartLabelLineHeight}px`
       }} />
@@ -163,7 +187,7 @@ function ShapeNode({ shape, data: { width, height, text, editor }, selected }: I
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   return (
-    <div className={classNames("flowchart-node", shape, { selected, editing: !!editor })}
+    <div className={classNames("flowchart-node", shape, { selected })}
         data-testid={`flowchart-node-${shape}`} style={{ width, height }}>
       {/* overflow is visible so the selection border can sit outside the shape, as in Drawing */}
       <svg width={width} height={height} overflow="visible">

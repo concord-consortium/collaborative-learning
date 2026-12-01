@@ -1,19 +1,20 @@
 import { measureText } from "../../components/tiles/hooks/use-measure-text";
-import { defaultFont } from "../../components/constants";
-import { FlowchartShape, kFlowchartMaxWrapWidth, kFlowchartMinSize } from "./flowchart-types";
+import { defaultFont, defaultFontSize, defaultFontStack } from "../../components/constants";
+import { FlowchartShape, IFlowchartSize, kFlowchartMinSize } from "./flowchart-types";
 
-// The same font as the Drawing tile's text labels, which use the app's default font.
-export const kFlowchartLabelFont = defaultFont;
-export const kFlowchartLabelFontSize = 14;
+// Labels use the app's default font, as the Drawing tile's text labels do. Measuring and drawing
+// both take it from here.
+export const kFlowchartLabelFontFamily = defaultFontStack;
+export const kFlowchartLabelFontSize = parseFloat(defaultFontSize);
 // The distance between the middles of two lines of a label.
 export const kFlowchartLabelLineHeight = 18;
 // The space between a label and the edge of the box it sits in.
 export const kFlowchartLabelPadding = 8;
+// A shape grows wider with its label up to this width, then the label wraps onto more lines.
+export const kFlowchartMaxWrapWidth = 240;
 
 type MeasureText = (text: string) => number;
-const measureLabelText: MeasureText = text => measureText(text, kFlowchartLabelFont);
-
-interface ISize { width: number; height: number; }
+const measureLabelText: MeasureText = text => measureText(text, defaultFont);
 
 /**
  * How much of a shape the label's box takes up, in each direction. A rectangle's label can use
@@ -26,11 +27,16 @@ const kLabelBoxFraction: Record<FlowchartShape, number> = {
 };
 
 /** The box a label sits in, centered in a shape of the given size. */
-export function labelBox(shape: FlowchartShape, size: ISize) {
+export function labelBox(shape: FlowchartShape, size: IFlowchartSize) {
   const fraction = kLabelBoxFraction[shape];
   const width = size.width * fraction;
   const height = size.height * fraction;
   return { x: (size.width - width) / 2, y: (size.height - height) / 2, width, height };
+}
+
+/** The lines of a label as typed, split at its line breaks. */
+export function splitLabelLines(text: string) {
+  return text.split(/\r?\n/);
 }
 
 /**
@@ -38,37 +44,39 @@ export function labelBox(shape: FlowchartShape, size: ISize) {
  * each line, and drops blank lines at the start and end. Line breaks in between are kept.
  */
 export function normalizeLabel(text: string) {
-  return text.split(/\r?\n/)
+  return splitLabelLines(text)
     .map(line => line.replace(/[ \t]+/g, " ").trim())
     .join("\n")
     .trim();
 }
 
-/** Breaks one line of a label between words, so no piece is wider than `maxWidth`. */
+/**
+ * Breaks one line of a label at spaces, keeping each piece within `maxWidth` where it can. Runs
+ * of spaces are kept as typed, so the text box being typed in is sized for what it holds.
+ */
 function wrapLine(line: string, maxWidth: number, measure: MeasureText) {
-  const words = line.split(/[ \t]+/).filter(word => word);
   const lines: string[] = [];
-  words.forEach(word => {
+  line.split(" ").forEach((word, i) => {
     const last = lines.length - 1;
-    const joined = last >= 0 ? `${lines[last]} ${word}` : word;
-    if (last >= 0 && measure(joined) <= maxWidth) {
-      lines[last] = joined;
+    const joined = i > 0 ? `${lines[last]} ${word}` : word;
+    // A run of spaces stays on its line, as a text box's wrapping leaves it.
+    if (i === 0 || !word || measure(joined) <= maxWidth) {
+      if (i === 0) lines.push(word); else lines[last] = joined;
     } else {
       lines.push(word);
     }
   });
-  // A blank line (from two line breaks in a row) still takes up a line.
-  return lines.length ? lines : [""];
+  return lines;
 }
 
 /**
- * Breaks a label into lines no wider than `maxWidth`: at each line break in the text, and
- * between words. A word too long to fit gets a line of its own and is left wider than
- * `maxWidth`. Takes the text as typed, so a line break just typed at the end counts as a line.
+ * Breaks a label into lines: at each line break in the text, and at spaces so that lines fit in
+ * `maxWidth`. A word too long to fit gets a line of its own and is left wider than `maxWidth`.
+ * Takes the text as typed, so a line break just typed, or a blank line, counts as a line.
  */
 export function wrapLabel(text: string, maxWidth: number, measure = measureLabelText) {
-  if (!text.trim()) return [];
-  return text.split(/\r?\n/).flatMap(line => wrapLine(line, maxWidth, measure));
+  if (!text) return [];
+  return splitLabelLines(text).flatMap(line => wrapLine(line, maxWidth, measure));
 }
 
 /**

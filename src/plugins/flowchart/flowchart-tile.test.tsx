@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender } from "@testing-library/react";
 import { Provider } from "mobx-react";
+import { applySnapshot, getSnapshot } from "mobx-state-tree";
 import React from "react";
 import { ITileApi } from "../../components/tiles/tile-api";
 import { specStores } from "../../models/stores/spec-stores";
@@ -66,9 +67,12 @@ describe("FlowchartToolComponent", () => {
     onRequestRowHeight: (tileId: string, height?: number, deltaHeight?: number): void => {
       throw new Error("Function not implemented.");
     },
-    // The tile registers an API so its focus trap leaves Escape to a label being edited.
-    onRegisterTileApi: (tileApi: ITileApi, facet?: string): void => { /* not needed here */ },
-    onUnregisterTileApi: (facet?: string): void => { /* not needed here */ }
+    onRegisterTileApi: (tileApi: ITileApi, facet?: string): void => {
+      throw new Error("Function not implemented.");
+    },
+    onUnregisterTileApi: (facet?: string): void => {
+      throw new Error("Function not implemented.");
+    }
   };
 
   it("renders a node for each saved shape, using the shape's node type", () => {
@@ -472,9 +476,11 @@ describe("FlowchartToolComponent", () => {
       expect(content.selection).toEqual([diamondId]);
     });
 
-    it("starts editing when Enter is pressed with one shape selected, and not with two", () => {
+    it("starts editing when Enter is pressed with one shape selected, and not with none or two", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      expect(pressEnter(canvas(container)).defaultPrevented).toBe(false);
+      expect(textBox(container)).toBeNull();
       act(() => { content.setSelectedIds([rectId, diamondId]); });
       expect(pressEnter(canvas(container)).defaultPrevented).toBe(false);
       expect(textBox(container)).toBeNull();
@@ -554,6 +560,16 @@ describe("FlowchartToolComponent", () => {
       spy.mockRestore();
     });
 
+    it("doesn't write over another user's change when the edit changed nothing", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
+      const box = editByDoubleClick(container, rectId);
+      act(() => { content.setNodeLabel(rectId, "Finish", { width: 120, height: 60 }); });
+      act(() => { fireEvent.blur(box); });
+      expect(content.getNode(rectId)!.text).toBe("Finish");
+    });
+
     it("doesn't delete the shape when Backspace or Delete is typed in the text box", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
@@ -569,17 +585,31 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       const box = editByDoubleClick(container, rectId);
       act(() => { fireEvent.change(box, { target: { value: "Typed so far" } }); });
-      act(() => { fireEvent.doubleClick(box); });
-      expect(textBox(container)!.value).toBe("Typed so far");
+      // All the events a double-click sends, so the press handler sees them too.
+      act(() => {
+        [1, 2].forEach(() => {
+          fireEvent.mouseDown(box, { button: 0 });
+          fireEvent.mouseUp(box, { button: 0 });
+          fireEvent.click(box);
+        });
+        fireEvent.doubleClick(box);
+      });
+      expect(textBox(container)).toBe(box);
+      act(() => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(content.getNode(rectId)!.text).toBe("Typed so far");
     });
 
     it("ends the edit when the shape is removed, such as by undo", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const before = getSnapshot(content.nodes);
       editByDoubleClick(container, rectId);
       act(() => { content.deleteNodes([rectId]); });
       expect(textBox(container)).toBeNull();
-      act(() => { content.addNode("rectangle"); });
+      expect(canvas(container)).toHaveFocus();
+      // Redo would bring the same shape back; the edit stays over.
+      act(() => { applySnapshot(content.nodes, before); });
+      expect(content.getNode(rectId)).toBeDefined();
       expect(textBox(container)).toBeNull();
     });
 
@@ -590,25 +620,6 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.doubleClick(nodeElt(container, rectId)); });
       pressEnter(canvas(container));
       expect(textBox(container)).toBeNull();
-    });
-
-    it("tells the tile's focus trap to leave Escape to the text box only while editing", () => {
-      const register = jest.fn();
-      const {container} = render(
-        <FlowchartToolComponent {...defaultProps} {...{model}} onRegisterTileApi={register} />);
-      const api: ITileApi = register.mock.calls[0][0];
-      const escape = () => api.getFocusableElements!()!.escapeHandlers!.content(new KeyboardEvent("keydown"));
-      expect(api.getFocusableElements!()!.contentElement).toBe(canvas(container));
-      expect(escape()).toBe("exit");
-      editByDoubleClick(container, rectId);
-      expect(escape()).toBe("handled");
-    });
-
-    it("doesn't register a tile API in a read-only copy", () => {
-      const register = jest.fn();
-      render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true}
-        onRegisterTileApi={register} />);
-      expect(register).not.toHaveBeenCalled();
     });
   });
 

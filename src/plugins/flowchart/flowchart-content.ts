@@ -5,7 +5,7 @@ import { TileContentModel } from "../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../models/tiles/tile-content-info";
 import { uniqueId } from "../../utilities/js-utils";
 import {
-  FlowchartShape, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
+  FlowchartShape, IFlowchartSize, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
   kFlowchartNewNodeSpots, kFlowchartShapes, kFlowchartTileType
 } from "./flowchart-types";
 
@@ -40,7 +40,7 @@ export const FlowchartNodeModel = types
      * Sets the label and the size that fits it, in one action so a label edit is one undo step.
      * The size is never less than the shape's minimum.
      */
-    setLabel(text: string, size: { width: number, height: number }) {
+    setLabel(text: string, size: IFlowchartSize) {
       const minSize = kFlowchartMinSize[self.shape];
       self.text = text;
       self.width = Math.max(size.width, minSize.width);
@@ -131,7 +131,7 @@ export const FlowchartContentModel = TileContentModel
     moveNodes(moves: { id: string, x: number, y: number }[]) {
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
     },
-    setNodeLabel(id: string, text: string, size: { width: number, height: number }) {
+    setNodeLabel(id: string, text: string, size: IFlowchartSize) {
       self.getNode(id)?.setLabel(text, size);
     },
     deleteNodes(ids: string[]) {

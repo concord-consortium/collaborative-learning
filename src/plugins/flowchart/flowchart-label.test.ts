@@ -1,7 +1,8 @@
 import {
-  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, normalizeLabel, wrapLabel
+  kFlowchartLabelLineHeight, kFlowchartLabelPadding, kFlowchartMaxWrapWidth, labelBox, layoutLabel, normalizeLabel,
+  wrapLabel
 } from "./flowchart-label";
-import { kFlowchartMaxWrapWidth, kFlowchartMinSize } from "./flowchart-types";
+import { kFlowchartMinSize } from "./flowchart-types";
 
 // Every character is 10 pixels wide, so widths are easy to work out.
 const measure = (text: string) => text.length * 10;
@@ -10,12 +11,19 @@ describe("flowchart labels", () => {
   it("tidies spaces in each line and blank lines at the ends, keeping line breaks", () => {
     expect(normalizeLabel("\n  Is   x\t\n\n > 5?\t\n\n")).toBe("Is x\n\n> 5?");
     expect(normalizeLabel(" \n \n")).toBe("");
+    expect(normalizeLabel("Is\tx  > 5?")).toBe("Is x > 5?");
   });
 
   describe("wrapLabel", () => {
-    it("has no lines for an empty or blank label", () => {
+    it("has no lines for an empty label, and a line for each line of a blank one", () => {
       expect(wrapLabel("", 100, measure)).toEqual([]);
-      expect(wrapLabel(" \n ", 100, measure)).toEqual([]);
+      // While typing, so the text box has room for each line the cursor can be on.
+      expect(wrapLabel(" \n ", 100, measure)).toEqual([" ", " "]);
+    });
+
+    it("keeps runs of spaces as typed, so the text box is sized for what it holds", () => {
+      expect(wrapLabel("  Is   x", 1000, measure)).toEqual(["  Is   x"]);
+      expect(wrapLabel("aaaa    bbbb", 50, measure)).toEqual(["aaaa   ", "bbbb"]);
     });
 
     it("starts a new line at each line break, keeping blank lines", () => {
@@ -26,6 +34,8 @@ describe("flowchart labels", () => {
 
     it("breaks between words so that no line is wider than the width", () => {
       expect(wrapLabel("one two three four", 90, measure)).toEqual(["one two", "three", "four"]);
+      // A line exactly as wide as the width fits.
+      expect(wrapLabel("one two", 70, measure)).toEqual(["one two"]);
     });
 
     it("gives a word too long to fit a line of its own", () => {
@@ -37,8 +47,7 @@ describe("flowchart labels", () => {
     it("leaves a shape with no label at its minimum size", () => {
       expect(layoutLabel("rectangle", "", measure))
         .toEqual({ lines: [], size: kFlowchartMinSize.rectangle });
-      expect(layoutLabel("diamond", "  ", measure))
-        .toEqual({ lines: [], size: kFlowchartMinSize.diamond });
+      expect(layoutLabel("diamond", "  ", measure).size).toEqual(kFlowchartMinSize.diamond);
     });
 
     it("keeps a rectangle at its minimum size for a short label", () => {
