@@ -14,7 +14,9 @@ registerTileContentInfo({
   displayName: "Flowchart",
   modelClass: FlowchartContentModel,
   defaultContent: defaultFlowchartContent,
-  defaultHeight: kFlowchartDefaultHeight
+  defaultHeight: kFlowchartDefaultHeight,
+  // The canvas can't be panned, so an enlarged row has to be kept to keep the shapes in view.
+  exportNonDefaultHeight: true
 });
 
 registerTileComponentInfo({
