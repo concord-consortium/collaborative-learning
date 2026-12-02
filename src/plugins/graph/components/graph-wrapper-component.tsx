@@ -13,7 +13,7 @@ import { OffsetModel } from "../../../models/annotations/clue-object";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { getEditableTitleElement, getVisibleFocusables } from "../../../utilities/dom-utils";
 import { HotKeys } from "../../../utilities/hot-keys";
-import { Point } from "../graph-types";
+import { annotationButtonRadiusAddend, Point } from "../graph-types";
 import {
   GraphSettingsContext, IGraphSettings, IGraphSettingsFromStores, kDefaultGraphSettings
 } from "../hooks/use-graph-settings-context";
@@ -220,7 +220,7 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
       }
       if (!coords) return;
       const { x: cx, y: cy } = getTileCoordinates(coords);
-      const radius = content.getPointRadius("hover-drag");
+      const radius = content.getPointRadius("hover-drag") + annotationButtonRadiusAddend;
 
       // Return a circle at the center point
       return (

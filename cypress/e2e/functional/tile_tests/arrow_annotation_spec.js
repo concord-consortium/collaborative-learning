@@ -572,14 +572,24 @@ context('Arrow Annotations (Sparrows)', function () {
     // A target that does not sit on its dot cannot be hovered or clicked, which leaves the
     // graph with no usable sparrow endpoints even though the buttons are all present.
     xyTile.getGraphDot().each($dot => {
-      // The dot's own <g> stretches to cover the line drawn to its neighbor, so measure the shape.
-      const dotCenter = centerOf($dot[0].querySelector("circle, path, rect") || $dot[0]);
+      // The dot's own <g> stretches to cover the line drawn to its neighbor, and its outer circle
+      // has no radius until the dot is selected, so measure the circle that is actually drawn.
+      const dotShape = $dot[0].querySelector(".inner-circle");
+      const dotCenter = centerOf(dotShape);
       aa.getAnnotationButtons().then($buttons => {
-        const distances = Array.from($buttons).map(button => {
+        const buttons = Array.from($buttons);
+        const distances = buttons.map(button => {
           const [x, y] = centerOf(button);
           return Math.hypot(x - dotCenter[0], y - dotCenter[1]);
         });
-        expect(Math.min(...distances)).to.be.lessThan(2);
+        const nearest = Math.min(...distances);
+        expect(nearest).to.be.lessThan(2);
+
+        // A target no bigger than its dot draws the hover ring on the dot's edge, where it reads
+        // as an outline on the dot rather than something to aim at.
+        const dotWidth = dotShape.getBoundingClientRect().width;
+        const buttonWidth = buttons[distances.indexOf(nearest)].getBoundingClientRect().width;
+        expect(buttonWidth).to.be.greaterThan(dotWidth + 4);
       });
     });
   });
