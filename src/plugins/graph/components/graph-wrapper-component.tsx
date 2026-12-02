@@ -143,15 +143,24 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
     return { x: xScale(pos.x), y: yScale(pos.y) };
   }, [layout]);
 
+  // The plot area starts below the top axis as well as to the right of the left axis, and annotations
+  // are positioned against the whole tile, so both terms have to be added back. Leaving out the
+  // vertical one puts a target further from its dot than the dot's radius, where nothing can hit it.
+  const getTileCoordinates = useCallback((pos: Point) => {
+    const plot = layout.getComputedBounds("plot");
+    return { x: pos.x + plot.left, y: pos.y + plot.top };
+  }, [layout]);
+
   const boundingBoxForPoint = useCallback((pos: Point) => {
     const halfSide = content.getPointRadius("hover-drag");
+    const { x, y } = getTileCoordinates(pos);
     return {
-      top: pos.y - halfSide,
-      left: pos.x - halfSide + layout.getComputedBounds("left").width,
+      top: y - halfSide,
+      left: x - halfSide,
       height: 2 * halfSide,
       width: 2 * halfSide
     };
-  }, [content, layout]);
+  }, [content, getTileCoordinates]);
 
   // One-time setup
   useEffect(() => {
@@ -179,11 +188,8 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
         if (location) {
           const size = annotationSizesCache.get(objectId);
           if (size) { // This is a rectangle of defined width & height
-            const bbox = {
-              left: location.x + layout.getComputedBounds("plot").left,
-              top: location.y + layout.getComputedBounds("plot").top,
-              ...size };
-            return bbox;
+            const { x, y } = getTileCoordinates(location);
+            return { left: x, top: y, ...size };
           }
           return boundingBoxForPoint(location);
         }
@@ -213,8 +219,7 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
         coords = pos && getScaledPosition(pos);
       }
       if (!coords) return;
-      const { x, y } = coords;
-      const cx = x + layout.getComputedBounds("left").width;
+      const { x: cx, y: cy } = getTileCoordinates(coords);
       const radius = content.getPointRadius("hover-drag");
 
       // Return a circle at the center point
@@ -222,7 +227,7 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
         <circle
           className={classes}
           cx={cx}
-          cy={y}
+          cy={cy}
           onClick={handleClick}
           r={radius}
         />
@@ -239,7 +244,8 @@ export const GraphWrapperComponent: React.FC<ITileProps> = observer(function(pro
         highlightRadius: kSmallAnnotationNodeRadius
       };
     }
-  }), [content, instanceId, layout, getDotCenter, getPositionFromAdornment, boundingBoxForPoint, getScaledPosition]);
+  }), [content, instanceId, getDotCenter, getPositionFromAdornment, boundingBoxForPoint,
+       getScaledPosition, getTileCoordinates]);
 
   // Editable tiles register the tile API (including focus-trap getFocusableElements)
   // through useClueAccessibility. Read-only tiles use `type: "region"`, which does
