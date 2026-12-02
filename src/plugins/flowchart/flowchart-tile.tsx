@@ -80,6 +80,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     dragPositionsRef.current = next;
     setDragPositions(next);
   }, []);
+  const [, setRenderCount] = useState(0);
+  const rerender = useCallback(() => setRenderCount(n => n + 1), []);
 
   // While a label is being edited the text is kept here, and the shape grows or shrinks to fit it
   // on screen; the model is only changed when the edit is saved. Saving reads the ref, since the
@@ -128,7 +130,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     }
   }, [editedNode, labelEdit, updateLabelEdit]);
 
-  const nodes: Node<IFlowchartNodeData>[] = content.nodes.map(node => {
+  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
     const editing = labelEdit && node === editedNode;
     const size = editing ? layoutLabel(node.shape, labelEdit.text).size : node;
     return {
@@ -158,9 +160,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // set up on the press, then finished in handleNodesChange or on the release:
   // - A modifier-press on empty canvas starts a box that adds to the selection. React Flow
   //   clears the selection first, so the shapes selected before the press are kept here.
-  // - A modifier-press on a selected shape takes it out of the selection as soon as the button
-  //   goes down. That should only happen on a click, so it waits for the button to come up and
-  //   is dropped if the press turns into a drag.
+  // - React Flow takes a modifier-pressed shape that is already selected out of the selection as
+  //   soon as the button goes down. That should only happen on a click, so the deselect waits for
+  //   the button to come up and is dropped if the press turns into a drag.
   const boxBaseSelection = useRef<Set<string> | null>(null);
   const pendingDeselect = useRef<string | null>(null);
 
@@ -169,7 +171,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
       const id = pendingDeselect.current;
       pendingDeselect.current = null;
       if (id && content.isSelected(id)) {
-        content.setSelectedIds(content.selectedIds.filter(selectedId => selectedId !== id));
+        const next = new Set(content.selectedIds);
+        next.delete(id);
+        content.setSelectedIds(next);
       }
     };
     const endBox = () => { boxBaseSelection.current = null; };
@@ -218,8 +222,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
       return true; // cancels the key's default action
     };
     const editLabel = () => {
-      if (content.selectedIds.length !== 1) return false;
-      startLabelEdit(content.selectedIds[0]);
+      if (content.selectedIds.size !== 1) return false;
+      const [id] = content.selectedIds;
+      startLabelEdit(id);
       return true;
     };
     const keys = new HotKeys();
@@ -244,12 +249,16 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         }
       });
       boxBaseSelection.current?.forEach(id => selected.add(id));
-      // Keep the shapes' order so the selection doesn't depend on the order of clicks.
-      const nextSelection = content.nodes.map(n => n.id).filter(id => selected.has(id));
       const current = content.selectedIds;
-      const unchanged = nextSelection.length === current.length &&
-        nextSelection.every((id, i) => id === current[i]);
-      if (!unchanged) content.setSelectedIds(nextSelection);
+      const unchanged = selected.size === current.size && Array.from(selected).every(id => current.has(id));
+      if (!unchanged) {
+        content.setSelectedIds(selected);
+      } else if (selectChanges.some(c => c.type === "select" && c.selected !== selected.has(c.id))) {
+        // React Flow has already marked the shapes as it reported them, so when this keeps a
+        // shape it reported as deselected (or the reverse), re-render to hand it the model's
+        // selection again. Otherwise the shape is drawn unselected and left out of drags.
+        rerender();
+      }
     }
 
     // Dragging: positions arrive while dragging, then a final change with no position.
@@ -277,7 +286,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     const dragChanged = nextDrag &&
       (Object.keys(nextDrag).length || Object.keys(dragPositionsRef.current).length);
     if (nextDrag && dragChanged) updateDragPositions(nextDrag);
-  }, [content, updateDragPositions]);
+  }, [content, rerender, updateDragPositions]);
 
   return (
     <FlowchartContentModelContext.Provider value={content}>

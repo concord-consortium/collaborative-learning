@@ -8,7 +8,7 @@ describe("FlowchartContent", () => {
   it("creates default content of the Flowchart type with no shapes", () => {
     const content = defaultFlowchartContent();
     expect(content.type).toBe("Flowchart");
-    expect(content.nodes.length).toBe(0);
+    expect(content.nodes.size).toBe(0);
   });
 
   it("is always user resizable", () => {
@@ -19,7 +19,7 @@ describe("FlowchartContent", () => {
   it("exports a JSON string including the persisted fields", () => {
     const content = FlowchartContentModel.create();
     const json = content.exportJson();
-    expect(JSON.parse(json)).toEqual({ type: "Flowchart", nodes: [] });
+    expect(JSON.parse(json)).toEqual({ type: "Flowchart", nodes: {} });
   });
 
   describe("adding shapes", () => {
@@ -28,7 +28,7 @@ describe("FlowchartContent", () => {
       const rect = content.addNode("rectangle");
       const diamond = content.addNode("diamond");
 
-      expect(content.nodes.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
+      expect(content.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
       expect(rect.id).toBeTruthy();
       expect(diamond.id).not.toBe(rect.id);
       expect({ width: rect.width, height: rect.height }).toEqual(kFlowchartMinSize.rectangle);
@@ -60,14 +60,22 @@ describe("FlowchartContent", () => {
       content.addNode("rectangle");
       content.deleteNodes([first.id]);
       expect(position(content.addNode("diamond"))).toEqual(spot(0));
-      content.moveNodes([{ id: content.nodes[0].id, x: 300, y: 300 }]);
+      content.moveNodes([{ id: content.nodeList[0].id, x: 300, y: 300 }]);
       expect(position(content.addNode("diamond"))).toEqual(spot(1));
     });
 
-    it("starts over at the first spot once every spot is taken", () => {
+    it("cycles through the spots by shape count once every spot is taken", () => {
       const content = FlowchartContentModel.create();
       for (let i = 0; i < kFlowchartNewNodeSpots; i++) content.addNode("rectangle");
       expect(position(content.addNode("rectangle"))).toEqual(spot(0));
+      expect(position(content.addNode("rectangle"))).toEqual(spot(1));
+    });
+
+    it("counts a spot as free when a shape there moves along only one axis", () => {
+      const content = FlowchartContentModel.create();
+      const first = content.addNode("rectangle");
+      content.moveNodes([{ id: first.id, x: spot(0).x, y: 300 }]);
+      expect(position(content.addNode("diamond"))).toEqual(spot(0));
     });
 
     it("does not select a new shape", () => {
@@ -79,17 +87,17 @@ describe("FlowchartContent", () => {
 
   it("never loads a shape smaller than its minimum size", () => {
     const content = FlowchartContentModel.create({
-      nodes: [
-        { id: "a", shape: "rectangle", x: 0, y: 0, width: 10, height: 10 },
-        { id: "b", shape: "diamond", x: 0, y: 0, width: 300, height: 200 }
-      ]
+      nodes: {
+        a: { id: "a", shape: "rectangle", x: 0, y: 0, width: 10, height: 10 },
+        b: { id: "b", shape: "diamond", x: 0, y: 0, width: 300, height: 200 }
+      }
     });
     expect(content.getNode("a")).toMatchObject(kFlowchartMinSize.rectangle);
     expect(content.getNode("b")).toMatchObject({ width: 300, height: 200 });
   });
 
   it("leaves an unknown shape for MST to reject, rather than throwing a TypeError", () => {
-    expect(() => FlowchartContentModel.create({ nodes: [{ shape: "oval" as any }] }))
+    expect(() => FlowchartContentModel.create({ nodes: { x: { id: "x", shape: "oval" as any } } }))
       .toThrow(/FlowchartShape/);
   });
 
@@ -108,7 +116,7 @@ describe("FlowchartContent", () => {
       const b = content.addNode("diamond");
 
       content.setSelectedIds([a.id, "missing"]);
-      expect(content.selection).toEqual([a.id]);
+      expect(content.selection).toEqual(new Set([a.id]));
       expect(content.isSelected(a.id)).toBe(true);
       expect(content.isSelected(b.id)).toBe(false);
 
@@ -134,7 +142,7 @@ describe("FlowchartContent", () => {
       const a = content.addNode("rectangle");
       const aId = a.id;
       content.setSelectedIds([aId]);
-      applySnapshot(content.nodes, []);
+      applySnapshot(content.nodes, {});
       expect(content.hasSelection).toBe(false);
       expect(content.isSelected(aId)).toBe(false);
     });
@@ -144,7 +152,7 @@ describe("FlowchartContent", () => {
       const a = content.addNode("rectangle");
       const saved = getSnapshot(content.nodes);
       content.setSelectedIds([a.id]);
-      applySnapshot(content.nodes, []);
+      applySnapshot(content.nodes, {});
       applySnapshot(content.nodes, saved);
       expect(content.hasSelection).toBe(false);
     });
@@ -160,8 +168,8 @@ describe("FlowchartContent", () => {
       content.setSelectedIds([aId, cId]);
 
       content.deleteNodes([aId, bId]);
-      expect(content.nodes.map(n => n.id)).toEqual([cId]);
-      expect(content.selection).toEqual([cId]);
+      expect(content.nodeList.map(n => n.id)).toEqual([cId]);
+      expect(content.selection).toEqual(new Set([cId]));
     });
 
     it("deletes the selected shapes", () => {
@@ -172,7 +180,7 @@ describe("FlowchartContent", () => {
       content.setSelectedIds([a.id]);
 
       content.deleteSelection();
-      expect(content.nodes.map(n => n.id)).toEqual([bId]);
+      expect(content.nodeList.map(n => n.id)).toEqual([bId]);
       expect(content.hasSelection).toBe(false);
     });
 
@@ -180,7 +188,7 @@ describe("FlowchartContent", () => {
       const content = FlowchartContentModel.create();
       content.addNode("rectangle");
       content.deleteSelection();
-      expect(content.nodes.length).toBe(1);
+      expect(content.nodes.size).toBe(1);
     });
   });
 
@@ -192,7 +200,7 @@ describe("FlowchartContent", () => {
 
     it("loads a shape saved before shapes had labels with an empty label", () => {
       const content = FlowchartContentModel.create({
-        nodes: [{ id: "a", shape: "rectangle", x: 0, y: 0, width: 120, height: 60 }]
+        nodes: { a: { id: "a", shape: "rectangle", x: 0, y: 0, width: 120, height: 60 } }
       });
       expect(content.getNode("a")!.text).toBe("");
     });
@@ -215,12 +223,12 @@ describe("FlowchartContent", () => {
 
   it("saves and reloads its shapes", () => {
     const content = FlowchartContentModel.create();
-    content.addNode("rectangle", { x: 10, y: 20 });
+    const rect = content.addNode("rectangle", { x: 10, y: 20 });
     const diamond = content.addNode("diamond", { x: 30, y: 40 });
-    content.setNodeLabel(diamond.id, "Done?", { width: 150, height: 90 });
+    expect(Object.keys(getSnapshot(content).nodes)).toEqual([rect.id, diamond.id]);
 
     const reloaded = FlowchartContentModel.create(getSnapshot(content));
     expect(getSnapshot(reloaded)).toEqual(getSnapshot(content));
-    expect(reloaded.nodes.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
+    expect(reloaded.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
   });
 });

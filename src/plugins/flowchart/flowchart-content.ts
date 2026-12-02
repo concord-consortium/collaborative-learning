@@ -56,33 +56,39 @@ export const FlowchartContentModel = TileContentModel
   .named("FlowchartTool")
   .props({
     type: types.optional(types.literal(kFlowchartTileType), kFlowchartTileType),
-    nodes: types.array(FlowchartNodeModel)
+    // Keyed by id. Shapes are drawn in map order, so a new shape, or one brought back by undo,
+    // goes on top. React Flow also raises selected shapes above the rest.
+    nodes: types.map(FlowchartNodeModel)
   })
   .volatile(self => ({
-    // Ids of the selected shapes. Selection is not saved with the document.
-    selection: [] as string[]
+    // Ids of the selected shapes. Selection is not saved with the document. It is replaced
+    // rather than changed in place, so MobX sees every change.
+    selection: new Set<string>()
   }))
   .views(self => ({
     get isUserResizable() {
       return true;
     },
     getNode(id: string) {
-      return self.nodes.find(node => node.id === id);
+      return self.nodes.get(id);
+    },
+    get nodeList() {
+      return Array.from(self.nodes.values());
     }
   }))
   .views(self => ({
     // Undo, redo and remote changes can remove a selected shape without going through the
     // actions below, so selection is always read through the shapes that still exist.
     get selectedIds() {
-      return self.selection.filter(id => self.getNode(id));
+      return new Set(Array.from(self.selection).filter(id => self.getNode(id)));
     }
   }))
   .views(self => ({
     get hasSelection() {
-      return self.selectedIds.length > 0;
+      return self.selectedIds.size > 0;
     },
     isSelected(id: string) {
-      return self.selectedIds.includes(id);
+      return self.selectedIds.has(id);
     },
     exportJson(options?: ITileExportOptions) {
       return stringify(getSnapshot(self), {maxLength: 200});
@@ -90,8 +96,8 @@ export const FlowchartContentModel = TileContentModel
   }))
   .views(self => ({
     /**
-     * The first spot down the diagonal that no shape is sitting on exactly. When every spot is
-     * taken, it cycles through them by shape count.
+     * The first spot down the diagonal that no shape is sitting on exactly, so shapes added one
+     * after another don't stack. When every spot is taken, it cycles through them by shape count.
      */
     get nextNodePosition() {
       const spot = (step: number) => ({
@@ -99,23 +105,23 @@ export const FlowchartContentModel = TileContentModel
         y: kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
       });
       const isTaken = ({ x, y }: { x: number, y: number }) =>
-        self.nodes.some(node => node.x === x && node.y === y);
+        self.nodeList.some(node => node.x === x && node.y === y);
       for (let step = 0; step < kFlowchartNewNodeSpots; step++) {
         if (!isTaken(spot(step))) return spot(step);
       }
-      return spot(self.nodes.length % kFlowchartNewNodeSpots);
+      return spot(self.nodes.size % kFlowchartNewNodeSpots);
     }
   }))
   .actions(self => ({
-    setSelectedIds(ids: string[]) {
-      self.selection = ids.filter(id => self.getNode(id));
+    setSelectedIds(ids: Iterable<string>) {
+      self.selection = new Set(Array.from(ids).filter(id => self.getNode(id)));
     }
   }))
   .actions(self => ({
     afterCreate() {
       // Prune stale ids (see selectedIds), so a shape brought back by redo isn't reselected.
       addDisposer(self, reaction(
-        () => self.selectedIds.length !== self.selection.length,
+        () => self.selectedIds.size !== self.selection.size,
         isStale => { if (isStale) self.setSelectedIds(self.selection); }
       ));
     }
@@ -124,8 +130,7 @@ export const FlowchartContentModel = TileContentModel
     /** Adds a shape at `position`, or at `nextNodePosition`. The new shape is not selected. */
     addNode(shape: FlowchartShape, position?: { x: number, y: number }) {
       const { x, y } = position ?? self.nextNodePosition;
-      self.nodes.push({ shape, x, y });
-      return self.nodes[self.nodes.length - 1];
+      return self.nodes.put({ id: uniqueId(), shape, x, y });
     },
     /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {
@@ -134,12 +139,10 @@ export const FlowchartContentModel = TileContentModel
     setNodeLabel(id: string, text: string, size: IFlowchartSize) {
       self.getNode(id)?.setLabel(text, size);
     },
-    deleteNodes(ids: string[]) {
+    deleteNodes(ids: Iterable<string>) {
       const toDelete = new Set(ids);
-      self.nodes
-        .filter(node => toDelete.has(node.id))
-        .forEach(node => self.nodes.remove(node));
-      self.selection = self.selection.filter(id => !toDelete.has(id));
+      toDelete.forEach(id => self.nodes.delete(id));
+      self.selection = new Set(Array.from(self.selection).filter(id => !toDelete.has(id)));
     }
   }))
   .actions(self => ({

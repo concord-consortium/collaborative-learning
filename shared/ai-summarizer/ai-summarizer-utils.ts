@@ -57,3 +57,31 @@ export function generateAttributesMarkdownTable(attributes: NormalizedAttribute[
     attr.formula || ""
   ]));
 }
+
+/**
+ * The phrase for an object a describer has but cannot say anything better about. Returning nothing
+ * would be read as "the object is gone", so an unrecognized object type reads awkwardly in the
+ * summary instead -- which is the signal that the describer is owed a case for it.
+ */
+export function genericObjectPhrase(kind: string | undefined, objectId: string): string {
+  return `${kind || "object"} ${objectId}`;
+}
+
+/**
+ * A cell holding text, or nothing, is not a position on a numeric axis. Tiles plot a value only
+ * where this gives a number, mirroring the client's `getNumeric` and its `isFinite` check, so a
+ * describer that accepted anything present would name points that are not on screen.
+ */
+export function finiteNumber(value: string | undefined): number | undefined {
+  if (value === undefined || value.trim() === "") { return undefined; }
+  const numeric = Number(value);
+  return isFinite(numeric) ? numeric : undefined;
+}
+
+/**
+ * Values students see on screen are rounded; the document stores the pixel-derived float behind
+ * them. Printing the float makes the summary disagree with the tile over what the same point is.
+ */
+export function roundForDisplay(value: number): number {
+  return Math.round(value * 100) / 100;
+}

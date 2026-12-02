@@ -34,7 +34,7 @@ describe("Flowchart toolbar buttons", () => {
     const { container } = renderButtons();
     fireEvent.click(button(container, "rectangle"));
     fireEvent.click(button(container, "diamond"));
-    expect(content.nodes.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
+    expect(content.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
   });
 
   it("clears the selection when a shape is added, so dragging the new one moves only it", () => {
@@ -42,7 +42,7 @@ describe("Flowchart toolbar buttons", () => {
     content.setSelectedIds([selected]);
     const { container } = renderButtons();
     fireEvent.click(button(container, "diamond"));
-    expect(content.nodes.length).toBe(2);
+    expect(content.nodes.size).toBe(2);
     expect(content.hasSelection).toBe(false);
   });
 
@@ -53,13 +53,13 @@ describe("Flowchart toolbar buttons", () => {
     const deleteButton = button(container, "delete");
     expect(deleteButton).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(deleteButton);
-    expect(content.nodes.length).toBe(2);
+    expect(content.nodes.size).toBe(2);
 
     act(() => { content.setSelectedIds([remove]); });
     expect(deleteButton).not.toHaveAttribute("aria-disabled");
 
     fireEvent.click(deleteButton);
-    expect(content.nodes.map(n => n.id)).toEqual([keep]);
+    expect(content.nodeList.map(n => n.id)).toEqual([keep]);
     expect(deleteButton).toHaveAttribute("aria-disabled", "true");
   });
 });
