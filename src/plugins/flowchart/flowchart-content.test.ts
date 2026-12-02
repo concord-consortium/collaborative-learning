@@ -64,10 +64,18 @@ describe("FlowchartContent", () => {
       expect(position(content.addNode("diamond"))).toEqual(spot(1));
     });
 
-    it("starts over at the first spot once every spot is taken", () => {
+    it("cycles through the spots by shape count once every spot is taken", () => {
       const content = FlowchartContentModel.create();
       for (let i = 0; i < kFlowchartNewNodeSpots; i++) content.addNode("rectangle");
       expect(position(content.addNode("rectangle"))).toEqual(spot(0));
+      expect(position(content.addNode("rectangle"))).toEqual(spot(1));
+    });
+
+    it("counts a spot as free when a shape there moves along only one axis", () => {
+      const content = FlowchartContentModel.create();
+      const first = content.addNode("rectangle");
+      content.moveNodes([{ id: first.id, x: spot(0).x, y: 300 }]);
+      expect(position(content.addNode("diamond"))).toEqual(spot(0));
     });
 
     it("does not select a new shape", () => {

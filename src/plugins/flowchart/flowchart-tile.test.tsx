@@ -302,6 +302,24 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.keyUp(document, { key: "Shift", code: "ShiftLeft" }); });
       expect(content.selection).toEqual(new Set([rectId, diamondId]));
     });
+
+    it("keeps showing, and dragging, a selected shape left out of a Shift box", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      act(() => { fireEvent.keyDown(document, { key: "Shift", code: "ShiftLeft", shiftKey: true }); });
+      dragBox(container.querySelector(".react-flow__pane")!, { shiftKey: true });
+      act(() => { fireEvent.keyUp(document, { key: "Shift", code: "ShiftLeft" }); });
+      expect(content.selection).toEqual(new Set([rectId, diamondId]));
+      expect(nodeElt(container, diamondId).querySelector("[data-testid=flowchart-selection-box]")).toBeTruthy();
+
+      act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 60, clientY: 80 });
+        fireEvent.mouseUp(window, { view: window, clientX: 60, clientY: 80 });
+      });
+      expect(content.getNode(diamondId)!.x).not.toBe(200);
+    });
   });
 
   describe("dragging to the edge of the canvas", () => {
@@ -329,7 +347,7 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.mouseUp(window, { view: window, clientX: 40, clientY: 2 }); });
       expect(viewport.style.transform).toBe(before);
       // Stopped at the top, far enough in that its selection border isn't cut off, and moved
-      // right as far as the pointer did. The next test checks the left edge.
+      // right as far as the pointer did. The dragged-selection test below checks the left edge.
       const rect = content.getNode(rectId)!;
       expect([rect.x, rect.y]).toEqual([30, kSelectionMargin]);
     });
@@ -364,6 +382,25 @@ describe("FlowchartToolComponent", () => {
       expect(rect.x).toBe(kSelectionMargin);
       // The diamond started 190 to the right of the rectangle, and still is.
       expect(diamond.x - rect.x).toBe(190);
+    });
+
+    it("stops a dragged selection at the right and bottom edges by its outermost shape", () => {
+      const width = jest.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+      const height = jest.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      act(() => {
+        fireEvent.mouseDown(nodeElt(container, rectId), { button: 0, view: window, clientX: 20, clientY: 30 });
+        fireEvent.mouseMove(window, { view: window, clientX: 900, clientY: 700 });
+      });
+      act(() => { fireEvent.mouseUp(window, { view: window, clientX: 900, clientY: 700 }); });
+      const rect = content.getNode(rectId)!;
+      const diamond = content.getNode(diamondId)!;
+      // The diamond (120 by 80) is the rightmost and lowest shape, so it sets the stop.
+      expect([diamond.x, diamond.y]).toEqual([400 - kSelectionMargin - 120, 300 - kSelectionMargin - 80]);
+      expect([diamond.x - rect.x, diamond.y - rect.y]).toEqual([190, 0]);
+      width.mockRestore(); height.mockRestore();
     });
   });
 

@@ -45,7 +45,8 @@ export const FlowchartContentModel = TileContentModel
   .named("FlowchartTool")
   .props({
     type: types.optional(types.literal(kFlowchartTileType), kFlowchartTileType),
-    // Keyed by id. Shapes are drawn in the order they were added.
+    // Keyed by id. Shapes are drawn in map order, so a new shape, or one brought back by undo,
+    // goes on top. React Flow also raises selected shapes above the rest.
     nodes: types.map(FlowchartNodeModel)
   })
   .volatile(self => ({
@@ -84,8 +85,8 @@ export const FlowchartContentModel = TileContentModel
   }))
   .views(self => ({
     /**
-     * The first spot down the diagonal that no shape is sitting on exactly. When every spot is
-     * taken, it cycles through them by shape count.
+     * The first spot down the diagonal that no shape is sitting on exactly, so shapes added one
+     * after another don't stack. When every spot is taken, it cycles through them by shape count.
      */
     get nextNodePosition() {
       const spot = (step: number) => ({
