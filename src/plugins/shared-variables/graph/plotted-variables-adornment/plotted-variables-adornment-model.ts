@@ -14,6 +14,9 @@ import { GraphAttrRole, Point, PrimaryAttrRole } from "../../../graph/graph-type
 import { IClueTileObject } from "../../../../models/annotations/clue-object";
 import { GraphModel } from "../../../graph/models/graph-model";
 import { isNumericAxisModel } from "../../../graph/imports/components/axis/models/axis-model";
+import {
+  decipherPlottedVariablesId, getPlottedVariablesId
+} from "../../../../../shared/annotations/object-ids";
 
 function getSharedVariables(node: IAnyStateTreeNode) {
   const sharedModelManager = getSharedModelManager(node);
@@ -24,21 +27,6 @@ function getSharedVariables(node: IAnyStateTreeNode) {
       if (sharedVariables) return sharedVariables as SharedVariablesType;
     }
   }
-}
-
-function getVariableAnnotationId(xVariableId: string, yVariableId: string) {
-  return `var:{${xVariableId}}:{${yVariableId}}`;
-}
-
-const annoIdRegEx = /^var:{(.+)}:{(.+)}$/;
-function decipherAnnotationId(id: string) {
-  const match = id.match(annoIdRegEx);
-  if (match && match.length === 3) {
-    const xVariableId = match[1];
-    const yVariableId = match[2];
-    return { xVariableId, yVariableId };
-  }
-  return {};
 }
 
 /**
@@ -152,7 +140,7 @@ export const PlottedVariablesAdornmentModel = PlottedFunctionAdornmentModel
       for (const pvi of self.plottedVariables.values()) {
         const vals = pvi.variableValues;
         if (pvi.xVariableId && pvi.yVariableId && vals) {
-          const objectId = getVariableAnnotationId(pvi.xVariableId, pvi.yVariableId);
+          const objectId = getPlottedVariablesId(pvi.xVariableId, pvi.yVariableId);
           result.push({ objectId, objectType: "variable" });
         }
       }
@@ -161,7 +149,7 @@ export const PlottedVariablesAdornmentModel = PlottedFunctionAdornmentModel
     // Find a PlottedVariables matching the ID pair and return its values (if any)
     getAnnotatableObjectPosition(type: string, objectId: string): Point|undefined {
       if (type !== "variable") return;
-      const { xVariableId, yVariableId } = decipherAnnotationId(objectId);
+      const { xVariableId, yVariableId } = decipherPlottedVariablesId(objectId);
       for (const pvi of self.plottedVariables.values()) {
         if (pvi.xVariableId === xVariableId && pvi.yVariableId === yVariableId) {
           return pvi.variableValues;

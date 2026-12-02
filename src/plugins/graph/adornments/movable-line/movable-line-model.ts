@@ -9,14 +9,10 @@ import { IGraphModel } from "../../models/graph-model";
 import { IClueTileObject } from "../../../../models/annotations/clue-object";
 import { uniqueId } from "../../../../utilities/js-utils";
 import { JsonNumber } from "../../../../models/json-number";
+import { getMovableLineAnnotationId } from "../../../../../shared/annotations/object-ids";
 
-export function getAnnotationId(lineKey: string, type: "handle"|"equation", position?: "lower"|"upper") {
-  if (position) {
-    return `movable_line_${type}:${lineKey}:${position}`;
-  } else {
-    return `movable_line_${type}:${lineKey}`;
-  }
-}
+// Re-exported from shared/annotations/object-ids.ts, which says why the format lives there.
+export { getMovableLineAnnotationId as getAnnotationId };
 
 export const MovableLineInstance = types.model("MovableLineInstance", {
   equationCoords: types.maybe(PointModel),
@@ -167,9 +163,9 @@ export const MovableLineModel = AdornmentModel
     const objects: IClueTileObject[] = [];
     if (self.isVisible) {
       for (const key of self.lines.keys()) {
-        objects.push({ objectType: "movable-line-handle", objectId: getAnnotationId(key, "handle", "lower") });
-        objects.push({ objectType: "movable-line-handle", objectId: getAnnotationId(key, "handle", "upper") });
-        objects.push({ objectType: "movable-line-equation", objectId: getAnnotationId(key, "equation") });
+        objects.push({ objectType: "movable-line-handle", objectId: getMovableLineAnnotationId(key, "handle", "lower") });
+        objects.push({ objectType: "movable-line-handle", objectId: getMovableLineAnnotationId(key, "handle", "upper") });
+        objects.push({ objectType: "movable-line-equation", objectId: getMovableLineAnnotationId(key, "equation") });
       }
     }
     return objects;
