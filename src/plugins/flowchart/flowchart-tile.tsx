@@ -77,7 +77,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     setDragPositions(next);
   }, []);
 
-  const nodes: Node<IFlowchartNodeData>[] = content.nodes.map(node => ({
+  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => ({
     id: node.id,
     type: node.shape,
     position: dragPositions[node.id] ?? { x: node.x, y: node.y },
@@ -102,7 +102,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
       const id = pendingDeselect.current;
       pendingDeselect.current = null;
       if (id && content.isSelected(id)) {
-        content.setSelectedIds(content.selectedIds.filter(selectedId => selectedId !== id));
+        const next = new Set(content.selectedIds);
+        next.delete(id);
+        content.setSelectedIds(next);
       }
     };
     const endBox = () => { boxBaseSelection.current = null; };
@@ -167,12 +169,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         }
       });
       boxBaseSelection.current?.forEach(id => selected.add(id));
-      // Keep the shapes' order so the selection doesn't depend on the order of clicks.
-      const nextSelection = content.nodes.map(n => n.id).filter(id => selected.has(id));
       const current = content.selectedIds;
-      const unchanged = nextSelection.length === current.length &&
-        nextSelection.every((id, i) => id === current[i]);
-      if (!unchanged) content.setSelectedIds(nextSelection);
+      const unchanged = selected.size === current.size && Array.from(selected).every(id => current.has(id));
+      if (!unchanged) content.setSelectedIds(selected);
     }
 
     // Dragging: positions arrive while dragging, then a final change with no position.

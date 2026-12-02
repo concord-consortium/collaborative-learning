@@ -134,7 +134,7 @@ describe("FlowchartToolComponent", () => {
     fireEvent.mouseDown(node, { button: 0, view: window });
     fireEvent.mouseUp(node, { button: 0, view: window });
     fireEvent.click(node);
-    expect(content.selection).toEqual([rectId]);
+    expect(content.selection).toEqual(new Set([rectId]));
   });
 
   it("moves a dragged shape in the model once, when the drag ends", () => {
@@ -210,7 +210,7 @@ describe("FlowchartToolComponent", () => {
       act(() => { content.setSelectedIds([rectId]); });
       const flag = key === "Shift" ? "shiftKey" : key === "Meta" ? "metaKey" : "ctrlKey";
       withKey(key, () => click(nodeElt(container, diamondId), { [flag]: true }));
-      expect(content.selection).toEqual([rectId, diamondId]);
+      expect(content.selection).toEqual(new Set([rectId, diamondId]));
     });
 
     it("Shift-click takes a selected shape out of the selection", () => {
@@ -218,7 +218,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId, diamondId]); });
       withKey("Shift", () => click(nodeElt(container, rectId), { shiftKey: true }));
-      expect(content.selection).toEqual([diamondId]);
+      expect(content.selection).toEqual(new Set([diamondId]));
     });
 
     it("Shift-dragging a selected shape keeps it selected and moves the whole selection", () => {
@@ -231,7 +231,7 @@ describe("FlowchartToolComponent", () => {
         fireEvent.mouseMove(window, { view: window, shiftKey: true, clientX: 60, clientY: 80 });
         fireEvent.mouseUp(window, { view: window, shiftKey: true, clientX: 60, clientY: 80 });
       }));
-      expect(content.selection).toEqual([rectId, diamondId]);
+      expect(content.selection).toEqual(new Set([rectId, diamondId]));
       expect(content.getNode(rectId)!.x).not.toBe(10);
       expect(content.getNode(diamondId)!.x).not.toBe(200);
     });
@@ -245,7 +245,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId]); });
       withKey("Shift", () => click(container.querySelector(".react-flow__pane")!, { shiftKey: true }));
-      expect(content.selection).toEqual([rectId]);
+      expect(content.selection).toEqual(new Set([rectId]));
     });
 
     it("keeps this the one selected tile, so the toolbar stays up", async () => {
@@ -290,7 +290,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([diamondId]); });
       dragBox(container.querySelector(".react-flow__pane")!);
-      expect(content.selection).toEqual([rectId]);
+      expect(content.selection).toEqual(new Set([rectId]));
     });
 
     it("adds to the selection when Shift is held", () => {
@@ -300,7 +300,7 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.keyDown(document, { key: "Shift", code: "ShiftLeft", shiftKey: true }); });
       dragBox(container.querySelector(".react-flow__pane")!, { shiftKey: true });
       act(() => { fireEvent.keyUp(document, { key: "Shift", code: "ShiftLeft" }); });
-      expect(content.selection).toEqual([rectId, diamondId]);
+      expect(content.selection).toEqual(new Set([rectId, diamondId]));
     });
   });
 
@@ -378,7 +378,7 @@ describe("FlowchartToolComponent", () => {
       const event = new KeyboardEvent("keydown",
         { key, keyCode: key === "Delete" ? 46 : 8, bubbles: true, cancelable: true });
       act(() => { canvas(container).dispatchEvent(event); });
-      expect(content.nodes.map(n => n.id)).toEqual([diamondId]);
+      expect(content.nodeList.map(n => n.id)).toEqual([diamondId]);
       expect(event.defaultPrevented).toBe(true);
     });
 
@@ -388,7 +388,7 @@ describe("FlowchartToolComponent", () => {
       const event = new KeyboardEvent("keydown",
         { key: "Backspace", keyCode: 8, bubbles: true, cancelable: true });
       canvas(container).dispatchEvent(event);
-      expect(content.nodes.length).toBe(2);
+      expect(content.nodes.size).toBe(2);
       expect(event.defaultPrevented).toBe(false);
     });
 
@@ -397,7 +397,7 @@ describe("FlowchartToolComponent", () => {
       const {container} =
         render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
       fireEvent.keyDown(canvas(container), { key: "Delete", keyCode: 46 });
-      expect(content.nodes.length).toBe(2);
+      expect(content.nodes.size).toBe(2);
     });
 
     it("ignores the keys outside the canvas, such as in the title area", () => {
@@ -405,7 +405,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId]); });
       fireEvent.keyDown(container.querySelector(".title-area")!, { key: "Backspace", keyCode: 8 });
-      expect(content.nodes.length).toBe(2);
+      expect(content.nodes.size).toBe(2);
     });
   });
 
@@ -440,7 +440,7 @@ describe("FlowchartToolComponent", () => {
       fireEvent.mouseDown(pane, { button: 0 });
       fireEvent.mouseUp(pane, { button: 0 });
       fireEvent.click(pane);
-      expect(content.selection).toEqual([rectId]);
+      expect(content.selection).toEqual(new Set([rectId]));
     });
   });
 
