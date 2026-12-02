@@ -42,6 +42,11 @@ const queryParamsGroup = `${Cypress.config("qaUnitGroup")}&fakeUser=student:15`;
 // - The best solution to both problems would be to figure out the CSS necessary
 //   so cypress+chrome simply cannot scroll the container.
 
+function centerOf(element) {
+  const rect = element.getBoundingClientRect();
+  return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+}
+
 function beforeTest(params) {
   cy.visit(params);
   cy.waitForLoad();
@@ -550,6 +555,33 @@ context('Arrow Annotations (Sparrows)', function () {
     aa.getAnnotationButtons().eq(2).click(); // Connect equation to table
     aa.getAnnotationButtons().eq(3).click();
     aa.getAnnotationArrows().should("have.length", 1);
+  });
+
+  it("puts xy plot annotation targets on the dots", () => {
+    beforeTest(queryParams);
+    clueCanvas.addTile("graph");
+    xyTile.getTile().should("be.visible");
+    clueCanvas.clickToolbarButton("graph", "add-points-by-hand");
+    xyTile.getGraphBackground().should("have.length", 1).click(150, 60);
+    xyTile.getGraphBackground().click(250, 110);
+    xyTile.getGraphDot().should("have.length", 2);
+
+    aa.getAnnotationModeButton().click();
+    aa.getAnnotationButtons().should("have.length", 2);
+
+    // A target that does not sit on its dot cannot be hovered or clicked, which leaves the
+    // graph with no usable sparrow endpoints even though the buttons are all present.
+    xyTile.getGraphDot().each($dot => {
+      // The dot's own <g> stretches to cover the line drawn to its neighbor, so measure the shape.
+      const dotCenter = centerOf($dot[0].querySelector("circle, path, rect") || $dot[0]);
+      aa.getAnnotationButtons().then($buttons => {
+        const distances = Array.from($buttons).map(button => {
+          const [x, y] = centerOf(button);
+          return Math.hypot(x - dotCenter[0], y - dotCenter[1]);
+        });
+        expect(Math.min(...distances)).to.be.lessThan(2);
+      });
+    });
   });
 
   it("Can add annotations to chip simulator tile", () => {
