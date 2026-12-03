@@ -11,6 +11,8 @@ import { hasSelectionModifier } from "../../utilities/event-utils";
 import { HotKeys } from "../../utilities/hot-keys";
 import { FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
+import { layoutLabel, normalizeLabel } from "./flowchart-label";
+import { IFlowchartSize } from "./flowchart-types";
 import { IFlowchartNodeData, kFlowchartNodeTypes, kSelectionMargin } from "./flowchart-nodes";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
@@ -23,7 +25,9 @@ const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 
 type DragPositions = Record<string, XYPosition>;
 
-interface ISize { width: number; height: number; }
+/** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
+interface ILabelEdit { id: string; startText: string; text: string; }
+
 
 /**
  * How far to shift the span [start, end] so that it, plus the selection margin, fits in
@@ -39,8 +43,8 @@ function shiftOntoCanvas(start: number, end: number, size: number) {
  * to bring them back. All the shapes in one drag are shifted by the same amount, so a selection
  * keeps its arrangement. A canvas size of 0 (not laid out yet) only limits the top and left.
  */
-function keepDraggedShapesOnCanvas(changes: NodeChange[], canvas: ISize,
-    sizeOf: (id: string) => ISize | undefined) {
+function keepDraggedShapesOnCanvas(changes: NodeChange[], canvas: IFlowchartSize,
+    sizeOf: (id: string) => IFlowchartSize | undefined) {
   const dragged = changes.filter((c): c is NodePositionChange & { position: XYPosition } =>
     c.type === "position" && !!c.dragging && !!c.position);
   if (!dragged.length) return;
@@ -79,15 +83,78 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const [, setRenderCount] = useState(0);
   const rerender = useCallback(() => setRenderCount(n => n + 1), []);
 
-  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => ({
-    id: node.id,
-    type: node.shape,
-    position: dragPositions[node.id] ?? { x: node.x, y: node.y },
-    data: { width: node.width, height: node.height },
-    // Selection lives on the shared content, so a read-only copy of the same document would
-    // otherwise show it too. Drawing hides it there as well.
-    selected: !readOnly && content.isSelected(node.id)
-  }));
+  // While a label is being edited the text is kept here, and the shape grows or shrinks to fit it
+  // on screen; the model is only changed when the edit is saved. Saving reads the ref, since the
+  // text box can lose focus in the same tick as a state change (as with valueRef in
+  // cell-text-editor.tsx).
+  const labelEditRef = useRef<ILabelEdit | null>(null);
+  const [labelEdit, setLabelEdit] = useState<ILabelEdit | null>(null);
+  const updateLabelEdit = useCallback((next: ILabelEdit | null) => {
+    labelEditRef.current = next;
+    setLabelEdit(next);
+  }, []);
+
+  const startLabelEdit = useCallback((id: string) => {
+    const node = content.getNode(id);
+    // A double-click in the text box (to select a word) shouldn't start the edit over.
+    if (readOnly || !node || labelEditRef.current?.id === id) return;
+    content.setSelectedIds([id]);
+    updateLabelEdit({ id, startText: node.text, text: node.text });
+  }, [content, readOnly, updateLabelEdit]);
+
+  const saveLabelEdit = useCallback(() => {
+    const edit = labelEditRef.current;
+    if (!edit) return;
+    updateLabelEdit(null);
+    const node = content.getNode(edit.id);
+    const text = normalizeLabel(edit.text);
+    // Comparing with the text the edit started with, not the label now, means an edit that
+    // changed nothing never writes over a change another user made meanwhile.
+    if (node && text !== normalizeLabel(edit.startText)) {
+      content.setNodeLabel(edit.id, text, layoutLabel(node.shape, text).size);
+    }
+  }, [content, updateLabelEdit]);
+
+  const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
+
+  // Undo or another user can remove the shape being edited. Focus, if it's still in the shape's
+  // text box (which React Flow removes a render later) or already lost, goes back to the canvas.
+  const editedNode = labelEdit && !readOnly ? content.getNode(labelEdit.id) : undefined;
+  useEffect(() => {
+    if (labelEdit && !editedNode) {
+      updateLabelEdit(null);
+      const focused = document.activeElement;
+      if (focused === document.body || focused?.closest(".flowchart-label-editor")) {
+        canvasRef.current?.focus();
+      }
+    }
+  }, [editedNode, labelEdit, updateLabelEdit]);
+
+  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
+    const editing = labelEdit && node === editedNode;
+    const size = editing ? layoutLabel(node.shape, labelEdit.text).size : node;
+    return {
+      id: node.id,
+      type: node.shape,
+      position: dragPositions[node.id] ?? { x: node.x, y: node.y },
+      data: {
+        width: size.width,
+        height: size.height,
+        text: node.text,
+        editor: editing
+          ? {
+              text: labelEdit.startText,
+              onChange: (text: string) => updateLabelEdit({ ...labelEdit, text }),
+              onSave: saveLabelEdit,
+              onCancel: cancelLabelEdit
+            }
+          : undefined
+      },
+      // Selection lives on the shared content, so a read-only copy of the same document would
+      // otherwise show it too. Drawing hides it there as well.
+      selected: !readOnly && content.isSelected(node.id)
+    };
+  });
 
   // Two selection cases that Drawing supports and React Flow doesn't are handled here. Both are
   // set up on the press, then finished in handleNodesChange or on the release:
@@ -133,26 +200,37 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     userSelectTile(ui, model, { append: false, readOnly, container: containerContext.model });
     if (readOnly) return;
     const target = e.target as HTMLElement;
+    // A press in the label's text box is for the text. A press anywhere else in the tile ends
+    // the edit: the text box loses focus too, but not on presses that React Flow cancels.
+    if (target.closest(".flowchart-label-editor")) return;
+    saveLabelEdit();
     const modifier = hasSelectionModifier(e);
     const nodeId = target.closest<HTMLElement>(".react-flow__node")?.dataset.id;
     boxBaseSelection.current = modifier && target.classList.contains("react-flow__pane")
       ? new Set(content.selectedIds) : null;
     pendingDeselect.current = modifier && nodeId && content.isSelected(nodeId) ? nodeId : null;
-  }, [containerContext.model, content, model, readOnly, ui]);
+  }, [containerContext.model, content, model, readOnly, saveLabelEdit, ui]);
 
   // Delete and Backspace delete the selected shapes, the same as the toolbar's Delete button.
-  // The keys are handled on the canvas, which takes focus when a shape or the canvas is clicked,
-  // so typing Backspace in the tile's title never reaches this.
+  // Enter edits the label of the selected shape, when there is just one. The keys are handled on
+  // the canvas, which takes focus when a shape or the canvas is clicked, so typing in the tile's
+  // title never reaches this; a label's text box stops its keys from reaching it.
   const hotKeys = useMemo(() => {
     const deleteSelection = () => {
       if (!content.hasSelection) return false;
       content.deleteSelection();
       return true; // cancels the key's default action
     };
+    const editLabel = () => {
+      if (content.selectedIds.size !== 1) return false;
+      const [id] = content.selectedIds;
+      startLabelEdit(id);
+      return true;
+    };
     const keys = new HotKeys();
-    keys.register({ "delete": deleteSelection, "backspace": deleteSelection });
+    keys.register({ "delete": deleteSelection, "backspace": deleteSelection, "return": editLabel });
     return keys;
-  }, [content]);
+  }, [content, startLabelEdit]);
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (!readOnly) hotKeys.dispatch(e);
   }, [hotKeys, readOnly]);
@@ -222,6 +300,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           nodes={nodes}
           nodeTypes={kFlowchartNodeTypes}
           onNodesChange={readOnly ? undefined : handleNodesChange}
+          onNodeDoubleClick={readOnly ? undefined : (e, node) => startLabelEdit(node.id)}
           defaultViewport={kDefaultViewport}
           // Otherwise dragging a shape to the edge pans the view, which can't be panned back.
           autoPanOnNodeDrag={false}

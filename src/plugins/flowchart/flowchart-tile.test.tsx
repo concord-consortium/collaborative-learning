@@ -1,5 +1,6 @@
 import { act, fireEvent, render as rtlRender } from "@testing-library/react";
 import { Provider } from "mobx-react";
+import { applySnapshot, getSnapshot } from "mobx-state-tree";
 import React from "react";
 import { ITileApi } from "../../components/tiles/tile-api";
 import { specStores } from "../../models/stores/spec-stores";
@@ -13,6 +14,11 @@ import { getTileComponentInfo } from "../../models/tiles/tile-component-info";
 // The flowchart tile needs to be registered so the TileModel.create
 // knows it is a supported tile type
 import "./flowchart-registration";
+
+// jsdom can't measure text, so labels are measured at 10 pixels a character.
+jest.mock("../../components/tiles/hooks/use-measure-text", () => ({
+  measureText: (text: string) => text.length * 10
+}));
 
 // React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
 // DOMMatrixReadOnly. jsdom has neither. Once React Flow has seen a ResizeObserver it keeps
@@ -478,6 +484,179 @@ describe("FlowchartToolComponent", () => {
       fireEvent.mouseUp(pane, { button: 0 });
       fireEvent.click(pane);
       expect(content.selection).toEqual(new Set([rectId]));
+    });
+  });
+
+  describe("labels", () => {
+    const canvas = (container: HTMLElement) =>
+      container.querySelector(".flowchart-canvas") as HTMLElement;
+    const textBox = (container: HTMLElement) =>
+      container.querySelector(".flowchart-label-editor") as HTMLTextAreaElement | null;
+    const pressEnter = (el: HTMLElement) => {
+      const event = new KeyboardEvent("keydown",
+        { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+      act(() => { el.dispatchEvent(event); });
+      return event;
+    };
+    const editByDoubleClick = (container: HTMLElement, id: string) => {
+      act(() => { fireEvent.doubleClick(nodeElt(container, id)); });
+      return textBox(container)!;
+    };
+
+    it("starts editing a shape's label when the shape is double-clicked, and selects it", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setSelectedIds([rectId]); });
+      const box = editByDoubleClick(container, diamondId);
+      expect(nodeElt(container, diamondId)).toContainElement(box);
+      expect(box).toHaveFocus();
+      expect(content.selection).toEqual(new Set([diamondId]));
+    });
+
+    it("starts editing when Enter is pressed with one shape selected, and not with none or two", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      expect(pressEnter(canvas(container)).defaultPrevented).toBe(false);
+      expect(textBox(container)).toBeNull();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      expect(pressEnter(canvas(container)).defaultPrevented).toBe(false);
+      expect(textBox(container)).toBeNull();
+
+      act(() => { content.setSelectedIds([rectId]); });
+      expect(pressEnter(canvas(container)).defaultPrevented).toBe(true);
+      expect(nodeElt(container, rectId)).toContainElement(textBox(container));
+    });
+
+    it("grows the shape while typing, then saves the text and size in one action on Enter", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const spy = jest.spyOn(content, "setNodeLabel");
+      const box = editByDoubleClick(container, rectId);
+      const longText = "Read the sensor value from the pin and save it";
+      act(() => { fireEvent.change(box, { target: { value: longText } }); });
+      const node = nodeElt(container, rectId).querySelector(".flowchart-node") as HTMLElement;
+      const size = { width: parseFloat(node.style.width), height: parseFloat(node.style.height) };
+      expect(size.width).toBeGreaterThan(120);
+      expect(size.height).toBeGreaterThan(60);
+      expect(content.getNode(rectId)!.text).toBe("");
+
+      act(() => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(content.getNode(rectId)).toMatchObject({ text: longText, ...size });
+      expect(textBox(container)).toBeNull();
+      expect(canvas(container)).toHaveFocus();
+      spy.mockRestore();
+    });
+
+    it("keeps line breaks but tidies extra spaces and blank lines at the ends when saving", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const box = editByDoubleClick(container, rectId);
+      act(() => { fireEvent.change(box, { target: { value: "\n  Is x\n >   5? \n" } }); });
+      act(() => { fireEvent.blur(box); });
+      expect(content.getNode(rectId)!.text).toBe("Is x\n> 5?");
+      // Two lines of text, each on its own line of the label.
+      const tspans = nodeElt(container, rectId).querySelectorAll(".flowchart-label tspan");
+      expect(Array.from(tspans).map(t => t.textContent)).toEqual(["Is x", "> 5?"]);
+    });
+
+    it("cancels the edit on Escape, leaving the label and size alone", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
+      const box = editByDoubleClick(container, rectId);
+      act(() => { fireEvent.change(box, { target: { value: "Something much longer than before" } }); });
+      act(() => { fireEvent.keyDown(box, { key: "Escape" }); });
+      expect(textBox(container)).toBeNull();
+      expect(content.getNode(rectId)).toMatchObject({ text: "Start", width: 120, height: 60 });
+      expect(canvas(container)).toHaveFocus();
+    });
+
+    it("saves when the text box loses focus or the canvas is pressed", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      let box = editByDoubleClick(container, rectId);
+      act(() => { fireEvent.change(box, { target: { value: "One" } }); });
+      act(() => { fireEvent.blur(box); });
+      expect(content.getNode(rectId)!.text).toBe("One");
+
+      box = editByDoubleClick(container, diamondId);
+      act(() => { fireEvent.change(box, { target: { value: "Two?" } }); });
+      act(() => { fireEvent.mouseDown(container.querySelector(".react-flow__pane")!, { button: 0 }); });
+      expect(content.getNode(diamondId)!.text).toBe("Two?");
+      expect(textBox(container)).toBeNull();
+    });
+
+    it("doesn't change the document when the text is unchanged", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const spy = jest.spyOn(content, "setNodeLabel");
+      const box = editByDoubleClick(container, rectId);
+      act(() => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
+
+    it("doesn't write over another user's change when the edit changed nothing", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
+      const box = editByDoubleClick(container, rectId);
+      act(() => { content.setNodeLabel(rectId, "Finish", { width: 120, height: 60 }); });
+      act(() => { fireEvent.blur(box); });
+      expect(content.getNode(rectId)!.text).toBe("Finish");
+    });
+
+    it("doesn't delete the shape when Backspace or Delete is typed in the text box", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const box = editByDoubleClick(container, rectId);
+      fireEvent.keyDown(box, { key: "Backspace", keyCode: 8 });
+      fireEvent.keyDown(box, { key: "Delete", keyCode: 46 });
+      expect(content.nodes.size).toBe(2);
+      expect(textBox(container)).toBe(box);
+    });
+
+    it("keeps editing when the text box is double-clicked to select a word", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const box = editByDoubleClick(container, rectId);
+      act(() => { fireEvent.change(box, { target: { value: "Typed so far" } }); });
+      // All the events a double-click sends, so the press handler sees them too.
+      act(() => {
+        [1, 2].forEach(() => {
+          fireEvent.mouseDown(box, { button: 0 });
+          fireEvent.mouseUp(box, { button: 0 });
+          fireEvent.click(box);
+        });
+        fireEvent.doubleClick(box);
+      });
+      expect(textBox(container)).toBe(box);
+      act(() => { fireEvent.keyDown(box, { key: "Enter" }); });
+      expect(content.getNode(rectId)!.text).toBe("Typed so far");
+    });
+
+    it("ends the edit when the shape is removed, such as by undo", () => {
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const before = getSnapshot(content.nodes);
+      editByDoubleClick(container, rectId);
+      act(() => { content.deleteNodes([rectId]); });
+      expect(textBox(container)).toBeNull();
+      expect(canvas(container)).toHaveFocus();
+      // Redo would bring the same shape back; the edit stays over.
+      act(() => { applySnapshot(content.nodes, before); });
+      expect(content.getNode(rectId)).toBeDefined();
+      expect(textBox(container)).toBeNull();
+    });
+
+    it("can't be edited in a read-only copy", () => {
+      content.setSelectedIds([rectId]);
+      const {container} =
+        render(<FlowchartToolComponent {...defaultProps} {...{model}} readOnly={true} />);
+      act(() => { fireEvent.doubleClick(nodeElt(container, rectId)); });
+      pressEnter(canvas(container));
+      expect(textBox(container)).toBeNull();
     });
   });
 

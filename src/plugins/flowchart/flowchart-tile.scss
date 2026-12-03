@@ -31,8 +31,32 @@
       display: none;
     }
 
-    .flowchart-node svg {
-      display: block;
+    .flowchart-node {
+      position: relative;
+
+      svg {
+        display: block;
+      }
+
+      .flowchart-label {
+        fill: #000000;
+      }
+
+      // Looks like the label it replaces; the shape's selection border marks the shape being edited.
+      .flowchart-label-editor {
+        position: absolute;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: none;
+        outline: none;
+        background: none;
+        resize: none;
+        overflow: hidden;
+        color: #000000;
+        text-align: center;
+        cursor: text;
+      }
     }
 
     // Nodes can't be connected yet, so hide the connection handles.

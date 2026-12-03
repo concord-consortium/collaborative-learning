@@ -21,7 +21,10 @@ interface IAddShapeButtonProps extends IToolbarButtonComponentProps {
 const AddShapeButton = observer(function AddShapeButton({ name, shape, title, Icon }: IAddShapeButtonProps) {
   const content = useContext(FlowchartContentModelContext);
   return (
-    <TileToolbarButton name={name} title={title} onClick={() => content.addNode(shape)}>
+    // Clears the selection first, so dragging the new shape right away doesn't take the
+    // previously selected shapes with it.
+    <TileToolbarButton name={name} title={title}
+        onClick={() => { content.setSelectedIds([]); content.addNode(shape); }}>
       <Icon {...kShapeIconProps} />
     </TileToolbarButton>
   );
