@@ -450,6 +450,14 @@ In addition, if shared variables are configured in unit, it supports additional 
 
 (Custom toolbar implementation?)
 
+#### Flowchart
+
+Common toolbar framework. Default buttons:
+
+- `rectangle`: adds a rectangle
+- `diamond`: adds a diamond
+- `delete`: deletes the selected shapes
+
 #### Geometry (Coordinate Grid)
 
 Common toolbar framework. Default buttons:
