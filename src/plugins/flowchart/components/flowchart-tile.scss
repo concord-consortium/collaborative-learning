@@ -24,9 +24,9 @@
       border: 1.5px dashed #777;
     }
 
-    // After a drag-select React Flow draws a box around everything selected, which could be
-    // dragged by its empty middle. Each shape already shows its own selection border and drags
-    // the whole selection, so hide it.
+    // After a drag-select React Flow draws a box around everything selected. Each shape already
+    // shows its own selection border and drags the whole selection, so hide it. (Being hidden,
+    // it can't be dragged, so the tile doesn't handle onSelectionDragStop.)
     .react-flow__nodesselection-rect {
       display: none;
     }

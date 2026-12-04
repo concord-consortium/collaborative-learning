@@ -1,13 +1,12 @@
 import { observer } from "mobx-react";
-import React, { useCallback, useId, useMemo, useState } from "react";
-import { Controls, Node, NodeChange, NodeDragHandler, ReactFlow, SelectionDragHandler, XYPosition } from "reactflow";
+import React, { useCallback, useId, useState } from "react";
+import { Controls, Node, NodeChange, NodeDragHandler, ReactFlow, XYPosition } from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
 import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
-import { HotKeys } from "../../../utilities/hot-keys";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad } from "./flowchart-fit-view-on-load";
@@ -62,19 +61,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // Delete and Backspace delete the selected shapes, the same as the toolbar's Delete button.
   // The keys are handled on the canvas, which takes focus when a shape or the canvas is clicked,
   // so typing Backspace in the tile's title never reaches this.
-  const hotKeys = useMemo(() => {
-    const deleteSelection = () => {
-      if (!content.hasSelection) return false;
-      content.deleteSelection();
-      return true; // cancels the key's default action
-    };
-    const keys = new HotKeys();
-    keys.register({ "delete": deleteSelection, "backspace": deleteSelection });
-    return keys;
-  }, [content]);
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (!readOnly) hotKeys.dispatch(e);
-  }, [hotKeys, readOnly]);
+    if (readOnly || !content.hasSelection || (e.key !== "Delete" && e.key !== "Backspace")) return;
+    e.preventDefault();
+    content.deleteSelection();
+  }, [content, readOnly]);
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     const selected = new Set(content.selectedIds);
@@ -96,7 +87,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     if (Object.keys(dragged).length) setDragPositions(current => ({ ...current, ...dragged }));
   }, [content]);
 
-  const handleDragStop = useCallback((draggedNodes: Node[]) => {
+  // React Flow also calls this after a click that didn't move anything, so only moved shapes
+  // are saved.
+  const handleNodeDragStop: NodeDragHandler = useCallback((_e, _node, draggedNodes) => {
     const moves = draggedNodes
       .filter(({ id, position }) => {
         const node = content.getNode(id);
@@ -107,10 +100,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     if (moves.length) content.moveNodes(moves);
     setDragPositions({});
   }, [content]);
-  const handleNodeDragStop: NodeDragHandler = useCallback(
-    (_e, _node, draggedNodes) => handleDragStop(draggedNodes), [handleDragStop]);
-  const handleSelectionDragStop: SelectionDragHandler = useCallback(
-    (_e, draggedNodes) => handleDragStop(draggedNodes), [handleDragStop]);
 
   return (
     <FlowchartContentModelContext.Provider value={content}>
@@ -125,7 +114,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           nodeTypes={kFlowchartNodeTypes}
           onNodesChange={readOnly ? undefined : handleNodesChange}
           onNodeDragStop={handleNodeDragStop}
-          onSelectionDragStop={handleSelectionDragStop}
           defaultViewport={kDefaultViewport}
           minZoom={kMinZoom}
           nodesDraggable={!readOnly}
