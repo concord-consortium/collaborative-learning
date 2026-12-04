@@ -1,16 +1,15 @@
 import React, { useContext } from "react";
 import { observer } from "mobx-react";
-import { TileToolbarButton } from "../../components/toolbar/tile-toolbar-button";
-import { IToolbarButtonComponentProps } from "../../components/toolbar/toolbar-button-manager";
+import { TileToolbarButton } from "../../../components/toolbar/tile-toolbar-button";
+import { IToolbarButtonComponentProps } from "../../../components/toolbar/toolbar-button-manager";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { FlowchartShape } from "./flowchart-types";
+import { kFlowchartShapeStyle } from "./flowchart-nodes";
+import { FlowchartShape } from "../flowchart-types";
 
-import RectangleIcon from "../drawing/assets/rectangle-icon.svg";
-import DiamondIcon from "./assets/diamond-icon.svg";
-import DeleteIcon from "../../assets/icons/delete/delete-selection-icon.svg";
+import RectangleIcon from "../../drawing/assets/rectangle-icon.svg";
+import DiamondIcon from "../assets/diamond-icon.svg";
+import DeleteIcon from "../../../assets/icons/delete/delete-selection-icon.svg";
 
-// Drawn like the shapes themselves: a black outline with no fill.
-const kShapeIconProps = { fill: "none", stroke: "#000000", strokeWidth: 2 };
 
 interface IAddShapeButtonProps extends IToolbarButtonComponentProps {
   shape: FlowchartShape;
@@ -22,7 +21,7 @@ const AddShapeButton = observer(function AddShapeButton({ name, shape, title, Ic
   const content = useContext(FlowchartContentModelContext);
   return (
     <TileToolbarButton name={name} title={title} onClick={() => content.addNode(shape)}>
-      <Icon {...kShapeIconProps} />
+      <Icon {...kFlowchartShapeStyle} />
     </TileToolbarButton>
   );
 });

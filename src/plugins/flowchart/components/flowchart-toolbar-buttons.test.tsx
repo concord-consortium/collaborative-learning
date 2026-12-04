@@ -1,10 +1,10 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import React from "react";
-import { getToolbarButtonInfo } from "../../components/toolbar/toolbar-button-manager";
-import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
+import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button-manager";
+import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { DeleteButton, DiamondButton, RectangleButton } from "./flowchart-toolbar-buttons";
-import "./flowchart-registration";
+import "../flowchart-registration";
 
 describe("Flowchart toolbar buttons", () => {
   let content: FlowchartContentModelType;
@@ -49,6 +49,7 @@ describe("Flowchart toolbar buttons", () => {
     act(() => { content.setSelectedIds([remove]); });
     expect(deleteButton).not.toHaveAttribute("aria-disabled");
 
+    expect(content.nodeList.map(n => n.id)).toEqual([keep, remove]);
     fireEvent.click(deleteButton);
     expect(content.nodeList.map(n => n.id)).toEqual([keep]);
     expect(deleteButton).toHaveAttribute("aria-disabled", "true");

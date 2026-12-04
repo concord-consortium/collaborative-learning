@@ -1,8 +1,9 @@
+import { autorun } from "mobx";
 import { applySnapshot, getSnapshot } from "mobx-state-tree";
 import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
 import {
   kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots
-} from "./flowchart-types";
+} from "../flowchart-types";
 
 describe("FlowchartContent", () => {
   it("creates default content of the Flowchart type with no shapes", () => {
@@ -116,7 +117,7 @@ describe("FlowchartContent", () => {
       const b = content.addNode("diamond");
 
       content.setSelectedIds([a.id, "missing"]);
-      expect(content.selection).toEqual(new Set([a.id]));
+      expect(content.selectedIds).toEqual(new Set([a.id]));
       expect(content.isSelected(a.id)).toBe(true);
       expect(content.isSelected(b.id)).toBe(false);
 
@@ -125,6 +126,27 @@ describe("FlowchartContent", () => {
 
       content.setSelectedIds([]);
       expect(content.hasSelection).toBe(false);
+    });
+
+    it("leaves ids of shapes that don't exist out of selectedIds", () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle");
+      content.setSelectedIds([a.id, "missing"]);
+      expect(content.selectedIds).toEqual(new Set([a.id]));
+      expect(new Set(content.selection)).toEqual(new Set([a.id, "missing"]));
+    });
+
+    it("updates selectedIds for its observers when the selection changes", () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle");
+      const b = content.addNode("diamond");
+      const seen: string[][] = [];
+      const dispose = autorun(() => seen.push(Array.from(content.selectedIds)));
+      content.setSelectedIds([a.id]);
+      content.deleteNodes([a.id]);
+      content.setSelectedIds([b.id]);
+      dispose();
+      expect(seen).toEqual([[], [a.id], [], [b.id]]);
     });
 
     it("is not saved with the document", () => {
@@ -147,14 +169,16 @@ describe("FlowchartContent", () => {
       expect(content.isSelected(aId)).toBe(false);
     });
 
-    it("are not selected when they come back", () => {
+    it("count as selected again when they come back, as on redo", () => {
       const content = FlowchartContentModel.create();
       const a = content.addNode("rectangle");
       const saved = getSnapshot(content.nodes);
       content.setSelectedIds([a.id]);
+      expect(content.hasSelection).toBe(true);
       applySnapshot(content.nodes, {});
-      applySnapshot(content.nodes, saved);
       expect(content.hasSelection).toBe(false);
+      applySnapshot(content.nodes, saved);
+      expect(content.hasSelection).toBe(true);
     });
   });
 
@@ -169,7 +193,7 @@ describe("FlowchartContent", () => {
 
       content.deleteNodes([aId, bId]);
       expect(content.nodeList.map(n => n.id)).toEqual([cId]);
-      expect(content.selection).toEqual(new Set([cId]));
+      expect(new Set(content.selection)).toEqual(new Set([cId]));
     });
 
     it("deletes the selected shapes", () => {
@@ -187,6 +211,7 @@ describe("FlowchartContent", () => {
     it("does nothing when nothing is selected", () => {
       const content = FlowchartContentModel.create();
       content.addNode("rectangle");
+      expect(content.nodes.size).toBe(1);
       content.deleteSelection();
       expect(content.nodes.size).toBe(1);
     });

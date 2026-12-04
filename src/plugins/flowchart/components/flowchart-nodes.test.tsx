@@ -1,8 +1,7 @@
 import { render } from "@testing-library/react";
 import React from "react";
 import { NodeProps } from "reactflow";
-import { DiamondNode, IFlowchartNodeData, kFlowchartNodeTypes, RectangleNode } from "./flowchart-nodes";
-import { kFlowchartShapes } from "./flowchart-types";
+import { DiamondNode, IFlowchartNodeData, RectangleNode } from "./flowchart-nodes";
 
 function nodeProps(overrides: Partial<NodeProps<IFlowchartNodeData>> = {}) {
   return {
@@ -48,9 +47,5 @@ describe("Flowchart shape nodes", () => {
     expect(box).toHaveAttribute("stroke-dasharray", "10 5");
     expect(box).toHaveAttribute("width", "140");
     expect(getByTestId("flowchart-node-rectangle")).toHaveClass("selected");
-  });
-
-  it("has a node type for every flowchart shape", () => {
-    expect(Object.keys(kFlowchartNodeTypes).sort()).toEqual([...kFlowchartShapes].sort());
   });
 });

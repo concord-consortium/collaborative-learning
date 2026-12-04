@@ -1,14 +1,14 @@
 import { observer } from "mobx-react";
 import React, { useCallback, useId, useMemo, useState } from "react";
 import { Controls, Node, NodeChange, NodeDragHandler, ReactFlow, SelectionDragHandler, XYPosition } from "reactflow";
-import { useContainerContext } from "../../components/document/container-context";
-import { BasicEditableTileTitle } from "../../components/tiles/basic-editable-tile-title";
-import { ITileProps } from "../../components/tiles/tile-component";
-import { TileToolbar } from "../../components/toolbar/tile-toolbar";
-import { useUIStore } from "../../hooks/use-stores";
-import { userSelectTile } from "../../models/stores/ui";
-import { HotKeys } from "../../utilities/hot-keys";
-import { FlowchartContentModelType } from "./flowchart-content";
+import { useContainerContext } from "../../../components/document/container-context";
+import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
+import { ITileProps } from "../../../components/tiles/tile-component";
+import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
+import { useUIStore } from "../../../hooks/use-stores";
+import { userSelectTile } from "../../../models/stores/ui";
+import { HotKeys } from "../../../utilities/hot-keys";
+import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
@@ -25,7 +25,10 @@ const kMinZoom = 0.1;
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
-  const content = model.content as FlowchartContentModelType;
+  const content = model.content;
+  if (!isFlowchartContentModel(content)) {
+    throw new Error("FlowchartToolComponent must be used with Flowchart content");
+  }
   const ui = useUIStore();
   const containerContext = useContainerContext();
   // React Flow builds its element ids from flowId, so each instance (including read-only copies

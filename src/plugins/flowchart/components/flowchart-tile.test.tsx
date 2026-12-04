@@ -1,15 +1,15 @@
 import { act, fireEvent, render as rtlRender } from "@testing-library/react";
 import { Provider } from "mobx-react";
 import React from "react";
-import { ITileApi } from "../../components/tiles/tile-api";
-import { specStores } from "../../models/stores/spec-stores";
-import { TileModel } from "../../models/tiles/tile-model";
-import { defaultFlowchartContent, FlowchartContentModelType } from "./flowchart-content";
+import { ITileApi } from "../../../components/tiles/tile-api";
+import { specStores } from "../../../models/stores/spec-stores";
+import { TileModel } from "../../../models/tiles/tile-model";
+import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
 
 // The flowchart tile needs to be registered so the TileModel.create
 // knows it is a supported tile type
-import "./flowchart-registration";
+import "../flowchart-registration";
 
 // React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
 // DOMMatrixReadOnly. jsdom has neither. Once React Flow has seen a ResizeObserver it keeps
@@ -150,7 +150,7 @@ describe("FlowchartToolComponent", () => {
     fireEvent.mouseDown(node, { button: 0, view: window });
     fireEvent.mouseUp(node, { button: 0, view: window });
     fireEvent.click(node);
-    expect(content.selection).toEqual(new Set([rectId]));
+    expect(content.selectedIds).toEqual(new Set([rectId]));
   });
 
   it("moves a dragged shape in the model once, when the drag ends", () => {
@@ -236,7 +236,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId]); });
       withKey(key, () => click(nodeElt(container, diamondId), { [flagFor(key)]: true }));
-      expect(content.selection).toEqual(new Set([rectId, diamondId]));
+      expect(content.selectedIds).toEqual(new Set([rectId, diamondId]));
     });
 
     it("Shift-click takes a selected shape out of the selection", () => {
@@ -244,7 +244,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([rectId, diamondId]); });
       withKey("Shift", () => click(nodeElt(container, rectId), { shiftKey: true }));
-      expect(content.selection).toEqual(new Set([diamondId]));
+      expect(content.selectedIds).toEqual(new Set([diamondId]));
     });
 
     it("keeps this the one selected tile, so the toolbar stays up", async () => {
@@ -280,7 +280,7 @@ describe("FlowchartToolComponent", () => {
         render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
       act(() => { content.setSelectedIds([diamondId]); });
       dragBox(container.querySelector(".react-flow__pane")!);
-      expect(content.selection).toEqual(new Set([rectId]));
+      expect(content.selectedIds).toEqual(new Set([rectId]));
     });
   });
 
@@ -357,7 +357,7 @@ describe("FlowchartToolComponent", () => {
       fireEvent.mouseDown(pane, { button: 0 });
       fireEvent.mouseUp(pane, { button: 0 });
       fireEvent.click(pane);
-      expect(content.selection).toEqual(new Set([rectId]));
+      expect(content.selectedIds).toEqual(new Set([rectId]));
     });
   });
 
