@@ -81,6 +81,9 @@ export const
   pointRadiusMin = 3,
   pointRadiusLogBase = 2.0, // reduce point radius from max by log of (num. cases) base (LogBase).
   pointRadiusSelectionAddend = 0, // Zero for now - could be used to increase point radius when selected.
+  // The hover ring is drawn on the annotation button's edge, so the button has to clear the dot
+  // it marks; at the dot's own radius the ring reads as an outline on the dot rather than a target.
+  annotationButtonRadiusAddend = 5,
   hoverRadiusFactor = 1.0,
   kGraphFont = "12px sans-serif",
   kChoroplethHeight = 16,
