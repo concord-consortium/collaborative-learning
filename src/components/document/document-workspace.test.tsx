@@ -1,3 +1,5 @@
+import React from "react";
+import { act, render, screen } from "@testing-library/react";
 import { DocumentWorkspaceComponent } from "./document-workspace";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
 import { Logger } from "../../lib/logger";
@@ -187,5 +189,129 @@ describe("DocumentWorkspaceComponent when a late document arrives", () => {
     component.componentDidUpdate();
 
     expect(component.setState).not.toHaveBeenCalled();
+  });
+});
+
+describe("DocumentWorkspaceComponent open timer", () => {
+  let logSpy: jest.SpyInstance;
+  let initialDocsSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+    initialDocsSpy = jest.spyOn(WrappedComponent.prototype, "guaranteeInitialDocuments")
+      .mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    initialDocsSpy.mockRestore();
+    logSpy.mockRestore();
+    jest.useRealTimers();
+  });
+
+  const mountWorkspace = (getDocument = jest.fn()) => {
+    const stores: any = {
+      ...buildTimeoutStores(),
+      appMode: "test",
+      appConfig: { startsInGroupDocument: false, toolbar: [] },
+      documents: { getDocument, all: [] },
+      groups: { virtualDocumentForGroup: jest.fn() },
+      problem: { sections: [] },
+      curriculumDocSections: []
+    };
+    const ref = React.createRef<any>();
+    const view = render(<WrappedComponent ref={ref} stores={stores} />);
+    return { ...view, ref };
+  };
+
+  it("shows the message once, at the end of the wait and not before", () => {
+    mountWorkspace();
+
+    act(() => { jest.advanceTimersByTime(9999); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(logSpy).not.toHaveBeenCalled();
+
+    act(() => { jest.advanceTimersByTime(1); });
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong loading this document");
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.anything());
+  });
+
+  it("is cancelled when the document arrives", () => {
+    const getDocument = jest.fn().mockReturnValue(undefined);
+    const { ref } = mountWorkspace(getDocument);
+
+    ref.current.stores.persistentUI.problemWorkspace.primaryDocumentKey = "doc-1";
+    getDocument.mockReturnValue({ key: "doc-1" });
+    ref.current.componentDidUpdate();
+    // The document going away again must not revive a timer that was already cancelled.
+    getDocument.mockReturnValue(undefined);
+    act(() => { jest.advanceTimersByTime(10000); });
+
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it("is cancelled when the workspace unmounts", () => {
+    const { unmount } = mountWorkspace();
+
+    unmount();
+    act(() => { jest.advanceTimersByTime(10000); });
+
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("DocumentWorkspaceComponent open failure report", () => {
+  let logSpy: jest.SpyInstance;
+
+  beforeEach(() => {
+    logSpy = jest.spyOn(Logger, "log").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+  });
+
+  const reportedOpenPath = (component: any) => {
+    component.setState = jest.fn();
+    component.handleDocumentOpenTimeout();
+    return logSpy.mock.calls[0][1].openPath;
+  };
+
+  it("names a saved document that never loaded", () => {
+    const component: any = new WrappedComponent({ stores: buildTimeoutStores("doc-1") });
+    expect(reportedOpenPath(component)).toBe("saved");
+  });
+
+  it("names the group open while it is still in flight", () => {
+    const stores: any = {
+      ...buildTimeoutStores(),
+      db: { getOrCreateGroupDocument: jest.fn(() => new Promise(() => undefined)) },
+      user: { id: "42", portal: "learn.concord.org", isStudent: true, currentGroupId: "g1" }
+    };
+    const component: any = new WrappedComponent({ stores });
+    component.openGroupPrimaryDocument("g1");
+    expect(reportedOpenPath(component)).toBe("group");
+  });
+
+  // A group-start unit that falls back to the default document stalled there, not in the group open.
+  it("names the default document after the group open falls back to it", async () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const stores: any = {
+      ...buildTimeoutStores(),
+      db: {
+        getOrCreateGroupDocument: jest.fn().mockRejectedValue(new Error("no group doc")),
+        guaranteeOpenDefaultDocument: jest.fn(() => new Promise(() => undefined))
+      },
+      appConfig: { startsInGroupDocument: true },
+      sectionsLoadedPromise: Promise.resolve(),
+      problem: { sections: [] },
+      user: { id: "42", portal: "learn.concord.org", isStudent: true, currentGroupId: "g1" }
+    };
+    const component: any = new WrappedComponent({ stores });
+    component.openGroupPrimaryDocument("g1");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reportedOpenPath(component)).toBe("default");
+    warnSpy.mockRestore();
   });
 });

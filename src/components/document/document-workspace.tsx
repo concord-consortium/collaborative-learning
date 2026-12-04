@@ -51,6 +51,9 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private groupChangeDisposer?: IReactionDisposer;
   private unmounted = false;
   private openTimeout?: number;
+  // Which open is in flight, so a timeout can say which one stalled. A saved key is read off the
+  // workspace instead, since nothing here opens it.
+  private primaryOpenPath?: "group" | "default";
 
   constructor(props: IProps) {
     super(props);
@@ -227,7 +230,10 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     this.setState({ primaryDocumentOpenFailed: true });
     // The log message already carries the student, their class, the problem and any disconnect
     // counts, so only what is particular to this failure is worth naming.
-    const detail = { waitedMs: kDocumentOpenTimeoutMs, startsInGroupDocument: this.startsInGroupDocumentAsStudent };
+    const openPath = problemWorkspace.primaryDocumentKey ? "saved" : this.primaryOpenPath;
+    const detail = {
+      waitedMs: kDocumentOpenTimeoutMs, openPath, startsInGroupDocument: this.startsInGroupDocumentAsStudent
+    };
     Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
     reportErrorToRollbar(new Error("The student's primary document did not open"),
       { ...detail, userId: `${user.id}@${user.portal}` });
@@ -271,6 +277,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   }
 
   private async openDefaultPrimaryDocument() {
+    this.primaryOpenPath = "default";
     const defaultDocument = await this.guaranteeDefaultDocument();
     if (defaultDocument) {
       this.stores.persistentUI.problemWorkspace.setPrimaryDocument(defaultDocument);
@@ -284,6 +291,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private async openGroupPrimaryDocument(groupId: string): Promise<void> {
     const { db, persistentUI: { problemWorkspace }, user } = this.stores;
     const stale = () => this.unmounted || user.currentGroupId !== groupId;
+    this.primaryOpenPath = "group";
     try {
       const groupDocument = await db.getOrCreateGroupDocument();
       if (stale()) return;
@@ -355,7 +363,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   // ways back in, because the alternative is a student who assumes the blank workspace is the lesson.
   private renderOpenFailureMessage() {
     return (
-      <div className="document-open-failure">
+      <div className="document-open-failure" role="alert">
         <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
       </div>
     );
