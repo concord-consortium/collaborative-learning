@@ -110,7 +110,8 @@ jobs:
             ${{ vars.CYPRESS_CLOUD_OUT == 'true'
               && steps.specs.outputs.list
               || 'cypress/e2e/functional/**,cypress/e2e/portal/teacher_chat_spec.js' }}
-          group: 'Regression tests'
+          # Cypress refuses a group, and the build id the action adds for one, without `record`
+          group: ${{ vars.CYPRESS_CLOUD_OUT != 'true' && 'Regression tests' || '' }}
         env:
           # pass the Dashboard record key as an environment variable
           CYPRESS_RECORD_KEY: ${{ secrets.CYPRESS_RECORD_KEY }}
