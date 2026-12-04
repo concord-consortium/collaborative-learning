@@ -13,7 +13,7 @@
       outline: none;
     }
 
-    // The canvas can't be panned, so don't show React Flow's grab cursor.
+    // Dragging empty canvas selects rather than pans, so don't show React Flow's grab cursor.
     .react-flow__pane {
       cursor: default;
     }

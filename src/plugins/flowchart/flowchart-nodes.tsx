@@ -10,8 +10,6 @@ const kStrokeWidth = 2;
 const kSelectionColor = "#777";
 const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
-// How far a selected shape's dashed border reaches outside it, including the border's line.
-export const kSelectionMargin = kSelectionPadding + kSelectionStrokeWidth / 2;
 const kSelectionDashArray = "10 5";
 
 export interface IFlowchartNodeData {

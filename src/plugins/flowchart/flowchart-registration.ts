@@ -15,7 +15,7 @@ registerTileContentInfo({
   modelClass: FlowchartContentModel,
   defaultContent: defaultFlowchartContent,
   defaultHeight: kFlowchartDefaultHeight,
-  // The canvas can't be panned, so an enlarged row has to be kept to keep the shapes in view.
+  // Keep an enlarged row, so shapes placed low in it are still in view when the document is reopened.
   exportNonDefaultHeight: true
 });
 

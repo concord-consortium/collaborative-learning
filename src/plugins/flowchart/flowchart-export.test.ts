@@ -4,8 +4,8 @@ import { kFlowchartDefaultHeight, kFlowchartTileType } from "./flowchart-types";
 import "./flowchart-registration";
 
 describe("Flowchart tile in an exported document", () => {
-  // The canvas can't be panned, so a taller row has to survive an export, or shapes placed
-  // below the default height would be hidden when the document is opened again.
+  // Otherwise shapes placed below the default height would start out of view when the document
+  // is opened again.
   it("keeps a row height that differs from the default", () => {
     const doc = DocumentContentModel.create({});
     const { rowId, tileId } = doc.addTile(kFlowchartTileType)!;
