@@ -12,7 +12,11 @@ import {
 } from "../../models/document/document-types";
 import { createDefaultSectionedContent } from "../../models/document/sectioned-content";
 import { kImageTileType } from "../../models/tiles/image/image-content";
+import { DEBUG_OPEN_FAILURE } from "../../lib/debug";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
+import { Logger } from "../../lib/logger";
+import { LogEventName } from "../../lib/logger-types";
+import { reportErrorToRollbar } from "../../lib/misc";
 import {
   removeLoadingMessage, showLoadingMessage, logLoadingAndDocumentMeasurements
 } from "../../utilities/loading-utils";
@@ -25,21 +29,35 @@ import "./document-workspace.scss";
 // single switch, which is the realistic case; the bound is what stops a run of switches from spinning.
 const kGroupDocumentOpenAttempts = 2;
 
+// How long a student waits before being told their document did not open. Long enough that a slow
+// school network usually wins the race, short enough that nobody settles into a workspace that will
+// never hold their work. A document that arrives after this replaces the message.
+const kDocumentOpenTimeoutMs = 10 * 1000;
+
 interface IProps extends IBaseProps {
+}
+
+interface IState {
+  primaryDocumentOpenFailed: boolean;
 }
 
 
 @inject("stores")
 @observer
-export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
+export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private imageDragDrop: ImageDragDrop;
   private primaryDocument?: DocumentModelType;
   private primaryDocumentLoaded = false;
   private groupChangeDisposer?: IReactionDisposer;
   private unmounted = false;
+  private openTimeout?: number;
+  // Which open is in flight, so a timeout can say which one stalled. A saved key is read off the
+  // workspace instead, since nothing here opens it.
+  private primaryOpenPath?: "group" | "default";
 
   constructor(props: IProps) {
     super(props);
+    this.state = { primaryDocumentOpenFailed: false };
 
     showLoadingMessage(`Building ${translate("workspace")}`);
     this.imageDragDrop = new ImageDragDrop({
@@ -48,6 +66,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   }
 
   public componentDidMount() {
+    this.openTimeout = window.setTimeout(this.handleDocumentOpenTimeout, kDocumentOpenTimeoutMs);
     this.guaranteeInitialDocuments();
 
     // Keep the primary document in step with the user's group. Watching the primary's group id
@@ -90,6 +109,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
 
   public componentWillUnmount() {
     this.unmounted = true;
+    this.clearOpenTimeout();
     this.groupChangeDisposer?.();
   }
 
@@ -101,6 +121,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
       const primaryDocument = this.getPrimaryDocument(problemWorkspace.primaryDocumentKey);
       if (primaryDocument) {
         this.primaryDocumentLoaded = true;
+        this.clearOpenTimeout();
+        // The document arrived after the student was told it had not. Nothing else takes the message
+        // down, and it would otherwise sit on top of working content.
+        if (this.state.primaryDocumentOpenFailed) {
+          this.setState({ primaryDocumentOpenFailed: false });
+        }
         const sections = this.stores.problem.sections;
         // Take into account that teachers have extra "curriculum documents" in the TeacherGuide tab
         let curriculumDocSections = [...sections]; //these are for the "Problem" tab
@@ -125,8 +151,13 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
     const groupVirtualDocument = comparisonDocumentKey
       && groups.virtualDocumentForGroup(comparisonDocumentKey);
 
-    if (!primaryDocument) {
-      return this.renderDocument("single-workspace", "primary");
+    // `localStorage.debug = "openFailure"` blanks the workspace and leaves the message up, which is
+    // the only way to see it: the failure it stands for cannot be produced on demand, and the real
+    // message takes itself down as soon as the document arrives.
+    if (!primaryDocument || DEBUG_OPEN_FAILURE) {
+      return this.renderDocument("single-workspace", "primary",
+        this.state.primaryDocumentOpenFailed || DEBUG_OPEN_FAILURE
+          ? this.renderOpenFailureMessage() : undefined);
     }
 
     const CompareDocument = groupVirtualDocument
@@ -181,6 +212,33 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
     }
   }
 
+  private clearOpenTimeout() {
+    if (this.openTimeout !== undefined) {
+      window.clearTimeout(this.openTimeout);
+      this.openTimeout = undefined;
+    }
+  }
+
+  // The promise the primary document is awaited on has no reject path and no timeout, so a listener
+  // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
+  // is bounded here because this is the only place that knows the student is looking at the gap.
+  private handleDocumentOpenTimeout = () => {
+    this.openTimeout = undefined;
+    const { persistentUI: { problemWorkspace }, user } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+
+    this.setState({ primaryDocumentOpenFailed: true });
+    // The log message already carries the student, their class, the problem and any disconnect
+    // counts, so only what is particular to this failure is worth naming.
+    const openPath = problemWorkspace.primaryDocumentKey ? "saved" : this.primaryOpenPath;
+    const detail = {
+      waitedMs: kDocumentOpenTimeoutMs, openPath, startsInGroupDocument: this.startsInGroupDocumentAsStudent
+    };
+    Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
+    reportErrorToRollbar(new Error("The student's primary document did not open"),
+      { ...detail, userId: `${user.id}@${user.portal}` });
+  };
+
   private getDefaultDocumentContentSpec() {
     const { appConfig: { defaultDocumentType, defaultDocumentTemplate, defaultDocumentTemplateEnabled } }
       = this.stores;
@@ -219,6 +277,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   }
 
   private async openDefaultPrimaryDocument() {
+    this.primaryOpenPath = "default";
     const defaultDocument = await this.guaranteeDefaultDocument();
     if (defaultDocument) {
       this.stores.persistentUI.problemWorkspace.setPrimaryDocument(defaultDocument);
@@ -232,6 +291,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   private async openGroupPrimaryDocument(groupId: string): Promise<void> {
     const { db, persistentUI: { problemWorkspace }, user } = this.stores;
     const stale = () => this.unmounted || user.currentGroupId !== groupId;
+    this.primaryOpenPath = "group";
     try {
       const groupDocument = await db.getOrCreateGroupDocument();
       if (stale()) return;
@@ -295,6 +355,16 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
         onClick={this.handleClick}
       >
         {child}
+      </div>
+    );
+  }
+
+  // Wording settled with the product owner, so it is not to be reworded in passing. It names the two
+  // ways back in, because the alternative is a student who assumes the blank workspace is the lesson.
+  private renderOpenFailureMessage() {
+    return (
+      <div className="document-open-failure" role="alert">
+        <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
       </div>
     );
   }
