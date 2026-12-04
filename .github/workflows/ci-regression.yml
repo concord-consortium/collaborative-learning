@@ -41,10 +41,14 @@ jobs:
     # only run the regression tests if the PR is labeled.
     if: fromJSON(needs.prepare.outputs.run_regression)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # If we run out cypress test runs then we temporarily expand the timeout to 4hrs until cypress cloud is available
-    # again
-    # timeout-minutes: 240
+    # When the Cypress Cloud plan runs out of test results for the period, Cloud stops splitting
+    # specs across containers, so one container gets every spec and times out. Setting the repo
+    # variable CYPRESS_CLOUD_OUT to `true` switches to a fixed split instead: 5 containers, each
+    # running every fifth spec, without recording to Cypress Cloud.
+    #   gh variable set CYPRESS_CLOUD_OUT --body true    # Cloud is out
+    #   gh variable delete CYPRESS_CLOUD_OUT             # Cloud is back
+    # About 16 specs per container take roughly an hour, hence the longer timeout.
+    timeout-minutes: ${{ vars.CYPRESS_CLOUD_OUT == 'true' && 120 || 60 }}
     container:
       image: cypress/browsers:node-20.11.0-chrome-121.0.6167.184-1-ff-123.0-edge-121.0.2277.128-1
       # This is needed so the commit info can be recorded by cypress
@@ -63,10 +67,11 @@ jobs:
       # pass, no matter how many times it is repeated.
       matrix:
         # 15 containers should run all the tests in 6 or 7 minutes. (plus initial compiling overhead)
-        container: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15']
-        # If we run out cypress test runs then we temporarily use only 1 worker because without cypress cloud
-        # there is no parallelization
-        # containers: [1]
+        # With CYPRESS_CLOUD_OUT the containers are numbered 0-4, the offsets of the spec split below.
+        container: >-
+          ${{ fromJSON(vars.CYPRESS_CLOUD_OUT == 'true'
+            && '["0", "1", "2", "3", "4"]'
+            || '["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15"]') }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -76,6 +81,16 @@ jobs:
           cache: 'npm'
           cache-dependency-path: |
             package-lock.json
+      - name: Pick this container's share of the specs
+        id: specs
+        if: vars.CYPRESS_CLOUD_OUT == 'true'
+        # Every fifth spec of the sorted list, offset by the container number. Keep the spec list
+        # in step with the `spec` default below.
+        run: |
+          list=$( (find cypress/e2e/functional -name '*_spec.js'; echo cypress/e2e/portal/teacher_chat_spec.js) \
+            | sort | awk -v i=${{ matrix.container }} 'NR % 5 == i' | paste -sd, -)
+          echo "$list" | tr , '\n'
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - uses: cypress-io/github-action@v7
         with:
           # retry registry fetches; a bare `npm ci` fails the whole container on a
@@ -84,13 +99,17 @@ jobs:
           start: npm start
           wait-on: 'http://localhost:8080'
           wait-on-timeout: 600
-          # only record the results to dashboard.cypress.io if CYPRESS_RECORD_KEY is set
-          record: ${{ !!secrets.CYPRESS_RECORD_KEY }}
-          # only do parallel if we have a record key
-          parallel: ${{ !!secrets.CYPRESS_RECORD_KEY }}
+          # only record the results to dashboard.cypress.io if CYPRESS_RECORD_KEY is set and
+          # Cypress Cloud has test results left for the period
+          record: ${{ vars.CYPRESS_CLOUD_OUT != 'true' && !!secrets.CYPRESS_RECORD_KEY }}
+          # only do parallel if we are recording
+          parallel: ${{ vars.CYPRESS_CLOUD_OUT != 'true' && !!secrets.CYPRESS_RECORD_KEY }}
           browser: chrome
           # Portal specs are opted in one by one; see cypress/e2e/portal/README.md.
-          spec: cypress/e2e/functional/**,cypress/e2e/portal/teacher_chat_spec.js
+          spec: >-
+            ${{ vars.CYPRESS_CLOUD_OUT == 'true'
+              && steps.specs.outputs.list
+              || 'cypress/e2e/functional/**,cypress/e2e/portal/teacher_chat_spec.js' }}
           group: 'Regression tests'
         env:
           # pass the Dashboard record key as an environment variable
