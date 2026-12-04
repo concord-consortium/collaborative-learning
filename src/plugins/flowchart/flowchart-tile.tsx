@@ -16,6 +16,9 @@ import "./flowchart-tile.scss";
 
 // Each viewer starts at the top left at full size, and can zoom or fit the view with the controls.
 const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
+// Fit view can't zoom out past this, so it is well below React Flow's default of 0.5, which
+// leaves out shapes spread more than twice the canvas's width apart.
+const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 
@@ -117,6 +120,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           onNodeDragStop={handleNodeDragStop}
           onSelectionDragStop={handleSelectionDragStop}
           defaultViewport={kDefaultViewport}
+          minZoom={kMinZoom}
           nodesDraggable={!readOnly}
           elementsSelectable={!readOnly}
           nodesConnectable={false}

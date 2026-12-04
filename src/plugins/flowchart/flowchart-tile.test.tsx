@@ -371,6 +371,22 @@ describe("FlowchartToolComponent", () => {
     expect(container.querySelector(".react-flow__controls-fitview")).toBeInTheDocument();
   });
 
+  it("fits shapes spread far apart into view", () => {
+    // A 400 by 300 canvas, with shapes spread over 1500px, which needs a zoom of about 0.25.
+    const rectSpy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
+    const width = jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
+    const height = jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
+    act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+    const {container} =
+      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+    act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
+    const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
+    const zoom = Number(transform.match(/scale\((.+)\)/)![1]);
+    expect(zoom).toBeLessThan(0.5);
+    rectSpy.mockRestore(); width.mockRestore(); height.mockRestore();
+  });
+
   it("gives each instance its own React Flow id", () => {
     const {container} = render(
       <>
