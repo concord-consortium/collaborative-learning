@@ -144,6 +144,7 @@ describe("FlowchartToolComponent", () => {
     it("clears the selection when the empty canvas is pressed", () => {
       const { pane } = renderTile();
       act(() => { content.setSelectedIds([rectId, diamondId]); });
+      expect(content.hasSelection).toBe(true);
       press(pane());
       release(pane());
       expect(content.hasSelection).toBe(false);
