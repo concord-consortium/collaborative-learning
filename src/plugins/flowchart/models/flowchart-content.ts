@@ -116,7 +116,7 @@ export const FlowchartContentModel = TileContentModel
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
     },
     deleteNodes(ids: Iterable<string>) {
-      // Copied first, since ids may be selectedIds, which changes as shapes are deleted.
+      // Copied first, in case ids is the selection itself, which changes as shapes are deleted.
       Array.from(ids).forEach(id => {
         self.nodes.delete(id);
         self.selection.delete(id);

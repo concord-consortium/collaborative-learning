@@ -15,7 +15,7 @@ registerTileContentInfo({
   modelClass: FlowchartContentModel,
   defaultContent: defaultFlowchartContent,
   defaultHeight: kFlowchartDefaultHeight,
-  // Keep an enlarged row, so shapes placed low in it are still in view when the document is reopened.
+  // An exported document keeps a row height that differs from the default.
   exportNonDefaultHeight: true
 });
 

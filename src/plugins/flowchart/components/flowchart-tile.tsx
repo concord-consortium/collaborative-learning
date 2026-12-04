@@ -9,7 +9,7 @@ import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { FlowchartFitViewOnLoad } from "./flowchart-fit-view-on-load";
+import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
@@ -62,6 +62,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // The keys are handled on the canvas, which takes focus when a shape or the canvas is clicked,
   // so typing Backspace in the tile's title never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    // Only when the canvas itself has focus, not a zoom button or link inside it.
+    if (e.target !== e.currentTarget) return;
     if (readOnly || !content.hasSelection || (e.key !== "Delete" && e.key !== "Backspace")) return;
     e.preventDefault();
     content.deleteSelection();
@@ -96,7 +98,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         return node && (node.x !== position.x || node.y !== position.y);
       })
       .map(({ id, position }) => ({ id, x: position.x, y: position.y }));
-    // One action, so the whole drag is a single undo step.
     if (moves.length) content.moveNodes(moves);
     setDragPositions({});
   }, [content]);
@@ -113,7 +114,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           nodes={nodes}
           nodeTypes={kFlowchartNodeTypes}
           onNodesChange={readOnly ? undefined : handleNodesChange}
-          onNodeDragStop={handleNodeDragStop}
+          onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
           defaultViewport={kDefaultViewport}
           minZoom={kMinZoom}
           nodesDraggable={!readOnly}
@@ -124,8 +125,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           // selects the shapes inside it. Dragging a shape to the canvas's edge pans the view.
           selectionOnDrag={!readOnly}
           panOnDrag={false}
-          // The wheel scrolls the document, and double-click is left for the shapes, so the view
-          // is zoomed with the controls.
+          // The wheel and double-click don't zoom, so the wheel still scrolls the document. The
+          // view is zoomed with the controls.
           zoomOnScroll={false}
           zoomOnPinch={false}
           zoomOnDoubleClick={false}
@@ -141,7 +142,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           panActivationKeyCode={null}
           zoomActivationKeyCode={null}
         >
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} fitViewOptions={kFlowchartFitViewOptions} />
           {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
         </ReactFlow>
       </div>

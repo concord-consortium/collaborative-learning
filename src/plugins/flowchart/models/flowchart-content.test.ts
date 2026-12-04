@@ -138,15 +138,15 @@ describe("FlowchartContent", () => {
 
     it("updates selectedIds for its observers when the selection changes", () => {
       const content = FlowchartContentModel.create();
-      const a = content.addNode("rectangle");
-      const b = content.addNode("diamond");
+      const aId = content.addNode("rectangle").id;
+      const bId = content.addNode("diamond").id;
       const seen: string[][] = [];
       const dispose = autorun(() => seen.push(Array.from(content.selectedIds)));
-      content.setSelectedIds([a.id]);
-      content.deleteNodes([a.id]);
-      content.setSelectedIds([b.id]);
+      content.setSelectedIds([aId]);
+      content.deleteNodes([aId]);
+      content.setSelectedIds([bId]);
       dispose();
-      expect(seen).toEqual([[], [a.id], [], [b.id]]);
+      expect(seen).toEqual([[], [aId], [], [bId]]);
     });
 
     it("is not saved with the document", () => {

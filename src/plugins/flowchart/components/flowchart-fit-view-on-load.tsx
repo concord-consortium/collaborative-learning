@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import { getRectOfNodes, useNodesInitialized, useReactFlow, useStore } from "reactflow";
+import { FitViewOptions, getRectOfNodes, useNodesInitialized, useReactFlow, useStore } from "reactflow";
+
+// Fitting the view never zooms in past full size, so a small flowchart isn't blown up. Used here
+// and by the tile's fit-view button.
+export const kFlowchartFitViewOptions: FitViewOptions = { maxZoom: 1 };
 
 /**
  * Fits the view to the shapes once, when the flowchart first loads, but only if some shape
@@ -7,12 +11,10 @@ import { getRectOfNodes, useNodesInitialized, useReactFlow, useStore } from "rea
  * in a narrower tile or a shorter row, or after shapes were dragged off the visible area.
  *
  * When every shape already fits, the view stays at the top left at full size, so a flowchart
- * looks the same each time it is opened. A fitted view never zooms in past full size either, so
- * a small flowchart isn't blown up.
+ * looks the same each time it is opened.
  *
  * Render it as a child of <ReactFlow>, which provides the hooks below, and only when the
- * flowchart has shapes on load. A flowchart that starts empty has nothing to bring into view, and
- * shapes added later are placed where they can be seen.
+ * flowchart has shapes on load. A flowchart that starts empty has nothing to bring into view.
  */
 export const FlowchartFitViewOnLoad = () => {
   const { fitView, getNodes } = useReactFlow();
@@ -31,9 +33,9 @@ export const FlowchartFitViewOnLoad = () => {
     const allInView = bounds.x >= 0 && bounds.y >= 0 &&
       bounds.x + bounds.width <= canvasWidth && bounds.y + bounds.height <= canvasHeight;
 
-    // fitView returns false until React Flow's zoom is ready, so this tries again on the next
-    // render rather than giving up.
-    done.current = allInView || fitView({ maxZoom: 1 });
+    // fitView returns false until React Flow's zoom is ready. React Flow then hands out a new
+    // fitView, which runs this effect again.
+    done.current = allInView || fitView(kFlowchartFitViewOptions);
   }, [canvasHeight, canvasWidth, fitView, getNodes, shapesMeasured]);
 
   return null;

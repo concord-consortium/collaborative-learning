@@ -13,7 +13,7 @@
       outline: none;
     }
 
-    // Dragging empty canvas selects rather than pans, so don't show React Flow's grab cursor.
+    // Dragging empty canvas selects rather than pans, so use the default cursor.
     .react-flow__pane {
       cursor: default;
     }
@@ -33,11 +33,6 @@
 
     .flowchart-node svg {
       display: block;
-    }
-
-    // Nodes can't be connected yet, so hide the connection handles.
-    .react-flow__handle {
-      display: none;
     }
   }
 }
