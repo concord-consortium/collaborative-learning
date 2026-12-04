@@ -22,6 +22,24 @@ import "./flowchart-registration";
   disconnect() { /* nothing to stop */ }
 };
 
+/**
+ * jsdom has no layout, so give the canvas a 400 by 300 size and each shape 120 by 60. React Flow
+ * reads sizes from offsetWidth/offsetHeight and the canvas's place on the page from
+ * getBoundingClientRect. Returns a function that removes the mocks.
+ */
+function mockLayout() {
+  const isShape = (el: HTMLElement) => el.classList.contains("react-flow__node");
+  const spies = [
+    jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect),
+    jest.spyOn(HTMLElement.prototype, "offsetWidth", "get")
+      .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 120 : 400; }),
+    jest.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 60 : 300; })
+  ];
+  return () => spies.forEach(spy => spy.mockRestore());
+}
+
 // The tile toolbar reads the app's stores.
 const stores = specStores();
 const render = (ui: React.ReactElement) =>
@@ -245,19 +263,10 @@ describe("FlowchartToolComponent", () => {
   });
 
   describe("drag-select box", () => {
-    // React Flow needs the canvas's bounds and each shape's size to tell what is in the box,
-    // and jsdom has no layout (see also the ResizeObserver at the top of the file).
-    let restore: () => void;
-    beforeEach(() => {
-      const rectSpy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
-        { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
-      const width = jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(120);
-      const height = jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
-      restore = () => {
-        rectSpy.mockRestore(); width.mockRestore(); height.mockRestore();
-      };
-    });
-    afterEach(() => restore());
+    // React Flow needs the canvas's bounds and each shape's size to tell what is in the box.
+    let restoreLayout: () => void;
+    beforeEach(() => { restoreLayout = mockLayout(); });
+    afterEach(() => restoreLayout());
 
     // Separate act() calls, so React Flow re-renders between events as it would in a browser.
     const dragBox = (pane: Element, init: object = {}) => {
@@ -273,7 +282,6 @@ describe("FlowchartToolComponent", () => {
       dragBox(container.querySelector(".react-flow__pane")!);
       expect(content.selection).toEqual(new Set([rectId]));
     });
-
   });
 
   describe("delete keys", () => {
@@ -371,20 +379,55 @@ describe("FlowchartToolComponent", () => {
     expect(container.querySelector(".react-flow__controls-fitview")).toBeInTheDocument();
   });
 
-  it("fits shapes spread far apart into view", () => {
-    // A 400 by 300 canvas, with shapes spread over 1500px, which needs a zoom of about 0.25.
-    const rectSpy = jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
-      { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
-    const width = jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
-    const height = jest.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(300);
-    act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
-    const {container} =
-      render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
-    act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
-    const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
-    const zoom = Number(transform.match(/scale\((.+)\)/)![1]);
-    expect(zoom).toBeLessThan(0.5);
-    rectSpy.mockRestore(); width.mockRestore(); height.mockRestore();
+  describe("view", () => {
+    let restoreLayout: () => void;
+    beforeEach(() => { restoreLayout = mockLayout(); });
+    afterEach(() => restoreLayout());
+
+    // The view's pan and zoom, from the viewport's transform: [x, y, zoom].
+    const viewOf = (container: HTMLElement) => {
+      const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
+      return transform.match(/-?[\d.]+/g)!.map(Number);
+    };
+
+    it("starts at the top left at full size when every shape is in view", () => {
+      const {container} = render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      expect(viewOf(container)).toEqual([0, 0, 1]);
+    });
+
+    it("fits the view on load when a shape would start out of view", () => {
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      const {container} = render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const [, , zoom] = viewOf(container);
+      expect(zoom).toBeLessThan(1);
+    });
+
+    it("doesn't zoom in past full size when it fits the view on load", () => {
+      // One small shape just past the right edge, so fitting it would otherwise zoom in.
+      act(() => {
+        content.deleteNodes([rectId]);
+        content.moveNodes([{ id: diamondId, x: 350, y: 20 }]);
+      });
+      const {container} = render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      const [x, , zoom] = viewOf(container);
+      expect(zoom).toBe(1);
+      expect(x).toBeLessThan(0);
+    });
+
+    it("fits the view only on load, not when a shape is moved out of view later", () => {
+      const {container} = render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      expect(viewOf(container)).toEqual([0, 0, 1]);
+    });
+
+    it("fits shapes spread far apart when the fit-view button is clicked", () => {
+      const {container} = render(<FlowchartToolComponent {...defaultProps} {...{model}} />);
+      // Over 1500px apart, which needs a zoom well below React Flow's default minimum of 0.5.
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
+      const [, , zoom] = viewOf(container);
+      expect(zoom).toBeLessThan(0.5);
+    });
   });
 
   it("gives each instance its own React Flow id", () => {

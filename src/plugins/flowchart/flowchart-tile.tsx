@@ -10,11 +10,13 @@ import { userSelectTile } from "../../models/stores/ui";
 import { HotKeys } from "../../utilities/hot-keys";
 import { FlowchartContentModelType } from "./flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
+import { FlowchartFitViewOnLoad } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes } from "./flowchart-nodes";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
-// Each viewer starts at the top left at full size, and can zoom or fit the view with the controls.
+// Each viewer starts at the top left at full size (see FlowchartFitViewOnLoad for when it doesn't),
+// and can zoom or fit the view with the controls.
 const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 // Fit view can't zoom out past this, so it is well below React Flow's default of 0.5, which
 // leaves out shapes spread more than twice the canvas's width apart.
@@ -33,6 +35,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // Where the dragged shapes are while a drag is under way. The model only gets the final
   // positions, when the drag stops, so a drag is a single undo step.
   const [dragPositions, setDragPositions] = useState<Record<string, XYPosition>>({});
+  // Whether there were shapes when the tile first rendered (see FlowchartFitViewOnLoad).
+  const [hadShapesOnLoad] = useState(() => content.nodes.size > 0);
 
   const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => ({
     id: node.id,
@@ -147,6 +151,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           zoomActivationKeyCode={null}
         >
           <Controls showInteractive={false} />
+          {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
         </ReactFlow>
       </div>
     </div>
