@@ -1,21 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { NodeProps, NodeTypes } from "reactflow";
+import { FlowchartShape, ISize } from "../flowchart-types";
 import {
   kFlowchartLabelFontFamily, kFlowchartLabelFontSize, kFlowchartLabelLineHeight, kFlowchartLabelPadding,
   labelBox, layoutLabel
-} from "./flowchart-label";
-import { FlowchartShape } from "./flowchart-types";
+} from "../flowchart-label";
 
-// The same look as the Drawing tile's shapes (see DefaultToolbarSettings and drawing-layer.tsx).
-const kStroke = "#000000";
-const kFill = "none";
-const kStrokeWidth = 2;
+// How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
+export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
+const { stroke: kStroke, fill: kFill, strokeWidth: kStrokeWidth } = kFlowchartShapeStyle;
 const kSelectionColor = "#777";
 const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
-// How far a selected shape's dashed border reaches outside it, including the border's line.
-export const kSelectionMargin = kSelectionPadding + kSelectionStrokeWidth / 2;
 const kSelectionDashArray = "10 5";
 
 /** Given to the shape being edited, which shows a text box in place of its label. */
@@ -28,22 +25,17 @@ export interface IFlowchartLabelEditor {
   onCancel: () => void;
 }
 
-export interface IFlowchartNodeData {
-  width: number;
-  height: number;
+// A shape node's React Flow data: the size to draw it at, its label, and, while its label is being
+// edited, the editor.
+export interface IFlowchartNodeData extends ISize {
   text: string;
   editor?: IFlowchartLabelEditor;
-}
-
-interface IShapeProps {
-  width: number;
-  height: number;
 }
 
 // Each outline is inset by half the stroke width so the whole stroke stays inside the node.
 const inset = kStrokeWidth / 2;
 
-function RectangleOutline({ width, height }: IShapeProps) {
+function RectangleOutline({ width, height }: ISize) {
   return (
     <rect className="flowchart-shape-outline" x={inset} y={inset}
       width={Math.max(width - kStrokeWidth, 0)} height={Math.max(height - kStrokeWidth, 0)}
@@ -51,7 +43,7 @@ function RectangleOutline({ width, height }: IShapeProps) {
   );
 }
 
-function DiamondOutline({ width, height }: IShapeProps) {
+function DiamondOutline({ width, height }: ISize) {
   const points = [
     [width / 2, inset],
     [width - inset, height / 2],
@@ -65,7 +57,7 @@ function DiamondOutline({ width, height }: IShapeProps) {
   );
 }
 
-const kOutlines: Record<FlowchartShape, React.FC<IShapeProps>> = {
+const kOutlines: Record<FlowchartShape, React.FC<ISize>> = {
   rectangle: RectangleOutline,
   diamond: DiamondOutline
 };
@@ -189,7 +181,7 @@ function ShapeNode({ shape, data: { width, height, text, editor }, selected }: I
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
         data-testid={`flowchart-node-${shape}`} style={{ width, height }}>
-      {/* overflow is visible so the selection border can sit outside the shape, as in Drawing */}
+      {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />
         {!editor && <Label shape={shape} width={width} height={height} text={text} />}

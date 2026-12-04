@@ -1,6 +1,6 @@
 import { measureText } from "../../components/tiles/hooks/use-measure-text";
 import { defaultFont, defaultFontSize, defaultFontStack } from "../../components/constants";
-import { FlowchartShape, IFlowchartSize, kFlowchartMinSize } from "./flowchart-types";
+import { FlowchartShape, ISize, kFlowchartMinSize } from "./flowchart-types";
 
 // Labels use the app's default font, as the Drawing tile's text labels do. Measuring and drawing
 // both take it from here.
@@ -27,7 +27,7 @@ const kLabelBoxFraction: Record<FlowchartShape, number> = {
 };
 
 /** The box a label sits in, centered in a shape of the given size. */
-export function labelBox(shape: FlowchartShape, size: IFlowchartSize) {
+export function labelBox(shape: FlowchartShape, size: ISize) {
   const fraction = kLabelBoxFraction[shape];
   const width = size.width * fraction;
   const height = size.height * fraction;

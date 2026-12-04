@@ -2,13 +2,16 @@ export const kFlowchartTileType = "Flowchart";
 
 export const kFlowchartDefaultHeight = 320;
 
-export type FlowchartShape = "rectangle" | "diamond";
-export const kFlowchartShapes: FlowchartShape[] = ["rectangle", "diamond"];
+export const kFlowchartShapes = ["rectangle", "diamond"] as const;
+export type FlowchartShape = typeof kFlowchartShapes[number];
 
-export interface IFlowchartSize { width: number; height: number; }
+export interface ISize {
+  width: number;
+  height: number;
+}
 
 // The smallest a shape can be.
-export const kFlowchartMinSize: Record<FlowchartShape, IFlowchartSize> = {
+export const kFlowchartMinSize: Record<FlowchartShape, ISize> = {
   rectangle: { width: 120, height: 60 },
   diamond: { width: 120, height: 80 }
 };

@@ -1,21 +1,20 @@
-import { reaction } from "mobx";
-import { addDisposer, getSnapshot, types, Instance } from "mobx-state-tree";
+import { observable } from "mobx";
+import { getSnapshot, types, Instance } from "mobx-state-tree";
 import stringify from "json-stringify-pretty-compact";
-import { TileContentModel } from "../../models/tiles/tile-content";
-import { ITileExportOptions } from "../../models/tiles/tile-content-info";
-import { uniqueId } from "../../utilities/js-utils";
+import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
+import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
+import { uniqueId } from "../../../utilities/js-utils";
 import {
-  FlowchartShape, IFlowchartSize, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
+  FlowchartShape, ISize, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
   kFlowchartNewNodeSpots, kFlowchartShapes, kFlowchartTileType
-} from "./flowchart-types";
+} from "../flowchart-types";
 
 export const FlowchartNodeModel = types
   .model("FlowchartNode", {
     id: types.optional(types.identifier, () => uniqueId()),
-    shape: types.enumeration<FlowchartShape>("FlowchartShape", kFlowchartShapes),
+    shape: types.enumeration<FlowchartShape>("FlowchartShape", [...kFlowchartShapes]),
     x: 0,
     y: 0,
-    // Saved rather than derived from the shape, so a shape can be bigger than its minimum.
     width: 0,
     height: 0,
     text: ""
@@ -40,7 +39,7 @@ export const FlowchartNodeModel = types
      * Sets the label and the size that fits it, in one action so a label edit is one undo step.
      * The size is never less than the shape's minimum.
      */
-    setLabel(text: string, size: IFlowchartSize) {
+    setLabel(text: string, size: ISize) {
       const minSize = kFlowchartMinSize[self.shape];
       self.text = text;
       self.width = Math.max(size.width, minSize.width);
@@ -61,9 +60,9 @@ export const FlowchartContentModel = TileContentModel
     nodes: types.map(FlowchartNodeModel)
   })
   .volatile(self => ({
-    // Ids of the selected shapes. Selection is not saved with the document. It is replaced
-    // rather than changed in place, so MobX sees every change.
-    selection: new Set<string>()
+    // Ids of the selected shapes. Read them through selectedIds, which leaves out shapes that no
+    // longer exist.
+    selection: observable.set<string>()
   }))
   .views(self => ({
     get isUserResizable() {
@@ -114,20 +113,11 @@ export const FlowchartContentModel = TileContentModel
   }))
   .actions(self => ({
     setSelectedIds(ids: Iterable<string>) {
-      self.selection = new Set(Array.from(ids).filter(id => self.getNode(id)));
+      self.selection.replace(Array.from(ids));
     }
   }))
   .actions(self => ({
-    afterCreate() {
-      // Prune stale ids (see selectedIds), so a shape brought back by redo isn't reselected.
-      addDisposer(self, reaction(
-        () => self.selectedIds.size !== self.selection.size,
-        isStale => { if (isStale) self.setSelectedIds(self.selection); }
-      ));
-    }
-  }))
-  .actions(self => ({
-    /** Adds a shape at `position`, or at `nextNodePosition`. The new shape is not selected. */
+    /** Adds a shape at `position`, or at `nextNodePosition`. */
     addNode(shape: FlowchartShape, position?: { x: number, y: number }) {
       const { x, y } = position ?? self.nextNodePosition;
       return self.nodes.put({ id: uniqueId(), shape, x, y });
@@ -136,13 +126,15 @@ export const FlowchartContentModel = TileContentModel
     moveNodes(moves: { id: string, x: number, y: number }[]) {
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
     },
-    setNodeLabel(id: string, text: string, size: IFlowchartSize) {
+    setNodeLabel(id: string, text: string, size: ISize) {
       self.getNode(id)?.setLabel(text, size);
     },
     deleteNodes(ids: Iterable<string>) {
-      const toDelete = new Set(ids);
-      toDelete.forEach(id => self.nodes.delete(id));
-      self.selection = new Set(Array.from(self.selection).filter(id => !toDelete.has(id)));
+      // Copied first, in case ids is the selection itself, which changes as shapes are deleted.
+      Array.from(ids).forEach(id => {
+        self.nodes.delete(id);
+        self.selection.delete(id);
+      });
     }
   }))
   .actions(self => ({
@@ -152,3 +144,7 @@ export const FlowchartContentModel = TileContentModel
   }));
 
 export interface FlowchartContentModelType extends Instance<typeof FlowchartContentModel> {}
+
+export function isFlowchartContentModel(model?: ITileContentModel): model is FlowchartContentModelType {
+  return model?.type === kFlowchartTileType;
+}

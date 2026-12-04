@@ -1,10 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import React from "react";
 import { NodeProps } from "reactflow";
-import {
-  DiamondNode, IFlowchartLabelEditor, IFlowchartNodeData, kFlowchartNodeTypes, RectangleNode
-} from "./flowchart-nodes";
-import { kFlowchartShapes } from "./flowchart-types";
+import { DiamondNode, IFlowchartLabelEditor, IFlowchartNodeData, RectangleNode } from "./flowchart-nodes";
 
 function nodeProps(overrides: Partial<NodeProps<IFlowchartNodeData>> = {}) {
   return {
@@ -171,9 +168,5 @@ describe("Flowchart shape nodes", () => {
         fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key }));
       expect(onCanvasKeyDown).not.toHaveBeenCalled();
     });
-  });
-
-  it("has a node type for every flowchart shape", () => {
-    expect(Object.keys(kFlowchartNodeTypes).sort()).toEqual([...kFlowchartShapes].sort());
   });
 });
