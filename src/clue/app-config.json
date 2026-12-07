@@ -317,7 +317,7 @@
         ]
       },
       "flowchart": {
-        "tools": ["rectangle", "diamond", "delete"]
+        "tools": ["rectangle", "diamond", "wire", "wire-start-arrow", "wire-end-arrow", "wire-both-arrows", "delete"]
       },
       "timeline": {
         "tools": [

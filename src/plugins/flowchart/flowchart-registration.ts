@@ -4,7 +4,10 @@ import { registerTileToolbarButtons } from "../../components/toolbar/toolbar-but
 import { kFlowchartDefaultHeight, kFlowchartTileType } from "./flowchart-types";
 import { FlowchartToolComponent } from "./components/flowchart-tile";
 import { defaultFlowchartContent, FlowchartContentModel } from "./models/flowchart-content";
-import { DeleteButton, DiamondButton, RectangleButton } from "./components/flowchart-toolbar-buttons";
+import {
+  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton,
+  StartArrowWireButton
+} from "./components/flowchart-toolbar-buttons";
 
 import Icon from "./assets/flowchart-icon.svg";
 import HeaderIcon from "./assets/flowchart-tile-id.svg";
@@ -31,5 +34,9 @@ registerTileComponentInfo({
 registerTileToolbarButtons("flowchart", [
   { name: "rectangle", component: RectangleButton },
   { name: "diamond", component: DiamondButton },
+  { name: "wire", component: PlainWireButton },
+  { name: "wire-start-arrow", component: StartArrowWireButton },
+  { name: "wire-end-arrow", component: EndArrowWireButton },
+  { name: "wire-both-arrows", component: BothArrowsWireButton },
   { name: "delete", component: DeleteButton }
 ]);
