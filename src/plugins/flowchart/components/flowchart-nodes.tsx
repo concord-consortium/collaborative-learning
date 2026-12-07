@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { NodeProps, NodeTypes } from "reactflow";
+import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { FlowchartShape, ISize } from "../flowchart-types";
-import {
-  kFlowchartLabelFontFamily, kFlowchartLabelFontSize, kFlowchartLabelLineHeight, kFlowchartLabelPadding,
-  labelBox, layoutLabel
-} from "../flowchart-label";
+import { kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel } from "../flowchart-label";
 
 // How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
@@ -17,16 +15,13 @@ const kSelectionDashArray = "10 5";
 
 /** Given to the shape being edited, which shows a text box in place of its label. */
 export interface IFlowchartLabelEditor {
-  /** The text the edit started with. The text box keeps the text typed since then itself. */
-  text: string;
   onChange: (text: string) => void;
   /** Saves the text. Also called when the text box loses focus. */
   onSave: () => void;
   onCancel: () => void;
 }
 
-// A shape node's React Flow data: the size to draw it at, its label, and, while its label is being
-// edited, the editor.
+// A shape node's React Flow data.
 export interface IFlowchartNodeData extends ISize {
   text: string;
   editor?: IFlowchartLabelEditor;
@@ -76,7 +71,7 @@ function Label({ shape, width, height, text }: ILabelProps) {
   const middle = (lines.length - 1) / 2;
   return (
     <text className="flowchart-label" data-testid="flowchart-label" textAnchor="middle"
-        dominantBaseline="central" fontFamily={kFlowchartLabelFontFamily} fontSize={kFlowchartLabelFontSize}
+        dominantBaseline="central" fontFamily={defaultFontStack} fontSize={defaultFontSize}
         pointerEvents="none">
       {lines.map((line, i) =>
         <tspan key={i} x={width / 2} y={height / 2 + (i - middle) * kFlowchartLabelLineHeight}>
@@ -87,7 +82,7 @@ function Label({ shape, width, height, text }: ILabelProps) {
   );
 }
 
-interface ILabelEditorProps extends Omit<ILabelProps, "text"> {
+interface ILabelEditorProps extends ILabelProps {
   editor: IFlowchartLabelEditor;
 }
 
@@ -98,7 +93,7 @@ function isComposing(e: KeyboardEvent) {
 
 /**
  * Ends an edit from its text box, then gives focus back to the canvas so Enter and Delete work on
- * the shape again. The edit is over by then, so the text box losing focus does nothing more.
+ * the shape again. end() runs first, so the blur that follows finds no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
   const canvas = textArea?.closest<HTMLElement>(".flowchart-canvas");
@@ -107,16 +102,13 @@ function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
 }
 
 /** A text box over the label's box, as tall as the lines it holds so they stay centered. */
-function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
+function LabelEditor({ shape, width, height, text: startText, editor }: ILabelEditorProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
-  // The text box keeps its own text, starting from editor.text. React Flow hands a shape its
-  // data through its own store, one render late, so a text box showing the latest text from
-  // there would be set back to the text from before each keystroke, moving the cursor to the end.
-  const [text, setText] = useState(editor.text);
-  const editorRef = useRef(editor);
-  editorRef.current = editor;
+  // The text box keeps its own text. React Flow hands a shape its data one render late, so a text
+  // box showing the text from there would be set back after each keystroke, moving the cursor.
+  const [text, setText] = useState(startText);
+  const { onCancel } = editor;
 
-  // Focus the text box when it opens, with the cursor after the text.
   useEffect(() => {
     const textArea = textAreaRef.current;
     if (!textArea) return;
@@ -131,19 +123,20 @@ function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
       if (e.key !== "Escape" || e.target !== textAreaRef.current || isComposing(e)) return;
       e.preventDefault();
       e.stopPropagation();
-      endEdit(textAreaRef.current, () => editorRef.current.onCancel());
+      endEdit(textAreaRef.current, onCancel);
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, []);
+  }, [onCancel]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    // Keep keys like Backspace from reaching the canvas, which would delete the shape.
+    // Keys typed here are for the text, not the document's shortcuts (such as Cmd+Z for undo).
     e.stopPropagation();
     // Shift+Enter is left to the text box, which starts a new line.
     if (e.key !== "Enter" || e.shiftKey || isComposing(e.nativeEvent)) return;
     e.preventDefault();
-    endEdit(textAreaRef.current, editor.onSave);
+    // Holding down the Enter that opened the text box doesn't also close it.
+    if (!e.repeat) endEdit(textAreaRef.current, editor.onSave);
   };
 
   const box = labelBox(shape, { width, height });
@@ -164,8 +157,8 @@ function LabelEditor({ shape, width, height, editor }: ILabelEditorProps) {
         top: box.y + (box.height - editorHeight) / 2,
         width: Math.max(box.width - 2 * kFlowchartLabelPadding, 0),
         height: editorHeight,
-        fontFamily: kFlowchartLabelFontFamily,
-        fontSize: kFlowchartLabelFontSize,
+        fontFamily: defaultFontStack,
+        fontSize: defaultFontSize,
         lineHeight: `${kFlowchartLabelLineHeight}px`
       }} />
   );
@@ -192,7 +185,7 @@ function ShapeNode({ shape, data: { width, height, text, editor }, selected }: I
             strokeDasharray={kSelectionDashArray} pointerEvents="none" />
         }
       </svg>
-      {editor && <LabelEditor shape={shape} width={width} height={height} editor={editor} />}
+      {editor && <LabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
     </div>
   );
 }

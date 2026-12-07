@@ -27,10 +27,6 @@ const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 /** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
 
-function hasModifier(e: React.KeyboardEvent) {
-  return e.shiftKey || e.metaKey || e.ctrlKey || e.altKey;
-}
-
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
   const content = model.content;
   if (!isFlowchartContentModel(content)) {
@@ -49,10 +45,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const [hadShapesOnLoad] = useState(() => content.nodes.size > 0);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  // While a label is being edited the text is kept here, and the shape grows or shrinks to fit it
-  // on screen; the model is only changed when the edit is saved. Saving reads the ref, since the
-  // text box can lose focus in the same tick as a state change (as with valueRef in
-  // cell-text-editor.tsx).
+  // The label being edited. The shape is sized to it on screen, and the model only changes when the
+  // edit is saved. Handlers read the ref, since the text box can lose focus in the same tick as a
+  // state change.
   const labelEditRef = useRef<ILabelEdit | null>(null);
   const [labelEdit, setLabelEdit] = useState<ILabelEdit | null>(null);
   const updateLabelEdit = useCallback((next: ILabelEdit | null) => {
@@ -81,10 +76,15 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     }
   }, [content, updateLabelEdit]);
 
+  const changeLabelEdit = useCallback((text: string) => {
+    const edit = labelEditRef.current;
+    if (edit) updateLabelEdit({ ...edit, text });
+  }, [updateLabelEdit]);
+
   const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
 
-  // Undo or another user can remove the shape being edited. Focus, if it's still in the shape's
-  // text box (which React Flow removes a render later) or already lost, goes back to the canvas.
+  // Undo or another user can remove the shape being edited. The edit ends, and focus goes back to
+  // the canvas unless it has already moved somewhere else.
   const editedNode = labelEdit && !readOnly ? content.getNode(labelEdit.id) : undefined;
   useEffect(() => {
     if (labelEdit && !editedNode) {
@@ -108,12 +108,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         height: size.height,
         text: node.text,
         editor: editing
-          ? {
-              text: labelEdit.startText,
-              onChange: (text: string) => updateLabelEdit({ ...labelEdit, text }),
-              onSave: saveLabelEdit,
-              onCancel: cancelLabelEdit
-            }
+          ? { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit }
           : undefined
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
@@ -128,22 +123,22 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // the tile out of the selection and hide its toolbar.
   const handlePressCapture = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     userSelectTile(ui, model, { append: false, readOnly, container: containerContext.model });
-    // A press in the label's text box is for the text. A press anywhere else in the tile ends
-    // the edit: the text box loses focus too, but not on presses that React Flow cancels.
+    // A press anywhere else in the tile saves the edit. Blur alone misses presses React Flow cancels.
     if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
   }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
   // Delete and Backspace delete the selected shapes, the same as the toolbar's Delete button.
   // Enter edits the label of the selected shape, when there is just one. The keys are handled on
   // the canvas, which takes focus when a shape or the canvas is clicked, so typing in the tile's
-  // title never reaches this; a label's text box stops its keys from reaching it.
+  // title never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Only when the canvas itself has focus, not a zoom button or link inside it.
     if (e.target !== e.currentTarget || readOnly) return;
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
       e.preventDefault();
       content.deleteSelection();
-    } else if (e.key === "Enter" && !hasModifier(e) && content.selectedIds.size === 1) {
+    } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)
+        && content.selectedIds.size === 1) {
       e.preventDefault();
       const [id] = content.selectedIds;
       startLabelEdit(id);

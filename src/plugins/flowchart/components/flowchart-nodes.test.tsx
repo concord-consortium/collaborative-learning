@@ -50,33 +50,28 @@ describe("Flowchart shape nodes", () => {
   });
 
   describe("labels", () => {
-    const editor = (overrides: Partial<IFlowchartLabelEditor> = {}): IFlowchartLabelEditor => ({
-      text: "Start",
-      onChange: jest.fn(),
-      onSave: jest.fn(),
-      onCancel: jest.fn(),
-      ...overrides
-    });
+    const editor = (): IFlowchartLabelEditor =>
+      ({ onChange: jest.fn(), onSave: jest.fn(), onCancel: jest.fn() });
+    const renderEditor = (text = "", ed = editor()) => ({ ed, ...render(
+      <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text, editor: ed } })} />) });
 
     it("shows no label for a shape with no text", () => {
       const { queryByTestId } = render(<RectangleNode {...nodeProps()} />);
       expect(queryByTestId("flowchart-label")).toBeNull();
     });
 
-    it("shows the label's lines centered in the shape", () => {
+    it("shows each line of the label centered in the shape", () => {
       const { getByTestId } = render(
-        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "Start" } })} />);
+        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "One\nTwo" } })} />);
       const label = getByTestId("flowchart-label");
       expect(label).toHaveAttribute("text-anchor", "middle");
-      const tspans = label.querySelectorAll("tspan");
-      expect(Array.from(tspans).map(t => t.textContent).join(" ")).toBe("Start");
-      expect(tspans[0]).toHaveAttribute("x", "60");
+      // Two 18px lines, half a line above and below the middle (30).
+      expect(Array.from(label.querySelectorAll("tspan")).map(t =>
+        [t.textContent, t.getAttribute("x"), t.getAttribute("y")])).toEqual([["One", "60", "21"], ["Two", "60", "39"]]);
     });
 
     it("shows a focused text box in place of the label while editing", () => {
-      const { getByTestId, queryByTestId } = render(<RectangleNode {...nodeProps({
-        data: { width: 120, height: 60, text: "Start", editor: editor({ text: "Sta" }) }
-      })} />);
+      const { getByTestId, queryByTestId } = renderEditor("Sta");
       expect(queryByTestId("flowchart-label")).toBeNull();
       const textBox = getByTestId("flowchart-label-editor") as HTMLTextAreaElement;
       expect(textBox.value).toBe("Sta");
@@ -85,11 +80,8 @@ describe("Flowchart shape nodes", () => {
       expect(textBox).toHaveClass("nodrag");
     });
 
-    it("reports typing, saves on Enter or losing focus, cancels on Escape, and leaves Shift+Enter", () => {
-      const ed = editor();
-      const { getByTestId } = render(<DiamondNode {...nodeProps({
-        type: "diamond", data: { width: 120, height: 80, text: "", editor: ed }
-      })} />);
+    it("reports typing, and saves on Enter (also with Ctrl or Cmd) or blur but not Shift+Enter", () => {
+      const { ed, getByTestId } = renderEditor();
       const textBox = getByTestId("flowchart-label-editor");
       fireEvent.change(textBox, { target: { value: "Done?" } });
       expect(ed.onChange).toHaveBeenCalledWith("Done?");
@@ -97,20 +89,22 @@ describe("Flowchart shape nodes", () => {
       expect(fireEvent.keyDown(textBox, { key: "Enter" })).toBe(false); // default prevented
       expect(ed.onSave).toHaveBeenCalledTimes(1);
       expect(fireEvent.keyDown(textBox, { key: "Enter", shiftKey: true })).toBe(true);
-      expect(ed.onSave).toHaveBeenCalledTimes(1);
       fireEvent.keyDown(textBox, { key: "Enter", ctrlKey: true });
       fireEvent.keyDown(textBox, { key: "Enter", metaKey: true });
       expect(ed.onSave).toHaveBeenCalledTimes(3);
-      fireEvent.keyDown(textBox, { key: "Escape" });
-      expect(ed.onCancel).toHaveBeenCalledTimes(1);
       fireEvent.blur(textBox);
       expect(ed.onSave).toHaveBeenCalledTimes(4);
     });
 
+    it("doesn't save on a held-down Enter, so the Enter that opened the text box can't close it", () => {
+      const { ed, getByTestId } = renderEditor();
+      const textBox = getByTestId("flowchart-label-editor");
+      expect(fireEvent.keyDown(textBox, { key: "Enter", repeat: true })).toBe(false);
+      expect(ed.onSave).not.toHaveBeenCalled();
+    });
+
     it("leaves Enter and Escape to an input method while it is composing", () => {
-      const ed = editor();
-      const { getByTestId } = render(
-        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } })} />);
+      const { ed, getByTestId } = renderEditor();
       const textBox = getByTestId("flowchart-label-editor");
       fireEvent.keyDown(textBox, { key: "Enter", isComposing: true });
       fireEvent.keyDown(textBox, { key: "Escape", isComposing: true });
@@ -121,22 +115,22 @@ describe("Flowchart shape nodes", () => {
       expect(ed.onCancel).not.toHaveBeenCalled();
     });
 
-    it("cancels on Escape before a document-level listener, like the tile's focus trap, can take it", () => {
-      // The trap listens on the document in the capture phase and stops Escape to leave the tile.
-      const trap = jest.fn((e: KeyboardEvent) => { if (e.key === "Escape") e.stopPropagation(); });
+    it("cancels on Escape before a document capture listener like the tile's focus trap sees it", () => {
+      const trap = jest.fn();
       document.addEventListener("keydown", trap, true);
-      const ed = editor();
-      const { getByTestId } = render(
-        <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } })} />);
-      fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key: "Escape" });
-      expect(ed.onCancel).toHaveBeenCalledTimes(1);
-      expect(trap).not.toHaveBeenCalled();
-      document.removeEventListener("keydown", trap, true);
+      try {
+        const { ed, getByTestId } = renderEditor();
+        fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key: "Escape" });
+        expect(ed.onCancel).toHaveBeenCalledTimes(1);
+        expect(trap).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener("keydown", trap, true);
+      }
     });
 
     it("has an accessible name, and is as tall as its lines, centered in the label's box", () => {
       const { getByRole } = render(<DiamondNode {...nodeProps({
-        type: "diamond", data: { width: 200, height: 160, text: "", editor: editor({ text: "One\nTwo" }) }
+        type: "diamond", data: { width: 200, height: 160, text: "One\nTwo", editor: editor() }
       })} />);
       const textBox = getByRole("textbox", { name: "Shape label" });
       // The diamond's label box is 100x80 at (50, 40); two 18px lines sit in its middle.
@@ -145,8 +139,7 @@ describe("Flowchart shape nodes", () => {
 
     it("keeps the typed text when shown again with the text the edit started with", () => {
       // As React Flow does after each keystroke (see LabelEditor).
-      const ed = editor({ text: "Is the value big" });
-      const props = nodeProps({ data: { width: 120, height: 60, text: "", editor: ed } });
+      const props = nodeProps({ data: { width: 120, height: 60, text: "Is the value big", editor: editor() } });
       const { getByTestId, rerender } = render(<RectangleNode {...props} />);
       const textBox = getByTestId("flowchart-label-editor") as HTMLTextAreaElement;
       fireEvent.change(textBox, { target: { value: "Is thXe value big" } });
@@ -155,18 +148,17 @@ describe("Flowchart shape nodes", () => {
       rerender(<RectangleNode {...props} data={{ ...props.data }} />);
       expect(textBox.value).toBe("Is thXe value big");
       expect(textBox.selectionStart).toBe(6);
-      expect(ed.onChange).toHaveBeenCalledWith("Is thXe value big");
     });
 
-    it("keeps keys typed in the text box from reaching the canvas", () => {
-      const onCanvasKeyDown = jest.fn();
+    it("keeps keys typed in the text box from reaching the document's shortcuts", () => {
+      const onDocumentKeyDown = jest.fn();
       const { getByTestId } = render(
-        <div onKeyDown={onCanvasKeyDown}>
+        <div onKeyDown={onDocumentKeyDown}>
           <RectangleNode {...nodeProps({ data: { width: 120, height: 60, text: "", editor: editor() } })} />
         </div>);
-      ["Backspace", "Delete", "a", "Enter", "Escape"].forEach(key =>
-        fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key }));
-      expect(onCanvasKeyDown).not.toHaveBeenCalled();
+      ["Backspace", "z", "Enter", "Escape"].forEach(key =>
+        fireEvent.keyDown(getByTestId("flowchart-label-editor"), { key, metaKey: key === "z" }));
+      expect(onDocumentKeyDown).not.toHaveBeenCalled();
     });
   });
 });

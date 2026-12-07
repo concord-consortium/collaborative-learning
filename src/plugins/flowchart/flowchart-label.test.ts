@@ -1,6 +1,5 @@
 import {
-  kFlowchartLabelLineHeight, kFlowchartLabelPadding, kFlowchartMaxWrapWidth, labelBox, layoutLabel, normalizeLabel,
-  wrapLabel
+  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, normalizeLabel, wrapLabel
 } from "./flowchart-label";
 import { kFlowchartMinSize } from "./flowchart-types";
 
@@ -17,7 +16,6 @@ describe("flowchart labels", () => {
   describe("wrapLabel", () => {
     it("has no lines for an empty label, and a line for each line of a blank one", () => {
       expect(wrapLabel("", 100, measure)).toEqual([]);
-      // While typing, so the text box has room for each line the cursor can be on.
       expect(wrapLabel(" \n ", 100, measure)).toEqual([" ", " "]);
     });
 
@@ -28,7 +26,6 @@ describe("flowchart labels", () => {
 
     it("starts a new line at each line break, keeping blank lines", () => {
       expect(wrapLabel("Start\n\nhere now", 1000, measure)).toEqual(["Start", "", "here now"]);
-      // A line break just typed at the end counts, so the text box has room for the cursor.
       expect(wrapLabel("Start\n", 1000, measure)).toEqual(["Start", ""]);
     });
 
@@ -54,30 +51,30 @@ describe("flowchart labels", () => {
       expect(layoutLabel("rectangle", "Start", measure).size).toEqual(kFlowchartMinSize.rectangle);
     });
 
-    it("widens a rectangle to fit one line, then wraps at the maximum width and grows taller", () => {
-      // 15 characters = 150px of text, plus padding on both sides.
+    it("widens a rectangle to fit one line, then wraps at the maximum width", () => {
       expect(layoutLabel("rectangle", "Read the sensor", measure).size)
         .toEqual({ width: 150 + 2 * kFlowchartLabelPadding, height: kFlowchartMinSize.rectangle.height });
+      expect(layoutLabel("rectangle", "Read the sensor value from pin seven", measure)).toEqual({
+        lines: ["Read the sensor value", "from pin seven"],
+        size: { width: 210 + 2 * kFlowchartLabelPadding, height: kFlowchartMinSize.rectangle.height }
+      });
+    });
 
-      const { lines, size } = layoutLabel("rectangle", "Read the sensor value from pin seven", measure);
-      expect(lines.length).toBeGreaterThan(1);
-      expect(size.width).toBeLessThanOrEqual(kFlowchartMaxWrapWidth);
-      expect(size.height).toBe(
-        Math.max(kFlowchartMinSize.rectangle.height,
-          lines.length * kFlowchartLabelLineHeight + 2 * kFlowchartLabelPadding));
+    it("grows a rectangle taller for each line past what its minimum height holds", () => {
+      const { lines, size } = layoutLabel("rectangle", "One\nTwo\nThree", measure);
+      expect(lines).toEqual(["One", "Two", "Three"]);
+      expect(size.height).toBe(3 * kFlowchartLabelLineHeight + 2 * kFlowchartLabelPadding);
     });
 
     it("makes a diamond twice the size of the label's box, and wraps sooner", () => {
-      const { lines, size } = layoutLabel("diamond", "Is it done", measure);
-      // The label's box is half the diamond's width, so 100px of text needs a 232px diamond.
-      expect(lines).toEqual(["Is it done"]);
-      expect(size.width).toBe(2 * (100 + 2 * kFlowchartLabelPadding));
-
-      const wrapped = layoutLabel("diamond", "Is the value bigger than five", measure);
-      expect(wrapped.lines.length).toBeGreaterThan(1);
-      expect(wrapped.size.width).toBeLessThanOrEqual(kFlowchartMaxWrapWidth);
-      expect(wrapped.size.height).toBe(
-        2 * (wrapped.lines.length * kFlowchartLabelLineHeight + 2 * kFlowchartLabelPadding));
+      expect(layoutLabel("diamond", "Is it done", measure).size.width).toBe(2 * (100 + 2 * kFlowchartLabelPadding));
+      expect(layoutLabel("diamond", "Is the value bigger than five", measure)).toEqual({
+        lines: ["Is the", "value", "bigger", "than five"],
+        size: {
+          width: 2 * (90 + 2 * kFlowchartLabelPadding),
+          height: 2 * (4 * kFlowchartLabelLineHeight + 2 * kFlowchartLabelPadding)
+        }
+      });
     });
 
     it("makes a shape wider than the maximum for a single word too long to fit", () => {

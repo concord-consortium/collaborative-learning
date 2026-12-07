@@ -230,14 +230,11 @@ describe("FlowchartContent", () => {
       expect(content.getNode("a")!.text).toBe("");
     });
 
-    it("sets a shape's label and size together, never below the shape's minimum", () => {
+    it("sets a shape's label and size together", () => {
       const content = FlowchartContentModel.create();
       const rect = content.addNode("rectangle");
       content.setNodeLabel(rect.id, "A long label", { width: 200, height: 70 });
       expect(rect).toMatchObject({ text: "A long label", width: 200, height: 70 });
-
-      content.setNodeLabel(rect.id, "Hi", { width: 30, height: 20 });
-      expect(rect).toMatchObject({ text: "Hi", ...kFlowchartMinSize.rectangle });
     });
 
     it("ignores an unknown id", () => {

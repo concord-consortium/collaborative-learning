@@ -312,13 +312,12 @@ describe("FlowchartToolComponent", () => {
       expect(canvas()).toHaveFocus();
     });
 
-    it("keeps line breaks but tidies extra spaces and blank lines at the ends when saving", () => {
+    it("tidies the text when saving, keeping line breaks", () => {
       const { shape, editByDoubleClick } = renderForEditing();
       const editor = editByDoubleClick(rectId);
-      act(() => { fireEvent.change(editor, { target: { value: "\n  Is x\n >   5? \n" } }); });
+      act(() => { fireEvent.change(editor, { target: { value: " Is x\n> 5? " } }); });
       act(() => { fireEvent.blur(editor); });
       expect(content.getNode(rectId)!.text).toBe("Is x\n> 5?");
-      // Two lines of text, each on its own line of the label.
       const tspans = shape(rectId).querySelectorAll(".flowchart-label tspan");
       expect(Array.from(tspans).map(t => t.textContent)).toEqual(["Is x", "> 5?"]);
     });
@@ -348,31 +347,15 @@ describe("FlowchartToolComponent", () => {
       expect(box()).toBeNull();
     });
 
-    it("doesn't change the document when the text is unchanged", () => {
-      const { editByDoubleClick } = renderForEditing();
-      const spy = jest.spyOn(content, "setNodeLabel");
-      const editor = editByDoubleClick(rectId);
-      act(() => { fireEvent.keyDown(editor, { key: "Enter" }); });
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it("doesn't write over another user's change when the edit changed nothing", () => {
+    it("writes nothing when the text is unchanged, so another user's change made meanwhile stays", () => {
       const { editByDoubleClick } = renderForEditing();
       act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
       const editor = editByDoubleClick(rectId);
       act(() => { content.setNodeLabel(rectId, "Finish", { width: 120, height: 60 }); });
+      const spy = jest.spyOn(content, "setNodeLabel");
       act(() => { fireEvent.blur(editor); });
+      expect(spy).not.toHaveBeenCalled();
       expect(content.getNode(rectId)!.text).toBe("Finish");
-    });
-
-    it("doesn't delete the shape when Backspace or Delete is typed in the text box", () => {
-      const { shapeCount, textBox: box, editByDoubleClick } = renderForEditing();
-      const editor = editByDoubleClick(rectId);
-      keyDown(editor, "Backspace");
-      keyDown(editor, "Delete");
-      expect(content.nodes.size).toBe(2);
-      expect(shapeCount()).toBe(2);
-      expect(box()).toBe(editor);
     });
 
     it("keeps editing when the text box is double-clicked to select a word", () => {

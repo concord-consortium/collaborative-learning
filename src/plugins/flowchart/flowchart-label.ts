@@ -1,11 +1,8 @@
 import { measureText } from "../../components/tiles/hooks/use-measure-text";
-import { defaultFont, defaultFontSize, defaultFontStack } from "../../components/constants";
 import { FlowchartShape, ISize, kFlowchartMinSize } from "./flowchart-types";
 
-// Labels use the app's default font, as the Drawing tile's text labels do. Measuring and drawing
-// both take it from here.
-export const kFlowchartLabelFontFamily = defaultFontStack;
-export const kFlowchartLabelFontSize = parseFloat(defaultFontSize);
+// Labels are measured (by measureText) and drawn in the app's default font.
+
 // The distance between the middles of two lines of a label.
 export const kFlowchartLabelLineHeight = 18;
 // The space between a label and the edge of the box it sits in.
@@ -14,7 +11,6 @@ export const kFlowchartLabelPadding = 8;
 export const kFlowchartMaxWrapWidth = 240;
 
 type MeasureText = (text: string) => number;
-const measureLabelText: MeasureText = text => measureText(text, defaultFont);
 
 /**
  * How much of a shape the label's box takes up, in each direction. A rectangle's label can use
@@ -34,17 +30,12 @@ export function labelBox(shape: FlowchartShape, size: ISize) {
   return { x: (size.width - width) / 2, y: (size.height - height) / 2, width, height };
 }
 
-/** The lines of a label as typed, split at its line breaks. */
-export function splitLabelLines(text: string) {
-  return text.split(/\r?\n/);
-}
-
 /**
  * Tidies a label for saving: collapses the spaces and tabs in each line to single spaces, trims
  * each line, and drops blank lines at the start and end. Line breaks in between are kept.
  */
 export function normalizeLabel(text: string) {
-  return splitLabelLines(text)
+  return text.split("\n")
     .map(line => line.replace(/[ \t]+/g, " ").trim())
     .join("\n")
     .trim();
@@ -52,16 +43,16 @@ export function normalizeLabel(text: string) {
 
 /**
  * Breaks one line of a label at spaces, keeping each piece within `maxWidth` where it can. Runs
- * of spaces are kept as typed, so the text box being typed in is sized for what it holds.
+ * of spaces stay on their line as typed, as they do in a text box, so the text box being typed in
+ * is sized for what it holds.
  */
 function wrapLine(line: string, maxWidth: number, measure: MeasureText) {
-  const lines: string[] = [];
-  line.split(" ").forEach((word, i) => {
-    const last = lines.length - 1;
-    const joined = i > 0 ? `${lines[last]} ${word}` : word;
-    // A run of spaces stays on its line, as a text box's wrapping leaves it.
-    if (i === 0 || !word || measure(joined) <= maxWidth) {
-      if (i === 0) lines.push(word); else lines[last] = joined;
+  const [first, ...rest] = line.split(" ");
+  const lines = [first];
+  rest.forEach(word => {
+    const joined = `${lines[lines.length - 1]} ${word}`;
+    if (!word || measure(joined) <= maxWidth) {
+      lines[lines.length - 1] = joined;
     } else {
       lines.push(word);
     }
@@ -74,16 +65,16 @@ function wrapLine(line: string, maxWidth: number, measure: MeasureText) {
  * `maxWidth`. A word too long to fit gets a line of its own and is left wider than `maxWidth`.
  * Takes the text as typed, so a line break just typed, or a blank line, counts as a line.
  */
-export function wrapLabel(text: string, maxWidth: number, measure = measureLabelText) {
+export function wrapLabel(text: string, maxWidth: number, measure: MeasureText = measureText) {
   if (!text) return [];
-  return splitLabelLines(text).flatMap(line => wrapLine(line, maxWidth, measure));
+  return text.split("\n").flatMap(line => wrapLine(line, maxWidth, measure));
 }
 
 /**
  * The lines of a shape's label, and the size the shape needs to hold them: never less than the
  * shape's minimum, and only wider than kFlowchartMaxWrapWidth when a single word won't fit.
  */
-export function layoutLabel(shape: FlowchartShape, text: string, measure = measureLabelText) {
+export function layoutLabel(shape: FlowchartShape, text: string, measure: MeasureText = measureText) {
   const fraction = kLabelBoxFraction[shape];
   const maxLineWidth = kFlowchartMaxWrapWidth * fraction - 2 * kFlowchartLabelPadding;
   const lines = wrapLabel(text, maxLineWidth, measure);

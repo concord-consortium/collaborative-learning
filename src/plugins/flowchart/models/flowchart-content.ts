@@ -35,15 +35,11 @@ export const FlowchartNodeModel = types
       self.x = x;
       self.y = y;
     },
-    /**
-     * Sets the label and the size that fits it, in one action so a label edit is one undo step.
-     * The size is never less than the shape's minimum.
-     */
-    setLabel(text: string, size: ISize) {
-      const minSize = kFlowchartMinSize[self.shape];
+    /** Sets the label and the size that fits it (see layoutLabel), in one action so a label edit is one undo step. */
+    setLabel(text: string, { width, height }: ISize) {
       self.text = text;
-      self.width = Math.max(size.width, minSize.width);
-      self.height = Math.max(size.height, minSize.height);
+      self.width = width;
+      self.height = height;
     }
   }));
 
