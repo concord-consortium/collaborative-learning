@@ -35,6 +35,54 @@
       color: #e7e7e7;
     }
 
+    // React Flow ends a wire at a point's outer edge, so each point sits just inside its side and
+    // wires meet the outline. Hidden, not display: none, so React Flow can still place wires from
+    // them, until a wire is placed or a wire end moved.
+    .flowchart-point {
+      visibility: hidden;
+      width: 12px;
+      height: 12px;
+      background: #ffffff;
+      border: 2px solid #777;
+
+      &.wire-start {
+        background: #777;
+      }
+
+      &.react-flow__handle-top {
+        top: 0;
+      }
+      &.react-flow__handle-bottom {
+        bottom: 0;
+      }
+      &.react-flow__handle-left {
+        left: 0;
+      }
+      &.react-flow__handle-right {
+        right: 0;
+      }
+    }
+
+    &.wiring,
+    &.moving-wire-end {
+      .flowchart-point {
+        visibility: visible;
+      }
+    }
+
+    // A wire tool is in use: the canvas shows a crosshair, and the points take clicks.
+    &.wiring {
+      .react-flow__pane,
+      .react-flow__node {
+        cursor: crosshair;
+      }
+
+      .flowchart-point {
+        pointer-events: all;
+        cursor: pointer;
+      }
+    }
+
     .flowchart-node {
       position: relative;
 

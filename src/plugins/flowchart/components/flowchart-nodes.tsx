@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import classNames from "classnames";
-import { NodeProps, NodeTypes } from "reactflow";
+import { Handle, NodeProps, NodeTypes, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
-import { FlowchartShape, ISize } from "../flowchart-types";
+import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints } from "../flowchart-types";
 import { kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel } from "../flowchart-label";
 
 // How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
 const { stroke: kStroke, fill: kFill, strokeWidth: kStrokeWidth } = kFlowchartShapeStyle;
-const kSelectionColor = "#777";
+export const kSelectionColor = "#777";
 const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
 const kSelectionDashArray = "10 5";
@@ -25,6 +25,32 @@ export interface IFlowchartLabelEditor {
 export interface IFlowchartNodeData extends ISize {
   text: string;
   editor?: IFlowchartLabelEditor;
+  // The point a half-placed wire starts from, if it's on this shape.
+  wireStart?: FlowchartPoint;
+}
+
+// React Flow centers a handle on its side of the node, which puts it where kFlowchartPoints says.
+const kHandlePositions: Record<FlowchartPoint, Position> = {
+  top: Position.Top,
+  right: Position.Right,
+  bottom: Position.Bottom,
+  left: Position.Left
+};
+
+/**
+ * The points where wires attach (styled in flowchart-tile.scss). Wires are placed by clicking points
+ * (see handleWireClick), so a point never starts a React Flow connection.
+ */
+function ConnectionPoints({ wireStart }: { wireStart?: FlowchartPoint }) {
+  return (
+    <>
+      {kFlowchartPoints.map(point =>
+        <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
+          isConnectableStart={false} data-testid={`flowchart-point-${point}`}
+          className={classNames("flowchart-point", { "wire-start": point === wireStart })} />
+      )}
+    </>
+  );
 }
 
 // Each outline is inset by half the stroke width so the whole stroke stays inside the node.
@@ -168,7 +194,7 @@ interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height, text, editor }, selected }: IShapeNodeProps) {
+function ShapeNode({ shape, data: { width, height, text, editor, wireStart }, selected }: IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   return (
@@ -186,6 +212,7 @@ function ShapeNode({ shape, data: { width, height, text, editor }, selected }: I
         }
       </svg>
       {editor && <LabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
+      <ConnectionPoints wireStart={wireStart} />
     </div>
   );
 }

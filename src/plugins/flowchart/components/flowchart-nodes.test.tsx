@@ -1,7 +1,10 @@
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render as rtlRender } from "@testing-library/react";
 import React from "react";
-import { NodeProps } from "reactflow";
+import { NodeProps, ReactFlowProvider } from "reactflow";
 import { DiamondNode, IFlowchartLabelEditor, IFlowchartNodeData, RectangleNode } from "./flowchart-nodes";
+
+// A shape's points are React Flow handles, which need React Flow's store around them.
+const render = (ui: React.ReactElement) => rtlRender(ui, { wrapper: ReactFlowProvider });
 
 function nodeProps(overrides: Partial<NodeProps<IFlowchartNodeData>> = {}) {
   return {
