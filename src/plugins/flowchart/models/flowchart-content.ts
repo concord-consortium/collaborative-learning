@@ -5,9 +5,35 @@ import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { uniqueId } from "../../../utilities/js-utils";
 import {
-  FlowchartShape, ISize, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
-  kFlowchartNewNodeSpots, kFlowchartShapes, kFlowchartTileType
+  FlowchartArrows, FlowchartPoint, FlowchartShape, ISize, IWireEnd, kFlowchartArrows, kFlowchartMinSize,
+  kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartPoints, kFlowchartShapes,
+  kFlowchartTileType
 } from "../flowchart-types";
+
+const PointType = types.enumeration<FlowchartPoint>("FlowchartPoint", [...kFlowchartPoints]);
+
+/**
+ * A wire from a point on one shape to a point on another, or the same, shape. The shapes are kept
+ * as plain ids rather than references, since undo or another user can delete a shape out from
+ * under its wires. Read wires through getWire and wireList, which leave out those wires.
+ */
+export const FlowchartWireModel = types
+  .model("FlowchartWire", {
+    id: types.optional(types.identifier, () => uniqueId()),
+    fromNode: types.string,
+    fromPoint: PointType,
+    toNode: types.string,
+    toPoint: PointType,
+    arrows: types.optional(types.enumeration<FlowchartArrows>("FlowchartArrows", [...kFlowchartArrows]), "none")
+  })
+  .actions(self => ({
+    setEnds(from: IWireEnd, to: IWireEnd) {
+      self.fromNode = from.node;
+      self.fromPoint = from.point;
+      self.toNode = to.node;
+      self.toPoint = to.point;
+    }
+  }));
 
 export const FlowchartNodeModel = types
   .model("FlowchartNode", {
@@ -53,12 +79,15 @@ export const FlowchartContentModel = TileContentModel
     type: types.optional(types.literal(kFlowchartTileType), kFlowchartTileType),
     // Keyed by id. Shapes are drawn in map order, so a new shape, or one brought back by undo,
     // goes on top. React Flow also raises selected shapes above the rest.
-    nodes: types.map(FlowchartNodeModel)
+    nodes: types.map(FlowchartNodeModel),
+    wires: types.map(FlowchartWireModel)
   })
   .volatile(self => ({
-    // Ids of the selected shapes. Read them through selectedIds, which leaves out shapes that no
-    // longer exist.
-    selection: observable.set<string>()
+    // Ids of the selected shapes and wires. Read them through selectedIds, which leaves out ones
+    // that no longer exist.
+    selection: observable.set<string>(),
+    // The wire tool in use, named for the arrowheads it gives new wires, or undefined when none is.
+    wireTool: undefined as FlowchartArrows | undefined
   }))
   .views(self => ({
     get isUserResizable() {
@@ -72,10 +101,20 @@ export const FlowchartContentModel = TileContentModel
     }
   }))
   .views(self => ({
-    // Undo, redo and remote changes can remove a selected shape without going through the
-    // actions below, so selection is always read through the shapes that still exist.
+    /** The wire, if it and both its shapes exist. */
+    getWire(id: string) {
+      const wire = self.wires.get(id);
+      return wire && self.getNode(wire.fromNode) && self.getNode(wire.toNode) ? wire : undefined;
+    }
+  }))
+  .views(self => ({
+    get wireList() {
+      return Array.from(self.wires.values()).filter(wire => self.getWire(wire.id));
+    },
+    // Undo, redo and remote changes can remove a selected shape or wire without going through the
+    // actions below, so selection is always read through the ones that still exist.
     get selectedIds() {
-      return new Set(Array.from(self.selection).filter(id => self.getNode(id)));
+      return new Set(Array.from(self.selection).filter(id => self.getNode(id) || self.getWire(id)));
     }
   }))
   .views(self => ({
@@ -110,6 +149,9 @@ export const FlowchartContentModel = TileContentModel
   .actions(self => ({
     setSelectedIds(ids: Iterable<string>) {
       self.selection.replace(Array.from(ids));
+    },
+    setWireTool(tool: FlowchartArrows | undefined) {
+      self.wireTool = tool;
     }
   }))
   .actions(self => ({
@@ -125,9 +167,28 @@ export const FlowchartContentModel = TileContentModel
     setNodeLabel(id: string, text: string, size: ISize) {
       self.getNode(id)?.setLabel(text, size);
     },
+    addWire(from: IWireEnd, to: IWireEnd, arrows: FlowchartArrows) {
+      return self.wires.put({ fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows });
+    },
+    setWireEnds(id: string, from: IWireEnd, to: IWireEnd) {
+      self.getWire(id)?.setEnds(from, to);
+    },
+    deleteWires(ids: Iterable<string>) {
+      Array.from(ids).forEach(id => {
+        self.wires.delete(id);
+        self.selection.delete(id);
+      });
+    }
+  }))
+  .actions(self => ({
+    /** Deletes the shapes and their wires, in one action so undo brings them back together. */
     deleteNodes(ids: Iterable<string>) {
       // Copied first, in case ids is the selection itself, which changes as shapes are deleted.
-      Array.from(ids).forEach(id => {
+      const toDelete = new Set(ids);
+      self.deleteWires(Array.from(self.wires.values())
+        .filter(wire => toDelete.has(wire.fromNode) || toDelete.has(wire.toNode))
+        .map(wire => wire.id));
+      toDelete.forEach(id => {
         self.nodes.delete(id);
         self.selection.delete(id);
       });
@@ -135,7 +196,10 @@ export const FlowchartContentModel = TileContentModel
   }))
   .actions(self => ({
     deleteSelection() {
-      self.deleteNodes(self.selectedIds);
+      // Each ignores the other's ids.
+      const ids = Array.from(self.selectedIds);
+      self.deleteWires(ids);
+      self.deleteNodes(ids);
     }
   }));
 
