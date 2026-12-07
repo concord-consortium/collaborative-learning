@@ -35,6 +35,13 @@
       color: #e7e7e7;
     }
 
+    // Undoes the Diagram tile package's dotted style for every React Flow edge on the page. Color
+    // and width are set on the wire itself (see FlowchartWire).
+    .react-flow__edge .react-flow__edge-path {
+      stroke-dasharray: none;
+      stroke-linecap: butt;
+    }
+
     // React Flow ends a wire at a point's outer edge, so each point sits just inside its side and
     // wires meet the outline. Hidden, not display: none, so React Flow can still place wires from
     // them, until a wire is placed or a wire end moved.
