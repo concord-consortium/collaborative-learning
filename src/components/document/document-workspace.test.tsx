@@ -105,9 +105,9 @@ describe("DocumentWorkspaceComponent when the primary document does not open", (
 
     component.handleDocumentOpenTimeout();
 
-    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentOpenFailed: true });
+    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentMessage: "failed" });
     expect(logSpy).toHaveBeenCalledWith(
-      LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.objectContaining({ waitedMs: 10000 })
+      LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.objectContaining({ waitedMs: 30000 })
     );
   });
 
@@ -134,7 +134,7 @@ describe("DocumentWorkspaceComponent when the primary document does not open", (
 });
 
 describe("DocumentWorkspaceComponent blank workspace", () => {
-  const renderWorkspace = (primaryDocumentOpenFailed: boolean) => {
+  const renderWorkspace = (primaryDocumentMessage?: "loading" | "failed") => {
     const stores: any = {
       appMode: "test",
       appConfig: { toolbar: [] },
@@ -143,17 +143,23 @@ describe("DocumentWorkspaceComponent blank workspace", () => {
       groups: { virtualDocumentForGroup: jest.fn() }
     };
     const component: any = new WrappedComponent({ stores });
-    component.state = { primaryDocumentOpenFailed };
+    component.state = { primaryDocumentMessage };
     return component.render();
   };
 
-  // Until the wait is up, a document still on its way must not be announced as missing.
+  // A fast load must not flash a message on its way in.
   it("stays empty while the document may still arrive", () => {
-    expect(JSON.stringify(renderWorkspace(false))).not.toContain("document-open-failure");
+    expect(JSON.stringify(renderWorkspace())).not.toContain("document-open-message");
   });
 
-  it("shows the message once the document is known not to have opened", () => {
-    expect(JSON.stringify(renderWorkspace(true))).toContain("document-open-failure");
+  it("shows the loading message while the student waits", () => {
+    const rendered = JSON.stringify(renderWorkspace("loading"));
+    expect(rendered).toContain("Loading this document");
+    expect(rendered).not.toContain("Something went wrong");
+  });
+
+  it("shows the failure message once the document is known not to have opened", () => {
+    expect(JSON.stringify(renderWorkspace("failed"))).toContain("Something went wrong");
   });
 });
 
@@ -171,19 +177,19 @@ describe("DocumentWorkspaceComponent when a late document arrives", () => {
   it("takes the message down", () => {
     const stores: any = buildLateStores({ key: "doc-1" });
     const component: any = new WrappedComponent({ stores });
-    component.state = { primaryDocumentOpenFailed: true };
+    component.state = { primaryDocumentMessage: "failed" };
     component.setState = jest.fn();
 
     component.componentDidUpdate();
 
-    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentOpenFailed: false });
+    expect(component.setState).toHaveBeenCalledWith({ primaryDocumentMessage: undefined });
   });
 
   // setState in componentDidUpdate re-enters it, so it has to be reached only when something changes.
   it("does not set state when no message is showing", () => {
     const stores: any = buildLateStores({ key: "doc-1" });
     const component: any = new WrappedComponent({ stores });
-    component.state = { primaryDocumentOpenFailed: false };
+    component.state = {};
     component.setState = jest.fn();
 
     component.componentDidUpdate();
@@ -224,15 +230,28 @@ describe("DocumentWorkspaceComponent open timer", () => {
     return { ...view, ref };
   };
 
-  it("shows the message once, at the end of the wait and not before", () => {
+  it("shows the loading message at 3 seconds and not before", () => {
     mountWorkspace();
 
-    act(() => { jest.advanceTimersByTime(9999); });
+    act(() => { jest.advanceTimersByTime(2999); });
+    expect(screen.queryByRole("status")).toBeNull();
+
+    act(() => { jest.advanceTimersByTime(1); });
+    expect(screen.getByRole("status")).toHaveTextContent("Loading this document");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(logSpy).not.toHaveBeenCalled();
+  });
+
+  it("replaces the loading message with the failure message once, at 30 seconds and not before", () => {
+    mountWorkspace();
+
+    act(() => { jest.advanceTimersByTime(29999); });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(logSpy).not.toHaveBeenCalled();
 
     act(() => { jest.advanceTimersByTime(1); });
     expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong loading this document");
+    expect(screen.queryByRole("status")).toBeNull();
     expect(logSpy).toHaveBeenCalledTimes(1);
     expect(logSpy).toHaveBeenCalledWith(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, expect.anything());
   });
@@ -246,8 +265,9 @@ describe("DocumentWorkspaceComponent open timer", () => {
     ref.current.componentDidUpdate();
     // The document going away again must not revive a timer that was already cancelled.
     getDocument.mockReturnValue(undefined);
-    act(() => { jest.advanceTimersByTime(10000); });
+    act(() => { jest.advanceTimersByTime(30000); });
 
+    expect(screen.queryByRole("status")).toBeNull();
     expect(logSpy).not.toHaveBeenCalled();
   });
 
@@ -255,7 +275,7 @@ describe("DocumentWorkspaceComponent open timer", () => {
     const { unmount } = mountWorkspace();
 
     unmount();
-    act(() => { jest.advanceTimersByTime(10000); });
+    act(() => { jest.advanceTimersByTime(30000); });
 
     expect(logSpy).not.toHaveBeenCalled();
   });

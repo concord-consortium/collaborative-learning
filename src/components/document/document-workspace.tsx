@@ -29,16 +29,18 @@ import "./document-workspace.scss";
 // single switch, which is the realistic case; the bound is what stops a run of switches from spinning.
 const kGroupDocumentOpenAttempts = 2;
 
-// How long a student waits before being told their document did not open. Long enough that a slow
-// school network usually wins the race, short enough that nobody settles into a workspace that will
-// never hold their work. A document that arrives after this replaces the message.
-const kDocumentOpenTimeoutMs = 10 * 1000;
+// Set from the "Building workspace" waits in the loading logs: about 1 load in 7 takes longer than
+// 3 s, and about 1 in 900 takes longer than 30 s and still finishes. A hung open never finishes, so
+// the longer wait catches it just as surely while rarely telling a slow load it has failed. A
+// document that arrives at any point replaces whichever message is up.
+const kDocumentLoadingMessageMs = 3 * 1000;
+const kDocumentOpenTimeoutMs = 30 * 1000;
 
 interface IProps extends IBaseProps {
 }
 
 interface IState {
-  primaryDocumentOpenFailed: boolean;
+  primaryDocumentMessage?: "loading" | "failed";
 }
 
 
@@ -50,6 +52,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private primaryDocumentLoaded = false;
   private groupChangeDisposer?: IReactionDisposer;
   private unmounted = false;
+  private loadingMessageTimeout?: number;
   private openTimeout?: number;
   // Which open is in flight, so a timeout can say which one stalled. A saved key is read off the
   // workspace instead, since nothing here opens it.
@@ -57,7 +60,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
 
   constructor(props: IProps) {
     super(props);
-    this.state = { primaryDocumentOpenFailed: false };
+    this.state = {};
 
     showLoadingMessage(`Building ${translate("workspace")}`);
     this.imageDragDrop = new ImageDragDrop({
@@ -66,6 +69,8 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   }
 
   public componentDidMount() {
+    this.loadingMessageTimeout =
+      window.setTimeout(this.handleDocumentLoadingMessageTimeout, kDocumentLoadingMessageMs);
     this.openTimeout = window.setTimeout(this.handleDocumentOpenTimeout, kDocumentOpenTimeoutMs);
     this.guaranteeInitialDocuments();
 
@@ -109,7 +114,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
 
   public componentWillUnmount() {
     this.unmounted = true;
-    this.clearOpenTimeout();
+    this.clearOpenTimeouts();
     this.groupChangeDisposer?.();
   }
 
@@ -121,11 +126,10 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
       const primaryDocument = this.getPrimaryDocument(problemWorkspace.primaryDocumentKey);
       if (primaryDocument) {
         this.primaryDocumentLoaded = true;
-        this.clearOpenTimeout();
-        // The document arrived after the student was told it had not. Nothing else takes the message
-        // down, and it would otherwise sit on top of working content.
-        if (this.state.primaryDocumentOpenFailed) {
-          this.setState({ primaryDocumentOpenFailed: false });
+        this.clearOpenTimeouts();
+        // Nothing else takes a message down, and it would otherwise sit on top of working content.
+        if (this.state.primaryDocumentMessage) {
+          this.setState({ primaryDocumentMessage: undefined });
         }
         const sections = this.stores.problem.sections;
         // Take into account that teachers have extra "curriculum documents" in the TeacherGuide tab
@@ -156,8 +160,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     // message takes itself down as soon as the document arrives.
     if (!primaryDocument || DEBUG_OPEN_FAILURE) {
       return this.renderDocument("single-workspace", "primary",
-        this.state.primaryDocumentOpenFailed || DEBUG_OPEN_FAILURE
-          ? this.renderOpenFailureMessage() : undefined);
+        this.renderPrimaryDocumentMessage(DEBUG_OPEN_FAILURE ? "failed" : this.state.primaryDocumentMessage));
     }
 
     const CompareDocument = groupVirtualDocument
@@ -212,12 +215,19 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     }
   }
 
-  private clearOpenTimeout() {
-    if (this.openTimeout !== undefined) {
-      window.clearTimeout(this.openTimeout);
-      this.openTimeout = undefined;
-    }
+  private clearOpenTimeouts() {
+    window.clearTimeout(this.loadingMessageTimeout);
+    window.clearTimeout(this.openTimeout);
+    this.loadingMessageTimeout = undefined;
+    this.openTimeout = undefined;
   }
+
+  private handleDocumentLoadingMessageTimeout = () => {
+    this.loadingMessageTimeout = undefined;
+    const { persistentUI: { problemWorkspace } } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+    this.setState({ primaryDocumentMessage: "loading" });
+  };
 
   // The promise the primary document is awaited on has no reject path and no timeout, so a listener
   // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
@@ -227,7 +237,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     const { persistentUI: { problemWorkspace }, user } = this.stores;
     if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
 
-    this.setState({ primaryDocumentOpenFailed: true });
+    this.setState({ primaryDocumentMessage: "failed" });
     // The log message already carries the student, their class, the problem and any disconnect
     // counts, so only what is particular to this failure is worth naming.
     const openPath = problemWorkspace.primaryDocumentKey ? "saved" : this.primaryOpenPath;
@@ -359,14 +369,24 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
     );
   }
 
-  // Wording settled with the product owner, so it is not to be reworded in passing. It names the two
-  // ways back in, because the alternative is a student who assumes the blank workspace is the lesson.
-  private renderOpenFailureMessage() {
-    return (
-      <div className="document-open-failure" role="alert">
-        <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
-      </div>
-    );
+  // The failure wording was settled with the product owner, so it is not to be reworded in passing. It
+  // names the two ways back in, because the alternative is a student who assumes the blank workspace is
+  // the lesson.
+  private renderPrimaryDocumentMessage(message?: "loading" | "failed") {
+    if (message === "loading") {
+      return (
+        <div className="document-open-message loading" role="status">
+          <p>Loading this document…</p>
+        </div>
+      );
+    }
+    if (message === "failed") {
+      return (
+        <div className="document-open-message failed" role="alert">
+          <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
+        </div>
+      );
+    }
   }
 
   private renderComparisonPlaceholder() {
