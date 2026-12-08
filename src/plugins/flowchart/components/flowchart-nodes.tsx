@@ -21,7 +21,6 @@ export interface IFlowchartLabelEditor {
   onCancel: () => void;
 }
 
-// A shape node's React Flow data.
 export interface IFlowchartNodeData extends ISize {
   text: string;
   editor?: IFlowchartLabelEditor;

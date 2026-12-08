@@ -399,8 +399,11 @@ describe("FlowchartToolComponent", () => {
     it("can't be edited in a read-only copy", () => {
       content.setSelectedIds([rectId]);
       const { canvas, shape, textBox: box } = renderForEditing({ readOnly: true });
+      // Starting an edit selects the shape first, so this catches either way of starting one.
+      const setSelectedIds = jest.spyOn(content, "setSelectedIds");
       act(() => { fireEvent.doubleClick(shape(rectId)); });
       keyDown(canvas(), "Enter");
+      expect(setSelectedIds).not.toHaveBeenCalled();
       expect(box()).toBeNull();
     });
   });

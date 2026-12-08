@@ -75,10 +75,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const startLabelEdit = useCallback((id: string) => {
     const node = content.getNode(id);
     // A double-click in the text box (to select a word) shouldn't start the edit over.
-    if (readOnly || !node || labelEditRef.current?.id === id) return;
+    if (!node || labelEditRef.current?.id === id) return;
     content.setSelectedIds([id]);
     updateLabelEdit({ id, startText: node.text, text: node.text });
-  }, [content, readOnly, updateLabelEdit]);
+  }, [content, updateLabelEdit]);
 
   const saveLabelEdit = useCallback(() => {
     const edit = labelEditRef.current;
