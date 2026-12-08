@@ -316,6 +316,9 @@
           "link-tile"
         ]
       },
+      "flowchart": {
+        "tools": ["rectangle", "diamond", "delete"]
+      },
       "timeline": {
         "tools": [
           ["data-set-view", "Table"],

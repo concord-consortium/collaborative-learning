@@ -1,0 +1,354 @@
+import { act, fireEvent, render } from "@testing-library/react";
+import { Provider } from "mobx-react";
+import React from "react";
+import { ITileProps } from "../../../components/tiles/tile-component";
+import { specStores } from "../../../models/stores/spec-stores";
+import { TileModel } from "../../../models/tiles/tile-model";
+import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
+import { FlowchartToolComponent } from "./flowchart-tile";
+
+// Registers the Flowchart type, so TileModel.create accepts Flowchart content.
+import "../flowchart-registration";
+
+// React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
+// DOMMatrixReadOnly. jsdom has no DOMMatrixReadOnly, and this ResizeObserver reports as soon as
+// it observes, so shapes are measured right away. Both stay for the whole file.
+(window as any).DOMMatrixReadOnly = class { m22 = 1; };
+(window as any).ResizeObserver = class {
+  constructor(private report: (entries: { target: Element }[]) => void) {}
+  observe(target: Element) { this.report([{ target }]); }
+  unobserve() { /* nothing to stop */ }
+  disconnect() { /* nothing to stop */ }
+};
+
+/**
+ * jsdom has no layout, so give the canvas a 400 by 300 size and each shape 120 by 60. React Flow
+ * reads sizes from offsetWidth/offsetHeight and the canvas's place on the page from
+ * getBoundingClientRect. The afterEach below removes the mocks.
+ */
+function mockLayout() {
+  const isShape = (el: HTMLElement) => el.classList.contains("react-flow__node");
+  jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
+  jest.spyOn(HTMLElement.prototype, "offsetWidth", "get")
+    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 120 : 400; });
+  jest.spyOn(HTMLElement.prototype, "offsetHeight", "get")
+    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 60 : 300; });
+}
+
+// The tile toolbar reads the app's stores.
+const stores = specStores();
+
+const tileProps = {
+  tileElt: null, context: "", docId: "", documentContent: null, isUserResizable: true,
+  onResizeRow: jest.fn(), onSetCanAcceptDrop: jest.fn(), onRequestRowHeight: jest.fn(),
+  onRegisterTileApi: jest.fn(), onUnregisterTileApi: jest.fn()
+};
+
+// Mouse events as a browser sends them. Separate act() calls let React Flow re-render between
+// events, as it would in a browser.
+const press = (el: Element, x = 0, y = 0, init: object = {}) =>
+  act(() => { fireEvent.mouseDown(el, { button: 0, view: window, clientX: x, clientY: y, ...init }); });
+const move = (el: Element | Window, x: number, y: number, init: object = {}) =>
+  act(() => { fireEvent.mouseMove(el, { view: window, clientX: x, clientY: y, ...init }); });
+const release = (el: Element | Window, x = 0, y = 0, init: object = {}) =>
+  act(() => { fireEvent.mouseUp(el, { button: 0, view: window, clientX: x, clientY: y, ...init }); });
+const click = (el: Element, init: object = {}) => {
+  press(el, 0, 0, init);
+  release(el, 0, 0, init);
+  act(() => { fireEvent.click(el, init); });
+};
+
+// A keydown on the given element, returned so a test can check whether its default was cancelled.
+const keyDown = (el: Element, key: string, init: object = {}) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  act(() => { el.dispatchEvent(event); });
+  return event;
+};
+
+// React Flow tracks the modifier keys from keydown/keyup on the document.
+const flagFor = (key: string) => key === "Shift" ? "shiftKey" : key === "Meta" ? "metaKey" : "ctrlKey";
+const withKey = (key: string, fn: () => void) => {
+  act(() => { fireEvent.keyDown(document, { key, [flagFor(key)]: true }); });
+  fn();
+  act(() => { fireEvent.keyUp(document, { key }); });
+};
+
+describe("FlowchartToolComponent", () => {
+  let content: FlowchartContentModelType;
+  let model: ReturnType<typeof TileModel.create>;
+  let rectId: string;
+  let diamondId: string;
+
+  beforeEach(() => {
+    content = defaultFlowchartContent();
+    rectId = content.addNode("rectangle", { x: 10, y: 20 }).id;
+    diamondId = content.addNode("diamond", { x: 200, y: 20 }).id;
+    model = TileModel.create({ content });
+  });
+  // Removes the layout mocks and method spies, even when a test fails.
+  afterEach(() => jest.restoreAllMocks());
+
+  const renderTile = (props: Partial<ITileProps> = {}) => {
+    const result = render(
+      <Provider stores={stores}>
+        <FlowchartToolComponent {...tileProps} model={model} {...props} />
+      </Provider>
+    );
+    const { container } = result;
+    return {
+      ...result,
+      shape: (id: string) => container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement,
+      shapeCount: () => container.querySelectorAll(".react-flow__node").length,
+      pane: () => container.querySelector(".react-flow__pane")!,
+      canvas: () => container.querySelector(".flowchart-canvas")!
+    };
+  };
+
+  describe("showing the model", () => {
+    it("draws each saved shape with its type, at its saved position", () => {
+      const { shape, shapeCount } = renderTile();
+      expect(shapeCount()).toBe(2);
+      expect(shape(rectId)).toHaveClass("react-flow__node-rectangle");
+      expect(shape(diamondId)).toHaveClass("react-flow__node-diamond");
+      expect(shape(diamondId).style.transform).toBe("translate(200px,20px)");
+    });
+
+    it("follows shapes being added, moved and deleted in the model", () => {
+      const { shape, shapeCount } = renderTile();
+      act(() => { content.addNode("diamond"); });
+      expect(shapeCount()).toBe(3);
+      act(() => { content.moveNodes([{ id: rectId, x: 50, y: 60 }]); });
+      expect(shape(rectId).style.transform).toBe("translate(50px,60px)");
+      act(() => { content.deleteNodes(content.nodeList.map(n => n.id)); });
+      expect(shapeCount()).toBe(0);
+    });
+
+    it("shows the selection border on the shapes selected in the model", () => {
+      const { shape, getAllByTestId } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      expect(getAllByTestId("flowchart-selection-box")).toHaveLength(1);
+      expect(shape(diamondId)).toHaveClass("selected");
+      expect(shape(rectId)).not.toHaveClass("selected");
+    });
+  });
+
+  describe("selecting", () => {
+    it("selects a clicked shape, replacing the selection", () => {
+      const { shape } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      click(shape(rectId));
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it("clears the selection when the empty canvas is pressed", () => {
+      const { pane } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      expect(content.hasSelection).toBe(true);
+      press(pane());
+      release(pane());
+      expect(content.hasSelection).toBe(false);
+    });
+
+    it.each(["Shift", "Meta", "Control"])("adds a %s-clicked shape to the selection", key => {
+      const { shape } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      withKey(key, () => click(shape(diamondId), { [flagFor(key)]: true }));
+      expect(content.selectedIds).toEqual(new Set([rectId, diamondId]));
+    });
+
+    it("takes a Shift-clicked selected shape out of the selection", () => {
+      const { shape } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      withKey("Shift", () => click(shape(rectId), { shiftKey: true }));
+      expect(content.selectedIds).toEqual(new Set([diamondId]));
+    });
+
+    it("selects the shapes a box dragged on the empty canvas covers, replacing the selection", () => {
+      mockLayout();
+      const { pane } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      press(pane(), 0, 0);
+      move(pane(), 150, 100);
+      release(pane(), 150, 100);
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it("selects a shape the box only partly covers", () => {
+      mockLayout();
+      const { pane } = renderTile();
+      press(pane(), 0, 0);
+      move(pane(), 60, 40);
+      release(pane(), 60, 40);
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it("makes this the one selected tile on a modifier-click, so its toolbar stays up", async () => {
+      // Tile selection is debounced by 50ms (see userSelectTile), and the stores are shared with
+      // earlier tests, so let any earlier selection finish first.
+      await act(() => new Promise(resolve => setTimeout(resolve, 60)));
+      const { shape } = renderTile();
+      stores.ui.setSelectedTileId("another-tile");
+      withKey("Shift", () => click(shape(rectId), { shiftKey: true }));
+      expect(stores.ui.selectedTileIds).toEqual([model.id]);
+    });
+  });
+
+  describe("dragging", () => {
+    // After a drag, d3-drag (which React Flow drags with) swallows the next click until a
+    // zero-delay timer runs, so let it run before the next test clicks anything.
+    afterEach(() => act(() => new Promise(resolve => setTimeout(resolve, 0))));
+
+    it("moves the selected shapes together, saving them in one moveNodes call when the drag ends",
+    () => {
+      const { shape } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      const spy = jest.spyOn(content, "moveNodes");
+
+      press(shape(rectId), 20, 30);
+      move(window, 40, 50);
+      move(window, 60, 80);
+      // The shapes follow the pointer, but nothing reaches the model until the drag ends.
+      expect(spy).not.toHaveBeenCalled();
+      expect(shape(rectId).style.transform).not.toBe("translate(10px,20px)");
+
+      release(window, 60, 80);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const rect = content.getNode(rectId)!;
+      const diamond = content.getNode(diamondId)!;
+      expect(rect.x).not.toBe(10);
+      // Both moved by the same amount, and are drawn where the model now has them.
+      expect([rect.x - 10, rect.y - 20]).toEqual([diamond.x - 200, diamond.y - 20]);
+      expect(shape(rectId).style.transform).toBe(`translate(${rect.x}px,${rect.y}px)`);
+
+      // The drag is over, so the shape follows the model again (as on undo).
+      act(() => { content.moveNodes([{ id: rectId, x: 300, y: 200 }]); });
+      expect(shape(rectId).style.transform).toBe("translate(300px,200px)");
+    });
+
+    it("doesn't save a move when a shape is clicked without moving", () => {
+      const { shape } = renderTile();
+      const spy = jest.spyOn(content, "moveNodes");
+      press(shape(rectId), 20, 30);
+      release(shape(rectId), 20, 30);
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("delete keys", () => {
+    it.each(["Delete", "Backspace"])("%s on the canvas deletes the selected shapes", key => {
+      const { canvas } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      const event = keyDown(canvas(), key);
+      expect(content.nodeList.map(n => n.id)).toEqual([diamondId]);
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+    it("do nothing, and leave the key's default action alone, when nothing is selected", () => {
+      const { canvas } = renderTile();
+      const event = keyDown(canvas(), "Backspace");
+      expect(content.nodes.size).toBe(2);
+      expect(event.defaultPrevented).toBe(false);
+    });
+
+    it("are ignored outside the canvas and on the controls inside it", () => {
+      const { container } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      keyDown(container.querySelector(".title-area")!, "Backspace");
+      keyDown(container.querySelector(".react-flow__controls-zoomin")!, "Delete");
+      expect(content.nodes.size).toBe(2);
+    });
+  });
+
+  describe("read-only copy", () => {
+    it("hides the selection and can't change the shapes or the selection", () => {
+      content.setSelectedIds([rectId]);
+      const { shape, pane, canvas, queryByTestId } = renderTile({ readOnly: true });
+      expect(queryByTestId("flowchart-selection-box")).toBeNull();
+      expect(shape(rectId)).not.toHaveClass("selectable");
+      // React Flow marks a draggable shape with its "nopan" class.
+      expect(shape(rectId)).not.toHaveClass("nopan");
+
+      click(pane());
+      keyDown(canvas(), "Delete");
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(content.nodes.size).toBe(2);
+    });
+
+    it("leaves the default action of the multi-selection keys alone", () => {
+      renderTile({ readOnly: true });
+      const event = keyDown(document.body, "Shift", { shiftKey: true });
+      expect(event.defaultPrevented).toBe(false);
+      fireEvent.keyUp(document.body, { key: "Shift" });
+    });
+  });
+
+  it("leaves the default action of Space and Backspace alone elsewhere on the page", () => {
+    renderTile();
+    expect(keyDown(document.body, " ", { code: "Space" }).defaultPrevented).toBe(false);
+    expect(keyDown(document.body, "Backspace").defaultPrevented).toBe(false);
+  });
+
+  describe("view", () => {
+    beforeEach(() => mockLayout());
+
+    // The view's pan and zoom, from the viewport's transform: [x, y, zoom].
+    const viewOf = (container: HTMLElement) => {
+      const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
+      return transform.match(/-?[\d.]+/g)!.map(Number);
+    };
+
+    it("has zoom and fit-view controls, also in a read-only copy", () => {
+      const { container } = renderTile({ readOnly: true });
+      ["zoomin", "zoomout", "fitview"].forEach(control =>
+        expect(container.querySelector(`.react-flow__controls-${control}`)).toBeInTheDocument());
+    });
+
+    it("starts at the top left at full size when every shape is in view", () => {
+      const { container } = renderTile();
+      expect(viewOf(container)).toEqual([0, 0, 1]);
+    });
+
+    it("fits the view on load when a shape would start out of view", () => {
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      const { container } = renderTile();
+      const [, , zoom] = viewOf(container);
+      expect(zoom).toBeLessThan(1);
+    });
+
+    it("doesn't zoom in past full size when it fits the view on load", () => {
+      // One small shape just past the right edge, so fitting it would otherwise zoom in.
+      act(() => {
+        content.deleteNodes([rectId]);
+        content.moveNodes([{ id: diamondId, x: 350, y: 20 }]);
+      });
+      const { container } = renderTile();
+      const [x, , zoom] = viewOf(container);
+      expect(zoom).toBe(1);
+      expect(x).toBeLessThan(0);
+    });
+
+    it("fits the view only on load, not when a shape is moved out of view later", () => {
+      const { container } = renderTile();
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      expect(viewOf(container)).toEqual([0, 0, 1]);
+    });
+
+    it("doesn't zoom in past full size when the fit-view button is clicked", () => {
+      act(() => { content.deleteNodes([rectId]); });
+      const { container } = renderTile();
+      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
+      const [, , zoom] = viewOf(container);
+      expect(zoom).toBe(1);
+    });
+
+    it("fits shapes spread far apart when the fit-view button is clicked", () => {
+      const { container } = renderTile();
+      // Over 1500px apart, which needs a zoom well below React Flow's default minimum of 0.5.
+      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
+      const [, , zoom] = viewOf(container);
+      expect(zoom).toBeLessThan(0.5);
+    });
+  });
+});
