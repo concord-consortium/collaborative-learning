@@ -128,6 +128,25 @@ describe("Flowchart shape nodes", () => {
       }
     });
 
+    it("keeps a composing Escape from the tile's focus trap but leaves it to the input method", () => {
+      const trap = jest.fn();
+      document.addEventListener("keydown", trap, true);
+      try {
+        const { ed, getByTestId } = renderEditor();
+        const textBox = getByTestId("flowchart-label-editor");
+        const composing = [{ key: "Escape", isComposing: true }, { key: "Escape", keyCode: 229 }];
+        composing.forEach(init => {
+          // fireEvent returns false only when the default action was prevented.
+          expect(fireEvent.keyDown(textBox, init)).toBe(true);
+        });
+        expect(trap).not.toHaveBeenCalled();
+        expect(ed.onCancel).not.toHaveBeenCalled();
+        expect(ed.onSave).not.toHaveBeenCalled();
+      } finally {
+        document.removeEventListener("keydown", trap, true);
+      }
+    });
+
     it("has an accessible name, and is as tall as its lines, centered in the label's box", () => {
       const { getByRole } = render(<DiamondNode {...nodeProps({
         type: "diamond", data: { width: 200, height: 160, text: "One\nTwo", editor: editor() }

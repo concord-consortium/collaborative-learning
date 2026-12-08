@@ -118,11 +118,13 @@ function LabelEditor({ shape, width, height, text: startText, editor }: ILabelEd
 
   // Escape cancels the edit. It's caught on the window, before the tile's focus trap (which
   // listens on the document) can take it to leave the tile, which would save the edit instead.
+  // While an input method is composing, Escape is kept from the trap but left to the input method.
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.target !== textAreaRef.current || isComposing(e)) return;
-      e.preventDefault();
+      if (e.key !== "Escape" || e.target !== textAreaRef.current) return;
       e.stopPropagation();
+      if (isComposing(e)) return;
+      e.preventDefault();
       endEdit(textAreaRef.current, onCancel);
     };
     window.addEventListener("keydown", handleEscape, true);
