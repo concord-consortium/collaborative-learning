@@ -24,7 +24,9 @@ export const FlowchartWireModel = types
     fromPoint: PointType,
     toNode: types.string,
     toPoint: PointType,
-    arrows: types.optional(types.enumeration<FlowchartArrows>("FlowchartArrows", [...kFlowchartArrows]), "none")
+    arrows: types.optional(types.enumeration<FlowchartArrows>("FlowchartArrows", [...kFlowchartArrows]), "none"),
+    // Drawn at the wire's midpoint. Empty means no label.
+    text: ""
   })
   .actions(self => ({
     setEnds(from: IWireEnd, to: IWireEnd) {
@@ -32,6 +34,9 @@ export const FlowchartWireModel = types
       self.fromPoint = from.point;
       self.toNode = to.node;
       self.toPoint = to.point;
+    },
+    setLabel(text: string) {
+      self.text = text;
     }
   }));
 
@@ -172,6 +177,9 @@ export const FlowchartContentModel = TileContentModel
     },
     setWireEnds(id: string, from: IWireEnd, to: IWireEnd) {
       self.getWire(id)?.setEnds(from, to);
+    },
+    setWireLabel(id: string, text: string) {
+      self.getWire(id)?.setLabel(text);
     },
     deleteWires(ids: Iterable<string>) {
       Array.from(ids).forEach(id => {

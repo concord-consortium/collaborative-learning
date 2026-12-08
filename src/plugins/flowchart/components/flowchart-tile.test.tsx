@@ -459,6 +459,18 @@ describe("FlowchartToolComponent", () => {
       expect(startArrowPath.getAttribute("marker-end")).not.toMatch(hasArrowhead);
     });
 
+    it("draws a wire's label, and nothing for a wire without one", () => {
+      mockLayout();
+      const labeled = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none");
+      content.setWireLabel(labeled.id, "yes");
+      const { container } = renderTile();
+      const labels = () => Array.from(container.querySelectorAll(".flowchart-wire-label")).map(l => l.textContent);
+      expect(labels()).toEqual(["yes"]);
+      act(() => { content.setWireLabel(labeled.id, ""); });
+      expect(labels()).toEqual([]);
+    });
+
     it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
       const { container, canvas } = renderTile();
       useTool("end");

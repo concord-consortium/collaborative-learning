@@ -86,6 +86,14 @@
       }
     }
 
+    // Placed by FlowchartWire. Line breaks in the label are kept.
+    .flowchart-wire-label {
+      position: absolute;
+      white-space: pre;
+      text-align: center;
+      color: #000000;
+    }
+
     .flowchart-node {
       position: relative;
 

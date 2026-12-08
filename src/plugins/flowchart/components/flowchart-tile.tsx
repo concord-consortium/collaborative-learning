@@ -17,7 +17,7 @@ import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle } from "./flowchart-nodes";
-import { kFlowchartEdgeTypes } from "./flowchart-wire";
+import { IFlowchartWireData, kFlowchartEdgeTypes } from "./flowchart-wire";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
@@ -135,7 +135,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     };
   });
 
-  const edges: Edge[] = content.wireList.map(wire => ({
+  const edges: Edge<IFlowchartWireData>[] = content.wireList.map(wire => ({
     id: wire.id,
     type: "wire",
     source: wire.fromNode,
@@ -145,6 +145,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     markerStart: wire.arrows === "start" || wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
+    data: { text: wire.text },
     selected: !readOnly && content.isSelected(wire.id)
   }));
 
