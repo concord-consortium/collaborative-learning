@@ -31,12 +31,8 @@
       display: none;
     }
 
-    .react-flow__attribution a {
-      color: #e7e7e7;
-    }
-
-    // Undoes the Diagram tile package's dotted style for every React Flow edge on the page. Color
-    // and width are set on the wire itself (see FlowchartWire).
+    // Undoes the Diagram tile package's dotted style. Color and width are set on the wire itself
+    // (see FlowchartWire).
     .react-flow__edge .react-flow__edge-path {
       stroke-dasharray: none;
       stroke-linecap: butt;
