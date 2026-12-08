@@ -5,7 +5,7 @@ import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { uniqueId } from "../../../utilities/js-utils";
 import {
-  FlowchartShape, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
+  FlowchartShape, ISize, kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin,
   kFlowchartNewNodeSpots, kFlowchartShapes, kFlowchartTileType
 } from "../flowchart-types";
 
@@ -16,7 +16,8 @@ export const FlowchartNodeModel = types
     x: 0,
     y: 0,
     width: 0,
-    height: 0
+    height: 0,
+    text: ""
   })
   .preProcessSnapshot(snapshot => {
     // Raise a missing or too-small size to the shape's minimum. An unknown shape is left for
@@ -33,6 +34,12 @@ export const FlowchartNodeModel = types
     setPosition(x: number, y: number) {
       self.x = x;
       self.y = y;
+    },
+    /** Sets the label and the size that fits it (see layoutLabel), in one action so a label edit is one undo step. */
+    setLabel(text: string, { width, height }: ISize) {
+      self.text = text;
+      self.width = width;
+      self.height = height;
     }
   }));
 
@@ -114,6 +121,9 @@ export const FlowchartContentModel = TileContentModel
     /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {
       moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
+    },
+    setNodeLabel(id: string, text: string, size: ISize) {
+      self.getNode(id)?.setLabel(text, size);
     },
     deleteNodes(ids: Iterable<string>) {
       // Copied first, in case ids is the selection itself, which changes as shapes are deleted.

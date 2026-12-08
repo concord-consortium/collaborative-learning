@@ -1,5 +1,5 @@
 import { observer } from "mobx-react";
-import React, { useCallback, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Controls, Node, NodeChange, NodeDragHandler, ReactFlow, SelectionMode, XYPosition
 } from "reactflow";
@@ -9,6 +9,7 @@ import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
 import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
+import { layoutLabel, normalizeLabel } from "../flowchart-label";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
@@ -24,6 +25,9 @@ const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
+
+/** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
+interface ILabelEdit { id: string; startText: string; text: string; }
 
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
   const content = model.content;
@@ -41,35 +45,107 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const [dragPositions, setDragPositions] = useState<Record<string, XYPosition>>({});
   // Whether there were shapes when the tile first rendered (see FlowchartFitViewOnLoad).
   const [hadShapesOnLoad] = useState(() => content.nodes.size > 0);
+  const canvasRef = useRef<HTMLDivElement>(null);
 
-  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => ({
-    id: node.id,
-    type: node.shape,
-    position: dragPositions[node.id] ?? { x: node.x, y: node.y },
-    data: { width: node.width, height: node.height },
-    // Selection lives on the shared content, so a read-only copy of the same document would
-    // otherwise show it too.
-    selected: !readOnly && content.isSelected(node.id)
-  }));
+  // The label being edited. The shape is sized to it on screen, and the model only changes when the
+  // edit is saved. Handlers read the ref, since the text box can lose focus in the same tick as a
+  // state change.
+  const labelEditRef = useRef<ILabelEdit | null>(null);
+  const [labelEdit, setLabelEdit] = useState<ILabelEdit | null>(null);
+  const updateLabelEdit = useCallback((next: ILabelEdit | null) => {
+    labelEditRef.current = next;
+    setLabelEdit(next);
+  }, []);
+
+  const startLabelEdit = useCallback((id: string) => {
+    const node = content.getNode(id);
+    // A double-click in the text box (to select a word) shouldn't start the edit over.
+    if (!node || labelEditRef.current?.id === id) return;
+    content.setSelectedIds([id]);
+    updateLabelEdit({ id, startText: node.text, text: node.text });
+  }, [content, updateLabelEdit]);
+
+  const saveLabelEdit = useCallback(() => {
+    const edit = labelEditRef.current;
+    if (!edit) return;
+    updateLabelEdit(null);
+    const node = content.getNode(edit.id);
+    const text = normalizeLabel(edit.text);
+    // Comparing with the text the edit started with, not the label now, means an edit that
+    // changed nothing never writes over a change another user made meanwhile.
+    if (node && text !== normalizeLabel(edit.startText)) {
+      content.setNodeLabel(edit.id, text, layoutLabel(node.shape, text).size);
+    }
+  }, [content, updateLabelEdit]);
+
+  const changeLabelEdit = useCallback((text: string) => {
+    const edit = labelEditRef.current;
+    if (edit) updateLabelEdit({ ...edit, text });
+  }, [updateLabelEdit]);
+
+  const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
+
+  // Undo or another user can remove the shape being edited. The edit ends, and focus goes back to
+  // the canvas unless it has already moved somewhere else.
+  const editedNode = labelEdit && !readOnly ? content.getNode(labelEdit.id) : undefined;
+  useEffect(() => {
+    if (labelEdit && !editedNode) {
+      updateLabelEdit(null);
+      const focused = document.activeElement;
+      if (focused === document.body || focused?.closest(".flowchart-label-editor")) {
+        canvasRef.current?.focus();
+      }
+    }
+  }, [editedNode, labelEdit, updateLabelEdit]);
+
+  const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
+    const editing = labelEdit && node === editedNode;
+    const size = editing ? layoutLabel(node.shape, labelEdit.text).size : node;
+    return {
+      id: node.id,
+      type: node.shape,
+      position: dragPositions[node.id] ?? { x: node.x, y: node.y },
+      data: {
+        width: size.width,
+        height: size.height,
+        text: node.text,
+        editor: editing
+          ? { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit }
+          : undefined
+      },
+      // Selection lives on the shared content, so a read-only copy of the same document would
+      // otherwise show it too.
+      selected: !readOnly && content.isSelected(node.id)
+    };
+  });
 
   // React Flow stops presses from reaching anything above a shape, so this listens in the capture
   // phase. Any press in the tile makes it the one selected tile. The tile handles its own
   // selection (see flowchart-registration), so a modifier-press on a shape doesn't also toggle
   // the tile out of the selection and hide its toolbar.
-  const handlePressCapture = useCallback(() => {
+  const handlePressCapture = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     userSelectTile(ui, model, { append: false, readOnly, container: containerContext.model });
-  }, [containerContext.model, model, readOnly, ui]);
+    // A press anywhere else in the tile saves the edit. Blur alone misses presses React Flow cancels.
+    if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
+  }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
   // Delete and Backspace delete the selected shapes, the same as the toolbar's Delete button.
-  // The keys are handled on the canvas, which takes focus when a shape or the canvas is clicked,
-  // so typing Backspace in the tile's title never reaches this.
+  // Enter edits the label of the selected shape, when there is just one. The keys are handled on
+  // the canvas, which takes focus when a shape or the canvas is clicked, so typing in the tile's
+  // title never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Only when the canvas itself has focus, not a zoom button or link inside it.
-    if (e.target !== e.currentTarget) return;
-    if (readOnly || !content.hasSelection || (e.key !== "Delete" && e.key !== "Backspace")) return;
-    e.preventDefault();
-    content.deleteSelection();
-  }, [content, readOnly]);
+    if (e.target !== e.currentTarget || readOnly) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
+      e.preventDefault();
+      content.deleteSelection();
+    } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)
+        && content.selectedIds.size === 1) {
+      e.preventDefault();
+      const [id] = content.selectedIds;
+      startLabelEdit(id);
+    }
+  }, [content, readOnly, startLabelEdit]);
 
   const handleNodesChange = useCallback((changes: NodeChange[]) => {
     const selected = new Set(content.selectedIds);
@@ -110,13 +186,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
         <BasicEditableTileTitle />
         <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-        <div className="flowchart-canvas" tabIndex={-1} onKeyDown={handleKeyDown}>
+        <div className="flowchart-canvas" ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown}>
           <ReactFlow
             id={flowId}
             nodes={nodes}
             nodeTypes={kFlowchartNodeTypes}
             onNodesChange={readOnly ? undefined : handleNodesChange}
             onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
+            onNodeDoubleClick={readOnly ? undefined : (e, node) => startLabelEdit(node.id)}
             defaultViewport={kDefaultViewport}
             minZoom={kMinZoom}
             nodesDraggable={!readOnly}

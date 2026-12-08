@@ -217,6 +217,32 @@ describe("FlowchartContent", () => {
     });
   });
 
+  describe("labels", () => {
+    it("gives a new shape an empty label", () => {
+      const content = FlowchartContentModel.create();
+      expect(content.addNode("rectangle").text).toBe("");
+    });
+
+    it("loads a shape saved before shapes had labels with an empty label", () => {
+      const content = FlowchartContentModel.create({
+        nodes: { a: { id: "a", shape: "rectangle", x: 0, y: 0, width: 120, height: 60 } }
+      });
+      expect(content.getNode("a")!.text).toBe("");
+    });
+
+    it("sets a shape's label and size together", () => {
+      const content = FlowchartContentModel.create();
+      const rect = content.addNode("rectangle");
+      content.setNodeLabel(rect.id, "A long label", { width: 200, height: 70 });
+      expect(rect).toMatchObject({ text: "A long label", width: 200, height: 70 });
+    });
+
+    it("ignores an unknown id", () => {
+      const content = FlowchartContentModel.create();
+      expect(() => content.setNodeLabel("missing", "x", { width: 200, height: 70 })).not.toThrow();
+    });
+  });
+
   it("saves and reloads its shapes", () => {
     const content = FlowchartContentModel.create();
     const rect = content.addNode("rectangle", { x: 10, y: 20 });
