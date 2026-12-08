@@ -1,6 +1,8 @@
 import { observer } from "mobx-react";
 import React, { useCallback, useId, useState } from "react";
-import { Controls, Node, NodeChange, NodeDragHandler, ReactFlow, XYPosition } from "reactflow";
+import {
+  Controls, Node, NodeChange, NodeDragHandler, ReactFlow, SelectionMode, XYPosition
+} from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../../components/tiles/tile-component";
@@ -104,49 +106,50 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
 
   return (
     <FlowchartContentModelContext.Provider value={content}>
-    <div className="tile-content flowchart-tool"
-        onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
-      <BasicEditableTileTitle />
-      <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-      <div className="flowchart-canvas" tabIndex={-1} onKeyDown={handleKeyDown}>
-        <ReactFlow
-          id={flowId}
-          nodes={nodes}
-          nodeTypes={kFlowchartNodeTypes}
-          onNodesChange={readOnly ? undefined : handleNodesChange}
-          onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
-          defaultViewport={kDefaultViewport}
-          minZoom={kMinZoom}
-          nodesDraggable={!readOnly}
-          elementsSelectable={!readOnly}
-          nodesConnectable={false}
-          nodesFocusable={false}
-          // Pressing on empty canvas deselects everything, and dragging there draws a box that
-          // selects the shapes inside it. Dragging a shape to the canvas's edge pans the view.
-          selectionOnDrag={!readOnly}
-          panOnDrag={false}
-          // The wheel and double-click don't zoom, so the wheel still scrolls the document. The
-          // view is zoomed with the controls.
-          zoomOnScroll={false}
-          zoomOnPinch={false}
-          zoomOnDoubleClick={false}
-          preventScrolling={false}
-          disableKeyboardA11y
-          attributionPosition="bottom-left"
-          // React Flow listens for these keys on the whole document and cancels their default
-          // action, so only the multi-selection keys are turned on, and only where shapes can be
-          // selected. Deleting goes through the toolbar and handleKeyDown instead.
-          deleteKeyCode={null}
-          selectionKeyCode={null}
-          multiSelectionKeyCode={readOnly ? null : kMultiSelectionKeys}
-          panActivationKeyCode={null}
-          zoomActivationKeyCode={null}
-        >
-          <Controls showInteractive={false} fitViewOptions={kFlowchartFitViewOptions} />
-          {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
-        </ReactFlow>
+      <div className="tile-content flowchart-tool"
+          onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
+        <BasicEditableTileTitle />
+        <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
+        <div className="flowchart-canvas" tabIndex={-1} onKeyDown={handleKeyDown}>
+          <ReactFlow
+            id={flowId}
+            nodes={nodes}
+            nodeTypes={kFlowchartNodeTypes}
+            onNodesChange={readOnly ? undefined : handleNodesChange}
+            onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
+            defaultViewport={kDefaultViewport}
+            minZoom={kMinZoom}
+            nodesDraggable={!readOnly}
+            elementsSelectable={!readOnly}
+            nodesConnectable={false}
+            nodesFocusable={false}
+            // Pressing on empty canvas deselects everything, and dragging there draws a box that
+            // selects every shape it touches. Dragging a shape to the canvas's edge pans the view.
+            selectionOnDrag={!readOnly}
+            selectionMode={SelectionMode.Partial}
+            panOnDrag={false}
+            // The wheel and double-click don't zoom, so the wheel still scrolls the document. The
+            // view is zoomed with the controls.
+            zoomOnScroll={false}
+            zoomOnPinch={false}
+            zoomOnDoubleClick={false}
+            preventScrolling={false}
+            disableKeyboardA11y
+            attributionPosition="bottom-left"
+            // React Flow listens for these keys on the whole document and cancels their default
+            // action, so only the multi-selection keys are turned on, and only where shapes can be
+            // selected. Deleting goes through the toolbar and handleKeyDown instead.
+            deleteKeyCode={null}
+            selectionKeyCode={null}
+            multiSelectionKeyCode={readOnly ? null : kMultiSelectionKeys}
+            panActivationKeyCode={null}
+            zoomActivationKeyCode={null}
+          >
+            <Controls showInteractive={false} fitViewOptions={kFlowchartFitViewOptions} />
+            {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
+          </ReactFlow>
+        </div>
       </div>
-    </div>
     </FlowchartContentModelContext.Provider>
   );
 });

@@ -164,13 +164,22 @@ describe("FlowchartToolComponent", () => {
       expect(content.selectedIds).toEqual(new Set([diamondId]));
     });
 
-    it("selects the shapes inside a box dragged on the empty canvas, replacing the selection", () => {
+    it("selects the shapes a box dragged on the empty canvas covers, replacing the selection", () => {
       mockLayout();
       const { pane } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
       press(pane(), 0, 0);
       move(pane(), 150, 100);
       release(pane(), 150, 100);
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it("selects a shape the box only partly covers", () => {
+      mockLayout();
+      const { pane } = renderTile();
+      press(pane(), 0, 0);
+      move(pane(), 60, 40);
+      release(pane(), 60, 40);
       expect(content.selectedIds).toEqual(new Set([rectId]));
     });
 
