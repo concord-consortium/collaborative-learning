@@ -1,0 +1,57 @@
+.flowchart-tool {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+
+  .flowchart-canvas {
+    flex: 1;
+    min-height: 0;
+
+    // Focused by clicks, for the delete keys; no focus ring for mouse focus.
+    &:focus:not(:focus-visible) {
+      outline: none;
+    }
+
+    // Dragging empty canvas selects rather than pans, so use the default cursor.
+    .react-flow__pane {
+      cursor: default;
+    }
+
+    // The box drawn while drag-selecting: dashed gray, like a shape's selection border.
+    .react-flow__selection {
+      background: none;
+      border: 1.5px dashed #777;
+    }
+
+    // After a drag-select React Flow draws a box around everything selected. Each shape already
+    // shows its own selection border and drags the whole selection, so hide it. (Being hidden,
+    // it can't be dragged, so the tile doesn't handle onSelectionDragStop.)
+    .react-flow__nodesselection-rect {
+      display: none;
+    }
+
+    .flowchart-node {
+      position: relative;
+
+      svg {
+        display: block;
+      }
+
+      // Looks like the label it replaces; the shape's selection border marks the shape being edited.
+      .flowchart-label-editor {
+        position: absolute;
+        margin: 0;
+        padding: 0;
+        border: none;
+        outline: none;
+        background: none;
+        resize: none;
+        overflow: hidden;
+        color: #000000;
+        text-align: center;
+        cursor: text;
+      }
+    }
+  }
+}

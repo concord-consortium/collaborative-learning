@@ -1,18 +1,22 @@
 import { registerTileComponentInfo } from "../../models/tiles/tile-component-info";
 import { registerTileContentInfo } from "../../models/tiles/tile-content-info";
+import { registerTileToolbarButtons } from "../../components/toolbar/toolbar-button-manager";
 import { kFlowchartDefaultHeight, kFlowchartTileType } from "./flowchart-types";
-import { FlowchartToolComponent } from "./flowchart-tile";
-import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
+import { FlowchartToolComponent } from "./components/flowchart-tile";
+import { defaultFlowchartContent, FlowchartContentModel } from "./models/flowchart-content";
+import { DeleteButton, DiamondButton, RectangleButton } from "./components/flowchart-toolbar-buttons";
 
-import Icon from "./flowchart-icon.svg";
-import HeaderIcon from "./flowchart-tile-id.svg";
+import Icon from "./assets/flowchart-icon.svg";
+import HeaderIcon from "./assets/flowchart-tile-id.svg";
 
 registerTileContentInfo({
   type: kFlowchartTileType,
   displayName: "Flowchart",
   modelClass: FlowchartContentModel,
   defaultContent: defaultFlowchartContent,
-  defaultHeight: kFlowchartDefaultHeight
+  defaultHeight: kFlowchartDefaultHeight,
+  // An exported document keeps a row height that differs from the default.
+  exportNonDefaultHeight: true
 });
 
 registerTileComponentInfo({
@@ -20,5 +24,12 @@ registerTileComponentInfo({
   Component: FlowchartToolComponent,
   tileEltClass: "flowchart-tool-tile",
   Icon,
-  HeaderIcon
+  HeaderIcon,
+  tileHandlesOwnSelection: true
 });
+
+registerTileToolbarButtons("flowchart", [
+  { name: "rectangle", component: RectangleButton },
+  { name: "diamond", component: DiamondButton },
+  { name: "delete", component: DeleteButton }
+]);
