@@ -1,5 +1,6 @@
 import {
-  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, normalizeLabel, wrapLabel
+  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, layoutWireLabel, normalizeLabel,
+  wrapLabel
 } from "./flowchart-label";
 import { kFlowchartMinSize } from "./flowchart-types";
 
@@ -37,6 +38,20 @@ describe("flowchart labels", () => {
 
     it("gives a word too long to fit a line of its own", () => {
       expect(wrapLabel("a extraordinarily b", 50, measure)).toEqual(["a", "extraordinarily", "b"]);
+    });
+  });
+
+  describe("layoutWireLabel", () => {
+    it("has no lines and no size for an empty label", () => {
+      expect(layoutWireLabel("", measure)).toEqual({ lines: [], size: { width: 0, height: 0 } });
+    });
+
+    it("sizes the text to its widest line, wrapping where a rectangle's label would", () => {
+      expect(layoutWireLabel("Read the sensor value from pin seven", measure)).toEqual({
+        lines: ["Read the sensor value", "from pin seven"],
+        size: { width: 210, height: 2 * kFlowchartLabelLineHeight }
+      });
+      expect(layoutWireLabel("yes\nno", measure).lines).toEqual(["yes", "no"]);
     });
   });
 

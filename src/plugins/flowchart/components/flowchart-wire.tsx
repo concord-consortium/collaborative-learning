@@ -1,14 +1,24 @@
 import React from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
-import { kFlowchartShapeStyle, kSelectionColor } from "./flowchart-nodes";
+import { defaultFontSize, defaultFontStack } from "../../../components/constants";
+import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
+import { IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelTextArea } from "./flowchart-nodes";
 
 export interface IFlowchartWireData {
   text: string;
+  // Given while the label is being edited, which shows a text box in place of the label.
+  editor?: IFlowchartLabelEditor;
+  // Starts editing the label, from a double-click on it. Left out when the label can't be edited.
+  onStartEdit?: () => void;
 }
 
 // Where a loop's control points sit: how far out from its shape, and how far to each side.
 const kLoopLength = 50;
 const kLoopWidth = 30;
+// The narrowest the text box for a wire's label gets, so there's room for the cursor when it's empty.
+const kMinEditorWidth = 20;
+// A little more room than the widest line, so the text box doesn't wrap it again.
+const kEditorWidthSlack = 2;
 // A selected wire is drawn over a wide band in the selection color.
 const kSelectionBandWidth = 10;
 const kSelectionBandOpacity = 0.8;
@@ -50,7 +60,15 @@ function FlowchartWire({
   const [path, labelX, labelY] = isLoop
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const text = data?.text;
+  const { text = "", editor, onStartEdit } = data ?? {};
+
+  const editorLayout = (current: string) => {
+    const { lines, size } = layoutWireLabel(current);
+    return {
+      width: Math.max(size.width, kMinEditorWidth) + kEditorWidthSlack,
+      height: Math.max(lines.length, 1) * kFlowchartLabelLineHeight
+    };
+  };
   return (
     <>
       {selected &&
@@ -60,12 +78,23 @@ function FlowchartWire({
       }
       <BaseEdge path={path} markerStart={markerStart} markerEnd={markerEnd}
         style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
-      {text &&
-        // Drawn as HTML above the canvas, centered on the midpoint.
+      {(text || editor) &&
+        // Drawn as HTML above the canvas, centered on the midpoint. React Flow leaves it out of
+        // pointer events, so it only takes them when it can be edited.
         <EdgeLabelRenderer>
-          <div className="flowchart-wire-label" data-testid="flowchart-wire-label"
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
-            {text}
+          <div className="flowchart-wire-label nodrag nopan" data-testid="flowchart-wire-label"
+              onDoubleClick={onStartEdit}
+              style={{
+                transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+                pointerEvents: onStartEdit || editor ? "all" : "none",
+                fontFamily: defaultFontStack,
+                fontSize: defaultFontSize,
+                lineHeight: `${kFlowchartLabelLineHeight}px`
+              }}>
+            {editor
+              ? <LabelTextArea text={text} editor={editor} ariaLabel="Wire label" layout={editorLayout} />
+              : layoutWireLabel(text).lines.join("\n")
+            }
           </div>
         </EdgeLabelRenderer>
       }

@@ -71,6 +71,16 @@ export function wrapLabel(text: string, maxWidth: number, measure: MeasureText =
 }
 
 /**
+ * The lines of a wire's label, and the size of its text. Lines wrap at the same width as in a
+ * rectangle, the widest a shape's label gets before wrapping.
+ */
+export function layoutWireLabel(text: string, measure: MeasureText = measureText) {
+  const lines = wrapLabel(text, kFlowchartMaxWrapWidth - 2 * kFlowchartLabelPadding, measure);
+  const width = lines.length ? Math.ceil(Math.max(...lines.map(line => measure(line)))) : 0;
+  return { lines, size: { width, height: lines.length * kFlowchartLabelLineHeight } };
+}
+
+/**
  * The lines of a shape's label, and the size the shape needs to hold them: never less than the
  * shape's minimum, and only wider than kFlowchartMaxWrapWidth when a single word won't fit.
  */

@@ -408,6 +408,106 @@ describe("FlowchartToolComponent", () => {
     });
   });
 
+  describe("wire labels", () => {
+    let wireId: string;
+    let otherWireId: string;
+    beforeEach(() => {
+      wireId = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none").id;
+      otherWireId = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none").id;
+    });
+
+    const renderForEditing = (props: Partial<ITileProps> = {}) => {
+      mockLayout();
+      const result = renderTile(props);
+      const { container } = result;
+      const wire = (id: string) => container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
+      const label = () => container.querySelector(".flowchart-wire-label") as HTMLElement | null;
+      const textBox = () => container.querySelector(".flowchart-label-editor") as HTMLTextAreaElement | null;
+      const editByDoubleClick = (id: string) => {
+        act(() => { fireEvent.doubleClick(wire(id)); });
+        return textBox()!;
+      };
+      return { ...result, wire, label, textBox, editByDoubleClick };
+    };
+
+    it("starts editing when the wire is double-clicked, selects it, and saves on Enter", () => {
+      const { canvas, label, textBox, editByDoubleClick } = renderForEditing();
+      const spy = jest.spyOn(content, "setWireLabel");
+      const editor = editByDoubleClick(wireId);
+      expect(label()).toContainElement(editor);
+      expect(editor).toHaveAttribute("aria-label", "Wire label");
+      expect(editor).toHaveFocus();
+      expect(content.selectedIds).toEqual(new Set([wireId]));
+
+      act(() => { fireEvent.change(editor, { target: { value: " yes " } }); });
+      act(() => { fireEvent.keyDown(editor, { key: "Enter" }); });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(content.getWire(wireId)!.text).toBe("yes");
+      expect(textBox()).toBeNull();
+      expect(label()).toHaveTextContent("yes");
+      expect(canvas()).toHaveFocus();
+    });
+
+    it("starts editing when the label is double-clicked", () => {
+      content.setWireLabel(wireId, "no");
+      const { label, textBox } = renderForEditing();
+      act(() => { fireEvent.doubleClick(label()!); });
+      expect(textBox()).toHaveValue("no");
+    });
+
+    it("starts editing on Enter with one wire and no shapes selected, and not with two wires", () => {
+      const { canvas, textBox } = renderForEditing();
+      act(() => { content.setSelectedIds([wireId, otherWireId]); });
+      expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(false);
+      expect(textBox()).toBeNull();
+      act(() => { content.setSelectedIds([wireId]); });
+      expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(true);
+      expect(textBox()).not.toBeNull();
+    });
+
+    it("cancels the edit on Escape, and removes the label when its text is cleared", () => {
+      content.setWireLabel(wireId, "yes");
+      const { label, editByDoubleClick } = renderForEditing();
+      let editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.change(editor, { target: { value: "maybe" } }); });
+      act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
+      expect(content.getWire(wireId)!.text).toBe("yes");
+
+      editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.change(editor, { target: { value: "  " } }); });
+      act(() => { fireEvent.blur(editor); });
+      expect(content.getWire(wireId)!.text).toBe("");
+      expect(label()).toBeNull();
+    });
+
+    it("ends the edit when the wire is removed, such as by undo", () => {
+      const { canvas, textBox, editByDoubleClick } = renderForEditing();
+      editByDoubleClick(wireId);
+      act(() => { content.deleteWires([wireId]); });
+      expect(textBox()).toBeNull();
+      expect(canvas()).toHaveFocus();
+    });
+
+    it("can't be edited in a read-only copy, or while a wire tool is in use", () => {
+      content.setWireLabel(wireId, "yes");
+      content.setSelectedIds([wireId]);
+      const setSelectedIds = jest.spyOn(content, "setSelectedIds");
+      const { canvas, wire, label, textBox, unmount } = renderForEditing({ readOnly: true });
+      act(() => { fireEvent.doubleClick(wire(wireId)); });
+      act(() => { fireEvent.doubleClick(label()!); });
+      keyDown(canvas(), "Enter");
+      expect(setSelectedIds).not.toHaveBeenCalled();
+      expect(textBox()).toBeNull();
+      unmount();
+
+      content.setWireTool("end");
+      const tiled = renderForEditing();
+      act(() => { fireEvent.doubleClick(tiled.wire(wireId)); });
+      act(() => { fireEvent.doubleClick(tiled.label()!); });
+      expect(tiled.textBox()).toBeNull();
+    });
+  });
+
   describe("read-only copy", () => {
     it("hides the selection and can't change the shapes or the selection", () => {
       content.setSelectedIds([rectId]);

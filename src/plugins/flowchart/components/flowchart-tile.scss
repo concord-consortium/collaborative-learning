@@ -86,6 +86,21 @@
       }
     }
 
+    // Looks like the label it replaces. A shape's selection border marks the shape being edited.
+    .flowchart-label-editor {
+      display: block;
+      margin: 0;
+      padding: 0;
+      border: none;
+      outline: none;
+      background: none;
+      resize: none;
+      overflow: hidden;
+      color: #000000;
+      text-align: center;
+      cursor: text;
+    }
+
     // Placed by FlowchartWire. Line breaks in the label are kept.
     .flowchart-wire-label {
       position: absolute;
@@ -101,19 +116,8 @@
         display: block;
       }
 
-      // Looks like the label it replaces; the shape's selection border marks the shape being edited.
       .flowchart-label-editor {
         position: absolute;
-        margin: 0;
-        padding: 0;
-        border: none;
-        outline: none;
-        background: none;
-        resize: none;
-        overflow: hidden;
-        color: #000000;
-        text-align: center;
-        cursor: text;
       }
     }
   }
