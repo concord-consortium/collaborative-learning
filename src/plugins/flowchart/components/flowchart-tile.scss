@@ -101,9 +101,12 @@
       cursor: text;
     }
 
-    // Placed by FlowchartWire. Line breaks in the label are kept.
+    // Placed by FlowchartWire. Line breaks in the label are kept. The background breaks the wire
+    // where the label sits, so the line doesn't run through the text.
     .flowchart-wire-label {
       position: absolute;
+      padding: 0 4px;
+      background: #ffffff;
       white-space: pre;
       text-align: center;
       color: #000000;
