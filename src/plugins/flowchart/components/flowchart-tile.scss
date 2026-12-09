@@ -38,9 +38,8 @@
       stroke-linecap: butt;
     }
 
-    // React Flow ends a wire at a point's outer edge, so each point sits just inside its side and
-    // wires meet the outline. Hidden, not display: none, so React Flow can still place wires from
-    // them, until a wire is placed or a wire end moved.
+    // Inset so wires, which end at a point's outer edge, meet the outline. visibility (not display)
+    // so hidden points are still measured.
     .flowchart-point {
       visibility: hidden;
       width: 12px;
@@ -73,7 +72,6 @@
       }
     }
 
-    // A wire tool is in use: the canvas shows a crosshair, and the points take clicks.
     &.wiring {
       .react-flow__pane,
       .react-flow__node {
