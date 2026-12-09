@@ -56,7 +56,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private openTimeout?: number;
   // Which open is in flight, so a timeout can say which one stalled. A saved key is read off the
   // workspace instead, since nothing here opens it.
-  private primaryOpenPath?: "group" | "default";
+  private primaryOpenPath?: "waiting-for-group" | "group" | "default";
 
   constructor(props: IProps) {
     super(props);
@@ -296,8 +296,8 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
 
   // Opens the given group's document as the primary. Called from the group-change reaction, which fires
   // again if membership moves while the resolve is in flight, so a result for a group the student has
-  // since left is simply dropped. app.tsx only mounts the workspace once a student is in a group, so the
-  // group context db.requireGroupContext needs is already in place.
+  // since left is simply dropped. The reaction calls this only once the student has a current group, so
+  // the group context db.requireGroupContext needs is already in place.
   private async openGroupPrimaryDocument(groupId: string): Promise<void> {
     const { db, persistentUI: { problemWorkspace }, user } = this.stores;
     const stale = () => this.unmounted || user.currentGroupId !== groupId;
@@ -328,8 +328,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
             unit: { planningDocument }, user: { type: role } } = this.stores;
     if (!problemWorkspace.primaryDocumentKey) {
       if (this.startsInGroupDocumentAsStudent) {
-        // The group-change reaction opens the group document as the primary. The student's own default
-        // document is still guaranteed, without being shown — 4-up and publishing depend on it.
+        // The group-change reaction opens the group document as the primary, but only once the student's
+        // group is known. app.tsx can mount the workspace before a joinGroup it started has finished, so
+        // until the reaction starts the group open, a timeout should report the wait for the group.
+        this.primaryOpenPath = "waiting-for-group";
+        // The student's own default document is still guaranteed, without being shown — 4-up and
+        // publishing depend on it.
         const defaultDocument = await this.guaranteeDefaultDocument();
         if (!defaultDocument) {
           console.warn("Student's own default document was not created; 4-up and publishing need it");

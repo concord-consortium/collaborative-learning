@@ -314,6 +314,22 @@ describe("DocumentWorkspaceComponent open failure report", () => {
     expect(reportedOpenPath(component)).toBe("group");
   });
 
+  // app.tsx can mount the workspace before the student's group is known, and then nothing has started
+  // the group open yet.
+  it("names the wait for the student's group in a group-start unit", () => {
+    const stores: any = {
+      ...buildTimeoutStores(),
+      db: { guaranteeOpenDefaultDocument: jest.fn(() => new Promise(() => undefined)) },
+      appConfig: { startsInGroupDocument: true },
+      sectionsLoadedPromise: Promise.resolve(),
+      problem: { sections: [] },
+      unit: {}
+    };
+    const component: any = new WrappedComponent({ stores });
+    component.guaranteeInitialDocuments();
+    expect(reportedOpenPath(component)).toBe("waiting-for-group");
+  });
+
   // A group-start unit that falls back to the default document stalled there, not in the group open.
   it("names the default document after the group open falls back to it", async () => {
     const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => undefined);
