@@ -5,6 +5,23 @@ export const kFlowchartDefaultHeight = 320;
 export const kFlowchartShapes = ["rectangle", "diamond"] as const;
 export type FlowchartShape = typeof kFlowchartShapes[number];
 
+// Where a wire can attach to a shape: the middle of a rectangle's side, or a diamond's corner.
+export const kFlowchartPoints = ["top", "right", "bottom", "left"] as const;
+export type FlowchartPoint = typeof kFlowchartPoints[number];
+export function isFlowchartPoint(value?: string | null): value is FlowchartPoint {
+  return kFlowchartPoints.includes(value as FlowchartPoint);
+}
+
+// Which ends of a wire have an arrowhead.
+export const kFlowchartArrows = ["none", "start", "end", "both"] as const;
+export type FlowchartArrows = typeof kFlowchartArrows[number];
+
+/** One end of a wire: a shape and the point on it. */
+export interface IWireEnd {
+  node: string;
+  point: FlowchartPoint;
+}
+
 export interface ISize {
   width: number;
   height: number;

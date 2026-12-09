@@ -20,7 +20,7 @@ describe("FlowchartContent", () => {
   it("exports a JSON string including the persisted fields", () => {
     const content = FlowchartContentModel.create();
     const json = content.exportJson();
-    expect(JSON.parse(json)).toEqual({ type: "Flowchart", nodes: {} });
+    expect(JSON.parse(json)).toEqual({ type: "Flowchart", nodes: {}, wires: {} });
   });
 
   describe("adding shapes", () => {
@@ -240,6 +240,91 @@ describe("FlowchartContent", () => {
     it("ignores an unknown id", () => {
       const content = FlowchartContentModel.create();
       expect(() => content.setNodeLabel("missing", "x", { width: 200, height: 70 })).not.toThrow();
+    });
+  });
+
+  describe("wires", () => {
+    const setUp = () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle").id;
+      const b = content.addNode("diamond").id;
+      const c = content.addNode("rectangle").id;
+      return { content, a, b, c };
+    };
+
+    it("adds a wire between points on two shapes, with its arrowheads", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      expect(wire).toMatchObject({ fromNode: a, fromPoint: "right", toNode: b, toPoint: "left", arrows: "end" });
+      expect(content.wireList).toEqual([wire]);
+      expect(content.getWire(wire.id)).toBe(wire);
+    });
+
+    it("loads a wire saved without arrows as having none", () => {
+      const content = FlowchartContentModel.create({
+        nodes: { a: { id: "a", shape: "rectangle" } },
+        wires: { w: { id: "w", fromNode: "a", fromPoint: "top", toNode: "a", toPoint: "left" } }
+      });
+      expect(content.getWire("w")!.arrows).toBe("none");
+    });
+
+    it("moves a wire's ends", () => {
+      const { content, a, b, c } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      content.setWireEnds(wire.id, { node: c, point: "bottom" }, { node: b, point: "top" });
+      expect(wire).toMatchObject({ fromNode: c, fromPoint: "bottom", toNode: b, toPoint: "top" });
+    });
+
+    it("leaves out wires whose shapes are gone, as after undo or a remote change", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      content.setSelectedIds([wire.id]);
+      const saved = getSnapshot(content.nodes);
+      // Only the wire's target shape goes.
+      applySnapshot(content.nodes, { [a]: saved[a] });
+      expect(content.wireList).toEqual([]);
+      expect(content.getWire(wire.id)).toBeUndefined();
+      expect(content.hasSelection).toBe(false);
+      applySnapshot(content.nodes, saved);
+      expect(content.wireList).toEqual([wire]);
+      expect(content.isSelected(wire.id)).toBe(true);
+    });
+
+    it("deletes a shape's wires along with the shape, and keeps the others", () => {
+      const { content, a, b, c } = setUp();
+      const ab = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      const bc = content.addWire({ node: b, point: "right" }, { node: c, point: "left" }, "none");
+      const loop = content.addWire({ node: a, point: "top" }, { node: a, point: "top" }, "none");
+      content.setSelectedIds([ab.id]);
+      const abId = ab.id;
+      const loopId = loop.id;
+      content.deleteNodes([a]);
+      expect(content.wires.has(abId)).toBe(false);
+      expect(content.wires.has(loopId)).toBe(false);
+      expect(content.wireList).toEqual([bc]);
+      expect(content.selection.size).toBe(0);
+    });
+
+    it("deletes the selected shapes and wires together", () => {
+      const { content, a, b, c } = setUp();
+      const ab = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      content.addWire({ node: b, point: "right" }, { node: c, point: "left" }, "none");
+      content.setSelectedIds([ab.id, c]);
+      content.deleteSelection();
+      expect(content.nodeList.map(n => n.id)).toEqual([a, b]);
+      // The b-c wire goes with c.
+      expect(content.wires.size).toBe(0);
+      expect(content.hasSelection).toBe(false);
+    });
+
+    it("keeps track of the wire tool in use, without saving it", () => {
+      const content = FlowchartContentModel.create();
+      expect(content.wireTool).toBeUndefined();
+      content.setWireTool("both");
+      expect(content.wireTool).toBe("both");
+      expect(getSnapshot(content)).not.toHaveProperty("wireTool");
+      content.setWireTool(undefined);
+      expect(content.wireTool).toBeUndefined();
     });
   });
 

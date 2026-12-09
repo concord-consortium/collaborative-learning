@@ -456,7 +456,11 @@ Common toolbar framework. Default buttons:
 
 - `rectangle`: adds a rectangle
 - `diamond`: adds a diamond
-- `delete`: deletes the selected shapes
+- `wire`: mode for connecting shapes with wires that have no arrowheads
+- `wire-start-arrow`: mode for connecting shapes with wires that have an arrowhead at the start
+- `wire-end-arrow`: mode for connecting shapes with wires that have an arrowhead at the end
+- `wire-both-arrows`: mode for connecting shapes with wires that have arrowheads at both ends
+- `delete`: deletes the selected shapes and wires
 
 #### Geometry (Coordinate Grid)
 

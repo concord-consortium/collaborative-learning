@@ -3,7 +3,10 @@ import React from "react";
 import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button-manager";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { DeleteButton, DiamondButton, RectangleButton } from "./flowchart-toolbar-buttons";
+import {
+  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton,
+  StartArrowWireButton
+} from "./flowchart-toolbar-buttons";
 import "../flowchart-registration";
 
 describe("Flowchart toolbar buttons", () => {
@@ -17,6 +20,10 @@ describe("Flowchart toolbar buttons", () => {
     <FlowchartContentModelContext.Provider value={content}>
       <RectangleButton name="rectangle" />
       <DiamondButton name="diamond" />
+      <PlainWireButton name="wire" />
+      <StartArrowWireButton name="wire-start-arrow" />
+      <EndArrowWireButton name="wire-end-arrow" />
+      <BothArrowsWireButton name="wire-both-arrows" />
       <DeleteButton name="delete" />
     </FlowchartContentModelContext.Provider>
   );
@@ -25,7 +32,8 @@ describe("Flowchart toolbar buttons", () => {
     container.querySelector(`button.${name}`) as HTMLButtonElement;
 
   it("are registered for the flowchart toolbar", () => {
-    ["rectangle", "diamond", "delete"].forEach(name => {
+    const names = ["rectangle", "diamond", "wire", "wire-start-arrow", "wire-end-arrow", "wire-both-arrows", "delete"];
+    names.forEach(name => {
       expect(getToolbarButtonInfo("flowchart", name)).toBeDefined();
     });
   });
@@ -62,5 +70,33 @@ describe("Flowchart toolbar buttons", () => {
     fireEvent.click(deleteButton);
     expect(content.nodeList.map(n => n.id)).toEqual([keep]);
     expect(deleteButton).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("picks the wire tool for each kind of wire, and puts it away when clicked again", () => {
+    const { container } = renderButtons();
+    const tools = [["wire", "none"], ["wire-start-arrow", "start"], ["wire-end-arrow", "end"],
+      ["wire-both-arrows", "both"]] as const;
+    tools.forEach(([name, arrows]) => {
+      act(() => { fireEvent.click(button(container, name)); });
+      expect(content.wireTool).toBe(arrows);
+      expect(button(container, name)).toHaveAttribute("aria-pressed", "true");
+    });
+    act(() => { fireEvent.click(button(container, "wire-both-arrows")); });
+    expect(content.wireTool).toBeUndefined();
+    expect(button(container, "wire-both-arrows")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("clears the selection when a wire tool is picked", () => {
+    content.setSelectedIds([content.addNode("rectangle").id]);
+    const { container } = renderButtons();
+    act(() => { fireEvent.click(button(container, "wire")); });
+    expect(content.hasSelection).toBe(false);
+  });
+
+  it("puts the wire tool away when a shape is added, so the new shape can be dragged", () => {
+    content.setWireTool("end");
+    const { container } = renderButtons();
+    act(() => { fireEvent.click(button(container, "rectangle")); });
+    expect(content.wireTool).toBeUndefined();
   });
 });

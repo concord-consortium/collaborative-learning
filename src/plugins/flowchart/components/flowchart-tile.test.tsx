@@ -5,6 +5,7 @@ import React from "react";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { specStores } from "../../../models/stores/spec-stores";
 import { TileModel } from "../../../models/tiles/tile-model";
+import { FlowchartArrows } from "../flowchart-types";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
 
@@ -287,7 +288,8 @@ describe("FlowchartToolComponent", () => {
       expect(content.selectedIds).toEqual(new Set([diamondId]));
     });
 
-    it("starts editing when Enter is pressed with one shape selected, and not with none or two", () => {
+    it("starts editing on Enter with one shape selected, even with its wires, and not with none or two", () => {
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const { canvas, shape, textBox: box } = renderForEditing();
       expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(false);
       expect(box()).toBeNull();
@@ -295,7 +297,8 @@ describe("FlowchartToolComponent", () => {
       expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(false);
       expect(box()).toBeNull();
 
-      act(() => { content.setSelectedIds([rectId]); });
+      // Box-selecting a shape selects its wires too.
+      act(() => { content.setSelectedIds([rectId, wire.id]); });
       expect(keyDown(canvas(), "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
       expect(box()).toBeNull();
       expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(true);
@@ -432,6 +435,130 @@ describe("FlowchartToolComponent", () => {
     renderTile();
     expect(keyDown(document.body, " ", { code: "Space" }).defaultPrevented).toBe(false);
     expect(keyDown(document.body, "Backspace").defaultPrevented).toBe(false);
+  });
+
+  describe("wires", () => {
+    const point = (container: HTMLElement, id: string, which: string) =>
+      container.querySelector(`.react-flow__node[data-id="${id}"] .flowchart-point[data-handleid="${which}"]`)!;
+    const wireElt = (container: HTMLElement, id: string) =>
+      container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`);
+    const useTool = (tool: FlowchartArrows) => act(() => { content.setWireTool(tool); });
+
+    it("draws each wire, with its arrowheads", () => {
+      mockLayout();
+      const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      const startArrow = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "start");
+      const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
+      const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
+      const { container } = renderTile();
+      // React Flow writes url(#) for an end with no arrowhead.
+      const hasArrowhead = /^url\(#.+\)$/;
+      const expectArrowheads = (id: string, start: boolean, end: boolean) => {
+        const path = wireElt(container, id)!.querySelector(".react-flow__edge-path")!;
+        const ends = ["marker-start", "marker-end"].map(attr => hasArrowhead.test(path.getAttribute(attr) ?? ""));
+        expect(ends).toEqual([start, end]);
+      };
+      expectArrowheads(plain.id, false, false);
+      expectArrowheads(startArrow.id, true, false);
+      expectArrowheads(endArrow.id, false, true);
+      expectArrowheads(bothArrows.id, true, true);
+    });
+
+    it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
+      const { container, canvas } = renderTile();
+      useTool("end");
+      expect(canvas()).toHaveClass("wiring");
+      act(() => { fireEvent.click(point(container, rectId, "right")); });
+      expect(point(container, rectId, "right")).toHaveClass("wire-start");
+      expect(content.wires.size).toBe(0);
+      act(() => { fireEvent.click(point(container, diamondId, "left")); });
+      expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
+        .toEqual([[rectId, "right", diamondId, "left", "end"]]);
+      expect(point(container, rectId, "right")).not.toHaveClass("wire-start");
+      expect(content.wireTool).toBe("end");
+    });
+
+    it("places a loop when the same point is clicked twice", () => {
+      const { container } = renderTile();
+      useTool("none");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+        .toEqual([[rectId, "top", rectId, "top"]]);
+    });
+
+    it("cancels a half-placed wire on a click anywhere else on the canvas, or on picking another tool", () => {
+      const { container, pane } = renderTile();
+      useTool("none");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.click(pane()); });
+      act(() => { fireEvent.click(point(container, diamondId, "top")); });
+      expect(content.wires.size).toBe(0);
+      expect(point(container, diamondId, "top")).toHaveClass("wire-start");
+      useTool("end");
+      expect(point(container, diamondId, "top")).not.toHaveClass("wire-start");
+    });
+
+    it("keeps shapes from being dragged or selected while a tool is in use", () => {
+      const { shape } = renderTile();
+      useTool("none");
+      // React Flow marks a draggable shape with its "nopan" class.
+      expect(shape(rectId)).not.toHaveClass("nopan");
+      click(shape(rectId));
+      expect(content.hasSelection).toBe(false);
+    });
+
+    it("Escape cancels a half-placed wire, then puts the tool away, before the tile's focus trap sees it", () => {
+      // The tile's focus trap listens on the document and takes Escape to leave the tile.
+      const trap = jest.fn();
+      document.addEventListener("keydown", trap, true);
+      const { container, canvas } = renderTile();
+      useTool("both");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      expect(keyDown(canvas(), "Escape").defaultPrevented).toBe(true);
+      expect(point(container, rectId, "top")).not.toHaveClass("wire-start");
+      expect(content.wireTool).toBe("both");
+      keyDown(canvas(), "Escape");
+      expect(content.wireTool).toBeUndefined();
+      expect(canvas()).not.toHaveClass("wiring");
+      expect(trap).not.toHaveBeenCalled();
+      // With no wire tool, Escape is left to the focus trap.
+      expect(keyDown(canvas(), "Escape").defaultPrevented).toBe(false);
+      expect(trap).toHaveBeenCalledTimes(1);
+      document.removeEventListener("keydown", trap, true);
+    });
+
+    it("selects a clicked wire, and deletes it with the Delete key", () => {
+      mockLayout();
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      const { container, canvas } = renderTile();
+      act(() => { fireEvent.click(wireElt(container, wire.id)!); });
+      expect(content.selectedIds).toEqual(new Set([wire.id]));
+      keyDown(canvas(), "Delete");
+      expect(content.wires.size).toBe(0);
+      expect(content.nodes.size).toBe(2);
+    });
+
+    it("lets only a selected wire's ends be dragged, and not while a wire tool is in use", () => {
+      mockLayout();
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      const { container } = renderTile();
+      const endHandles = () => wireElt(container, wire.id)!.querySelectorAll(".react-flow__edgeupdater");
+      expect(endHandles()).toHaveLength(0);
+      act(() => { content.setSelectedIds([wire.id]); });
+      expect(endHandles()).toHaveLength(2);
+      useTool("end");
+      expect(endHandles()).toHaveLength(0);
+    });
+
+    it("can't be placed in a read-only copy", () => {
+      content.setWireTool("none");
+      const { container, canvas } = renderTile({ readOnly: true });
+      expect(canvas()).not.toHaveClass("wiring");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.click(point(container, diamondId, "top")); });
+      expect(content.wires.size).toBe(0);
+    });
   });
 
   describe("view", () => {

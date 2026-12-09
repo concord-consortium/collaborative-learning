@@ -31,6 +31,59 @@
       display: none;
     }
 
+    // Undoes the Diagram tile package's dotted style. Color and width are set on the wire itself
+    // (see FlowchartWire).
+    .react-flow__edge .react-flow__edge-path {
+      stroke-dasharray: none;
+      stroke-linecap: butt;
+    }
+
+    // Inset so wires, which end at a point's outer edge, meet the outline. visibility (not display)
+    // so hidden points are still measured.
+    .flowchart-point {
+      visibility: hidden;
+      width: 12px;
+      height: 12px;
+      background: #ffffff;
+      border: 2px solid #777;
+
+      &.wire-start {
+        background: #777;
+      }
+
+      &.react-flow__handle-top {
+        top: 0;
+      }
+      &.react-flow__handle-bottom {
+        bottom: 0;
+      }
+      &.react-flow__handle-left {
+        left: 0;
+      }
+      &.react-flow__handle-right {
+        right: 0;
+      }
+    }
+
+    &.wiring,
+    &.moving-wire-end {
+      .flowchart-point {
+        visibility: visible;
+      }
+    }
+
+    &.wiring {
+      .react-flow__pane,
+      .react-flow__node {
+        cursor: crosshair;
+      }
+
+      .flowchart-point {
+        pointer-events: all;
+        cursor: pointer;
+      }
+    }
+
     .flowchart-node {
       position: relative;
 
