@@ -32,10 +32,7 @@ const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 // A wire's arrowhead, in the shapes' color.
 const kArrowhead = { type: MarkerType.ArrowClosed, color: kFlowchartShapeStyle.stroke };
 
-/**
- * The shape or wire whose label is being edited, its label when the edit started, and the text
- * typed so far.
- */
+/** The shape or wire whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
 
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
@@ -75,9 +72,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     setLabelEdit(next);
   }, []);
 
-  // The shape or wire with this id. Shape and wire ids are unique across both.
-  const getLabeled = useCallback((id: string) => content.getNode(id) ?? content.getWire(id),
-    [content]);
+  const getLabeled = useCallback((id: string) => content.getNode(id) ?? content.getWire(id), [content]);
 
   const startLabelEdit = useCallback((id: string) => {
     const labeled = getLabeled(id);
@@ -155,11 +150,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     markerStart: wire.arrows === "start" || wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
-    data: {
-      text: wire.text,
-      editor: wire === edited ? editor : undefined,
-      onStartEdit: readOnly || wireTool ? undefined : () => startLabelEdit(wire.id)
-    },
+    data: { text: wire.text, editor: wire === edited ? editor : undefined },
     selected: !readOnly && content.isSelected(wire.id)
   }));
 
@@ -211,8 +202,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button. Enter edits the label of the selected shape, when there is just one, or else of the
-  // selected wire, when there is just one. The keys are
+  // button. Enter edits the label of the selected shape or wire, when there is just one. The keys are
   // handled on the canvas, which takes focus when a shape or the canvas is clicked, so typing in
   // the tile's title never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {

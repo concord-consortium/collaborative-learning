@@ -70,14 +70,11 @@ export function wrapLabel(text: string, maxWidth: number, measure: MeasureText =
   return text.split("\n").flatMap(line => wrapLine(line, maxWidth, measure));
 }
 
-/**
- * The lines of a wire's label, and the size of its text. Lines wrap at the same width as in a
- * rectangle, the widest a shape's label gets before wrapping.
- */
+/** The lines of a wire's label and the width of the widest, wrapped like a rectangle's label. */
 export function layoutWireLabel(text: string, measure: MeasureText = measureText) {
   const lines = wrapLabel(text, kFlowchartMaxWrapWidth - 2 * kFlowchartLabelPadding, measure);
   const width = lines.length ? Math.ceil(Math.max(...lines.map(line => measure(line)))) : 0;
-  return { lines, size: { width, height: lines.length * kFlowchartLabelLineHeight } };
+  return { lines, width };
 }
 
 /**

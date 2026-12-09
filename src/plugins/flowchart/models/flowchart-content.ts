@@ -25,7 +25,6 @@ export const FlowchartWireModel = types
     toNode: types.string,
     toPoint: PointType,
     arrows: types.optional(types.enumeration<FlowchartArrows>("FlowchartArrows", [...kFlowchartArrows]), "none"),
-    // Drawn at the wire's midpoint. Empty means no label.
     text: ""
   })
   .actions(self => ({

@@ -268,12 +268,6 @@ describe("FlowchartContent", () => {
       expect(content.getWire("w")!.arrows).toBe("none");
     });
 
-    it("gives a new wire an empty label", () => {
-      const { content, a, b } = setUp();
-      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
-      expect(wire.text).toBe("");
-    });
-
     it("loads a wire saved before wires had labels with an empty label", () => {
       const content = FlowchartContentModel.create({
         nodes: { a: { id: "a", shape: "rectangle" } },

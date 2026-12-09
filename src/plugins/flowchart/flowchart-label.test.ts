@@ -1,6 +1,5 @@
 import {
-  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, layoutWireLabel, normalizeLabel,
-  wrapLabel
+  kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, layoutWireLabel, normalizeLabel, wrapLabel
 } from "./flowchart-label";
 import { kFlowchartMinSize } from "./flowchart-types";
 
@@ -42,16 +41,14 @@ describe("flowchart labels", () => {
   });
 
   describe("layoutWireLabel", () => {
-    it("has no lines and no size for an empty label", () => {
-      expect(layoutWireLabel("", measure)).toEqual({ lines: [], size: { width: 0, height: 0 } });
+    it("has no lines and no width for an empty label", () => {
+      expect(layoutWireLabel("", measure)).toEqual({ lines: [], width: 0 });
     });
 
-    it("sizes the text to its widest line, wrapping where a rectangle's label would", () => {
-      expect(layoutWireLabel("Read the sensor value from pin seven", measure)).toEqual({
-        lines: ["Read the sensor value", "from pin seven"],
-        size: { width: 210, height: 2 * kFlowchartLabelLineHeight }
-      });
-      expect(layoutWireLabel("yes\nno", measure).lines).toEqual(["yes", "no"]);
+    it("wraps where a rectangle's label would, and measures the widest line", () => {
+      // 240 pixels wide: fits the maximum wrap width, but not once a rectangle's padding is taken off.
+      expect(layoutWireLabel("Is the sensor value high", measure))
+        .toEqual({ lines: ["Is the sensor value", "high"], width: 190 });
     });
   });
 

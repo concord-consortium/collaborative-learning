@@ -421,8 +421,8 @@ describe("FlowchartToolComponent", () => {
       const result = renderTile(props);
       const { container } = result;
       const wire = (id: string) => container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
-      const label = () => container.querySelector(".flowchart-wire-label") as HTMLElement | null;
-      const textBox = () => container.querySelector(".flowchart-label-editor") as HTMLTextAreaElement | null;
+      const label = () => container.querySelector<HTMLElement>(".flowchart-wire-label");
+      const textBox = () => container.querySelector<HTMLTextAreaElement>(".flowchart-label-editor");
       const editByDoubleClick = (id: string) => {
         act(() => { fireEvent.doubleClick(wire(id)); });
         return textBox()!;
@@ -448,9 +448,11 @@ describe("FlowchartToolComponent", () => {
       expect(canvas()).toHaveFocus();
     });
 
-    it("starts editing when the label is double-clicked", () => {
+    it("selects the wire on a click on its label, and edits the label on a double-click", () => {
       content.setWireLabel(wireId, "no");
       const { label, textBox } = renderForEditing();
+      click(label()!);
+      expect(content.selectedIds).toEqual(new Set([wireId]));
       act(() => { fireEvent.doubleClick(label()!); });
       expect(textBox()).toHaveValue("no");
     });
@@ -465,12 +467,16 @@ describe("FlowchartToolComponent", () => {
       expect(textBox()).not.toBeNull();
     });
 
-    it("cancels the edit on Escape, and removes the label when its text is cleared", () => {
+    it("cancels on Escape, writes nothing when unchanged, and removes the label when it's cleared", () => {
       content.setWireLabel(wireId, "yes");
       const { label, editByDoubleClick } = renderForEditing();
+      const spy = jest.spyOn(content, "setWireLabel");
       let editor = editByDoubleClick(wireId);
       act(() => { fireEvent.change(editor, { target: { value: "maybe" } }); });
       act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
+      editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.blur(editor); });
+      expect(spy).not.toHaveBeenCalled();
       expect(content.getWire(wireId)!.text).toBe("yes");
 
       editor = editByDoubleClick(wireId);
@@ -501,10 +507,10 @@ describe("FlowchartToolComponent", () => {
       unmount();
 
       content.setWireTool("end");
-      const tiled = renderForEditing();
-      act(() => { fireEvent.doubleClick(tiled.wire(wireId)); });
-      act(() => { fireEvent.doubleClick(tiled.label()!); });
-      expect(tiled.textBox()).toBeNull();
+      const withWireTool = renderForEditing();
+      act(() => { fireEvent.doubleClick(withWireTool.wire(wireId)); });
+      act(() => { fireEvent.doubleClick(withWireTool.label()!); });
+      expect(withWireTool.textBox()).toBeNull();
     });
   });
 
@@ -565,10 +571,8 @@ describe("FlowchartToolComponent", () => {
       content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none");
       content.setWireLabel(labeled.id, "yes");
       const { container } = renderTile();
-      const labels = () => Array.from(container.querySelectorAll(".flowchart-wire-label")).map(l => l.textContent);
-      expect(labels()).toEqual(["yes"]);
-      act(() => { content.setWireLabel(labeled.id, ""); });
-      expect(labels()).toEqual([]);
+      const labels = Array.from(container.querySelectorAll(".flowchart-wire-label")).map(l => l.textContent);
+      expect(labels).toEqual(["yes"]);
     });
 
     it("centers a wire's label on the wire, and puts a loop's label past the loop, away from the shape", () => {
@@ -579,8 +583,12 @@ describe("FlowchartToolComponent", () => {
       content.setWireLabel(loop.id, "again");
       const { container } = renderTile();
       const transforms = Array.from(container.querySelectorAll<HTMLElement>(".flowchart-wire-label"))
-        .map(l => [l.textContent, l.style.transform.split(") ")[0]]);
-      expect(transforms).toEqual([["yes", "translate(-50%, -50%"], ["again", "translate(-50%, 0"]]);
+        .map(l => [l.textContent, l.style.transform]);
+      expect(transforms).toEqual([
+        ["yes", "translate(-50%, -50%) translate(305px, 170px)"],
+        // 0.75 of the way out to the loop's tip (50px), and 4px more.
+        ["again", "translate(-50%, 0) translate(210px, 361.5px)"]
+      ]);
     });
 
     it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {

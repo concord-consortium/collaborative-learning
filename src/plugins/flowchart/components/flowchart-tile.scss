@@ -86,7 +86,7 @@
       }
     }
 
-    // Looks like the label it replaces. A shape's selection border marks the shape being edited.
+    // Looks like the label it replaces; the selection marks the shape or wire being edited.
     .flowchart-label-editor {
       display: block;
       margin: 0;
@@ -101,10 +101,11 @@
       cursor: text;
     }
 
-    // Placed by FlowchartWire. Line breaks in the label are kept. The background breaks the wire
-    // where the label sits, so the line doesn't run through the text.
+    // The background breaks the wire under its label. React Flow turns off pointer events for
+    // labels; they're turned back on so a click on a label selects its wire.
     .flowchart-wire-label {
       position: absolute;
+      pointer-events: all;
       padding: 0 4px;
       background: #ffffff;
       white-space: pre;
