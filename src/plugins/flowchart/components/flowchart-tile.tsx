@@ -2,8 +2,8 @@ import classNames from "classnames";
 import { observer } from "mobx-react";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  Connection, ConnectionMode, Controls, Edge, EdgeChange, MarkerType, Node, NodeChange, NodeDragHandler,
-  ReactFlow, SelectionMode, XYPosition
+  Connection, ConnectionLineType, ConnectionMode, Controls, Edge, EdgeChange, MarkerType, Node, NodeChange,
+  NodeDragHandler, ReactFlow, SelectionMode, XYPosition
 } from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
@@ -29,8 +29,12 @@ const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
-// A wire's arrowhead, in the shapes' color.
 const kArrowhead = { type: MarkerType.ArrowClosed, color: kFlowchartShapeStyle.stroke };
+// While a wire end is dragged, React Flow hides the wire and draws this line in its place.
+const kDraggedWireStyle = {
+  stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth,
+  strokeDasharray: "none", strokeLinecap: "butt" as const
+};
 
 /** The shape or wire whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
@@ -151,7 +155,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
     data: { text: wire.text, editor: wire === edited ? editor : undefined },
-    selected: !readOnly && content.isSelected(wire.id)
+    selected: !readOnly && content.isSelected(wire.id),
+    // Only a selected wire's ends can be dragged.
+    updatable: !wireTool && content.isSelected(wire.id)
   }));
 
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
@@ -222,7 +228,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     }
   }, [content, readOnly, startLabelEdit]);
 
-  // Applies React Flow's select changes, for shapes or wires, to the model's selection.
   const applySelectChanges = useCallback((changes: (NodeChange | EdgeChange)[]) => {
     const selected = new Set(content.selectedIds);
     let selectionChanged = false;
@@ -300,7 +305,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
             nodesConnectable={!readOnly}
             // Every point is a source handle, so this lets a wire end at any point.
             connectionMode={ConnectionMode.Loose}
-            edgesUpdatable={!readOnly && !wireTool}
+            connectionLineType={ConnectionLineType.SmoothStep}
+            connectionLineStyle={kDraggedWireStyle}
             nodesFocusable={false}
             edgesFocusable={false}
             // Pressing on empty canvas deselects everything, and dragging there draws a box that

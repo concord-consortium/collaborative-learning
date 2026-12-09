@@ -554,15 +554,20 @@ describe("FlowchartToolComponent", () => {
       mockLayout();
       const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const startArrow = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "start");
+      const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
+      const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
       const { container } = renderTile();
-      const plainPath = wireElt(container, plain.id)!.querySelector(".react-flow__edge-path")!;
-      const startArrowPath = wireElt(container, startArrow.id)!.querySelector(".react-flow__edge-path")!;
       // React Flow writes url(#) for an end with no arrowhead.
       const hasArrowhead = /^url\(#.+\)$/;
-      expect(plainPath.getAttribute("marker-start")).not.toMatch(hasArrowhead);
-      expect(plainPath.getAttribute("marker-end")).not.toMatch(hasArrowhead);
-      expect(startArrowPath.getAttribute("marker-start")).toMatch(hasArrowhead);
-      expect(startArrowPath.getAttribute("marker-end")).not.toMatch(hasArrowhead);
+      const expectArrowheads = (id: string, start: boolean, end: boolean) => {
+        const path = wireElt(container, id)!.querySelector(".react-flow__edge-path")!;
+        const ends = ["marker-start", "marker-end"].map(attr => hasArrowhead.test(path.getAttribute(attr) ?? ""));
+        expect(ends).toEqual([start, end]);
+      };
+      expectArrowheads(plain.id, false, false);
+      expectArrowheads(startArrow.id, true, false);
+      expectArrowheads(endArrow.id, false, true);
+      expectArrowheads(bothArrows.id, true, true);
     });
 
     it("draws a wire's label, and nothing for a wire without one", () => {
@@ -664,6 +669,18 @@ describe("FlowchartToolComponent", () => {
       keyDown(canvas(), "Delete");
       expect(content.wires.size).toBe(0);
       expect(content.nodes.size).toBe(2);
+    });
+
+    it("lets only a selected wire's ends be dragged, and not while a wire tool is in use", () => {
+      mockLayout();
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      const { container } = renderTile();
+      const endHandles = () => wireElt(container, wire.id)!.querySelectorAll(".react-flow__edgeupdater");
+      expect(endHandles()).toHaveLength(0);
+      act(() => { content.setSelectedIds([wire.id]); });
+      expect(endHandles()).toHaveLength(2);
+      useTool("end");
+      expect(endHandles()).toHaveLength(0);
     });
 
     it("can't be placed in a read-only copy", () => {
