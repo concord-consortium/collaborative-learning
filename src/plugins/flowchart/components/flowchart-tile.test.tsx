@@ -564,7 +564,10 @@ describe("FlowchartToolComponent", () => {
       // React Flow finds the point under the pointer with elementFromPoint, which jsdom lacks.
       // Each test says what is under the pointer.
       let under: Element | null = null;
-      beforeEach(() => { (document as any).elementFromPoint = () => under; });
+      beforeEach(() => {
+        under = null;
+        (document as any).elementFromPoint = () => under;
+      });
       afterEach(() => { delete (document as any).elementFromPoint; });
 
       // A press on one element and a release over another, as a browser sends them: React Flow
@@ -598,15 +601,16 @@ describe("FlowchartToolComponent", () => {
         release(document as any, 50, 0);
       });
 
-      it("leaves the start picked when the wire is dropped away from any point", () => {
+      it("takes a wire dropped away from any point for a click on the point it was dragged from", () => {
         const { container, canvas, pane } = renderTile();
         useTool("none");
         drag(point(container, rectId, "bottom"), pane(), canvas());
         expect(content.wires.size).toBe(0);
         expect(point(container, rectId, "bottom")).toHaveClass("wire-start");
-        act(() => { fireEvent.click(point(container, diamondId, "top")); });
+        drag(point(container, diamondId, "top"), pane(), canvas());
         expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
           .toEqual([[rectId, "bottom", diamondId, "top"]]);
+        expect(container.querySelector(".wire-start")).toBeNull();
       });
 
       it("places one wire, not two, when points are pressed and released in place", () => {
@@ -618,6 +622,35 @@ describe("FlowchartToolComponent", () => {
         });
         expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
           .toEqual([[rectId, "right", diamondId, "left"]]);
+      });
+
+      it("takes a press that wobbles but is released over the same point for a click", () => {
+        const { container } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        under = point(container, diamondId, "left");
+        press(under, 0, 0);
+        move(document as any, 6, 0);
+        release(document as any, 6, 0);
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "right", diamondId, "left"]]);
+      });
+
+      it("takes a tap that wobbles for a click, not a loop", async () => {
+        const { container } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "top");
+        const touchAt = (clientX: number) =>
+          ({ touches: [{ clientX, clientY: 0 }], changedTouches: [{ clientX, clientY: 0 }] });
+        act(() => { fireEvent.touchStart(under!, touchAt(0)); });
+        act(() => { fireEvent.touchMove(document, touchAt(6)); });
+        act(() => { fireEvent.touchEnd(document, { changedTouches: [{ clientX: 6, clientY: 0 }] }); });
+        // The browser follows a tap with mouse events and a click, in a later task.
+        await act(() => new Promise(resolve => setTimeout(resolve)));
+        click(under);
+        expect(content.wires.size).toBe(0);
+        expect(point(container, rectId, "top")).toHaveClass("wire-start");
       });
 
       it("doesn't start a wire from a point without a wire tool", () => {
