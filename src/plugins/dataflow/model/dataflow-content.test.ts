@@ -481,6 +481,41 @@ describe("recordCase", () => {
     expect(content.dataSet.getValueAtIndex(0, sensor.id)).toBe(400);
     expect(content.dataSet.getValueAtIndex(0, servo.id)).toBe(401);
   });
+
+  // A servo always stores degrees, but in a proportion-mode unit its field and minigraph read a
+  // percentage of full rotation, so the table has to as well.
+  describe("servo outputs", () => {
+    const servoNodes = [
+      { label: "Demo Output", data: { type: "Demo Output", outputType: "Servo" } },
+      { label: "Live Output", data: { type: "Live Output", liveOutputType: "Servo" } }
+    ];
+
+    const recordServoAt = (data: Record<string, unknown>, angle: number, servoInputMode?: "proportion") => {
+      const content = setupContentWithSharedModel();
+      content.setOutputConfig({ servoInputMode });
+      content.program.addNodeSnapshot({
+        id: "servo", name: data.type, x: 0, y: 0, data: { ...data, orderedDisplayName: "Servo 1" }
+      } as any);
+      content.program.addNewTick(uniqueId());
+      content.program.nodes.get("servo")?.data.setNodeValue(angle);
+      content.prepareCapture();
+      recordCase(content);
+      return content.dataSet.getValueAtIndex(0, content.dataSet.attributes[1].id);
+    };
+
+    it.each(servoNodes)("records a $label servo as a percentage in proportion mode", ({ data }) => {
+      expect(recordServoAt(data, 90, "proportion")).toBe(50);
+      expect(recordServoAt(data, 180, "proportion")).toBe(100);
+    });
+
+    it.each(servoNodes)("records a $label servo in degrees by default", ({ data }) => {
+      expect(recordServoAt(data, 90)).toBe(90);
+    });
+
+    it("leaves other outputs alone in proportion mode", () => {
+      expect(recordServoAt({ type: "Demo Output", outputType: "Light Bulb" }, 1, "proportion")).toBe(1);
+    });
+  });
 });
 
 describe("getTimeAtRecordedIndex", () => {

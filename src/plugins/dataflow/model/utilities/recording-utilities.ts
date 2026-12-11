@@ -1,6 +1,20 @@
 import { DataflowContentModelType } from "../dataflow-content";
 import { addCanonicalCasesToDataSet, IDataSet } from "../../../../models/data/data-set";
 import { ICaseCreation } from "../../../../models/data/data-set-types";
+import { servoValueInDisplayUnits } from "../../nodes/utilities/servo";
+import { IDataflowNodeModel } from "../dataflow-program-model";
+import { IDemoOutputNodeModel } from "../../nodes/demo-output-node";
+import { ILiveOutputNodeModel } from "../../nodes/live-output-node";
+import { kServoOutputTypes } from "./node";
+
+// A servo stores degrees whatever the unit shows, so its column is converted to match its field.
+function recordedValue(data: IDataflowNodeModel["data"], servoProportionMode: boolean) {
+  const { nodeValue } = data;
+  const outputType = data.type === "Demo Output" ? (data as IDemoOutputNodeModel).outputType
+    : data.type === "Live Output" ? (data as ILiveOutputNodeModel).liveOutputType : undefined;
+  if (nodeValue == null || !outputType || !kServoOutputTypes.includes(outputType)) return nodeValue;
+  return servoValueInDisplayUnits(nodeValue, servoProportionMode);
+}
 
 // this function adds one to index to skip time attribute
 export function getAttributeIdForNode(dataSet: IDataSet, nodeIndex: number) {
@@ -15,6 +29,7 @@ export function getAttributeIdForNode(dataSet: IDataSet, nodeIndex: number) {
 
 export function recordCase(content: DataflowContentModelType) {
   const { dataSet, program } = content;
+  const servoProportionMode = content.outputConfig?.servoInputMode === "proportion";
 
   //Attributes look like the point number as col 1 followed by all nodes
   const aCase: ICaseCreation = {};
@@ -34,12 +49,11 @@ export function recordCase(content: DataflowContentModelType) {
     // last one.
     if (!key) return;
 
-    const { nodeValue } =  node.data;
     // TODO: This approach will show NaN as "NaN" in the table.
     // That is what was happening before.
     // Perhaps we want to show it as an empty value instead:
     // aCase[key] = nodeValue == null || isNaN(nodeValue) ? null : nodeValue;
-    aCase[key] = nodeValue;
+    aCase[key] = recordedValue(node.data, servoProportionMode);
     idx++;
   });
   addCanonicalCasesToDataSet(dataSet, [aCase]);

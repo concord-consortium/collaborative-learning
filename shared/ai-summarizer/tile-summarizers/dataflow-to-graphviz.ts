@@ -225,12 +225,26 @@ function propertiesToTableRows(
   });
 }
 
+function isServoNode(node: ProgramNode) {
+  const { type, outputType, liveOutputType } = node.data;
+  return (type === "Demo Output" && outputType === "Servo")
+    || (type === "Live Output" && liveOutputType === "Servo");
+}
+
+// A servo stores degrees (0-180); in proportion mode its field reads this instead, so the AI sees
+// the number the student does. Mirrors servoDisplayMessage in the dataflow plugin.
+function servoPercentLabel(nodeValue: string | undefined) {
+  const angle = Number(nodeValue);
+  if (nodeValue == null || !isFinite(angle)) return nodeValue;
+  return `${Math.round(angle / 180 * 100)}% rotation`;
+}
+
 /**
  * Converts a dataflow program object to Graphviz DOT format
  * @param program - The dataflow program object
  * @returns A string containing the Graphviz DOT representation
  */
-export function programToGraphviz(program: Program): string {
+export function programToGraphviz(program: Program, options?: { servoInputMode?: string }): string {
   const lines: string[] = [];
 
   // Start the digraph
@@ -314,7 +328,9 @@ export function programToGraphviz(program: Program): string {
   const getCurrentNodeValue = (node: ProgramNode): string | undefined => {
     const data = node.data as NodeDataBase;
     if (lastTick && data.tickEntries && data.tickEntries[lastTick]) {
-      return data.tickEntries[lastTick].nodeValue;
+      const nodeValue = data.tickEntries[lastTick].nodeValue;
+      return options?.servoInputMode === "proportion" && isServoNode(node)
+        ? servoPercentLabel(nodeValue) : nodeValue;
     }
     return undefined;
   };

@@ -35,6 +35,38 @@ describe("handleDataflowTile — unit output config note", () => {
     expect(result).not.toContain("Logic");
   });
 
+  // A servo stores degrees, but in proportion mode the student sees, and the table records, a
+  // percentage. The AI has to see the same number the student does.
+  describe("servo values", () => {
+    const servoProgram = (data: Record<string, unknown>) => ({
+      id: "p1",
+      recentTicks: ["t1"],
+      connections: {},
+      nodes: {
+        s1: { id: "s1", name: data.type, x: 0, y: 0, data: {
+          ...data, orderedDisplayName: "Servo 1", tickEntries: { t1: { nodeValue: "90" } }
+        } }
+      }
+    });
+    const servoNodes = [
+      { label: "Demo Output", data: { type: "Demo Output", outputType: "Servo" } },
+      { label: "Live Output", data: { type: "Live Output", liveOutputType: "Servo" } }
+    ];
+
+    it.each(servoNodes)("shows a $label servo as % rotation in proportion mode", ({ data }) => {
+      const result = handleDataflowTile(dataflowTile({
+        outputConfig: { servoInputMode: "proportion" }, program: servoProgram(data)
+      }));
+      expect(result).toContain("<td>nodeValue</td><td>50% rotation</td>");
+      expect(result).toContain("as a percentage of full rotation");
+    });
+
+    it.each(servoNodes)("shows a $label servo in degrees by default", ({ data }) => {
+      const result = handleDataflowTile(dataflowTile({ program: servoProgram(data) }));
+      expect(result).toContain("<td>nodeValue</td><td>90</td>");
+    });
+  });
+
   it("returns undefined for a non-dataflow tile", () => {
     const result = handleDataflowTile({ tile: { model: { content: { type: "Table" } } } } as any);
     expect(result).toBeUndefined();
