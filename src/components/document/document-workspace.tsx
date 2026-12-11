@@ -12,7 +12,11 @@ import {
 } from "../../models/document/document-types";
 import { createDefaultSectionedContent } from "../../models/document/sectioned-content";
 import { kImageTileType } from "../../models/tiles/image/image-content";
+import { DEBUG_OPEN_FAILURE } from "../../lib/debug";
 import { CanonicalSlotOwnerChangedError } from "../../lib/scoped-document-pointers";
+import { Logger } from "../../lib/logger";
+import { LogEventName } from "../../lib/logger-types";
+import { reportErrorToRollbar } from "../../lib/misc";
 import {
   removeLoadingMessage, showLoadingMessage, logLoadingAndDocumentMeasurements
 } from "../../utilities/loading-utils";
@@ -25,21 +29,38 @@ import "./document-workspace.scss";
 // single switch, which is the realistic case; the bound is what stops a run of switches from spinning.
 const kGroupDocumentOpenAttempts = 2;
 
+// Set from the "Building workspace" waits in the loading logs: about 1 load in 7 takes longer than
+// 3 s, and about 1 in 900 takes longer than 30 s and still finishes. A hung open never finishes, so
+// the longer wait catches it just as surely while rarely telling a slow load it has failed. A
+// document that arrives at any point replaces whichever message is up.
+const kDocumentLoadingMessageMs = 3 * 1000;
+const kDocumentOpenTimeoutMs = 30 * 1000;
+
 interface IProps extends IBaseProps {
+}
+
+interface IState {
+  primaryDocumentMessage?: "loading" | "failed";
 }
 
 
 @inject("stores")
 @observer
-export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
+export class DocumentWorkspaceComponent extends BaseComponent<IProps, IState> {
   private imageDragDrop: ImageDragDrop;
   private primaryDocument?: DocumentModelType;
   private primaryDocumentLoaded = false;
   private groupChangeDisposer?: IReactionDisposer;
   private unmounted = false;
+  private loadingMessageTimeout?: number;
+  private openTimeout?: number;
+  // Which open is in flight, so a timeout can say which one stalled. A saved key is read off the
+  // workspace instead, since nothing here opens it.
+  private primaryOpenPath?: "waiting-for-group" | "group" | "default";
 
   constructor(props: IProps) {
     super(props);
+    this.state = {};
 
     showLoadingMessage(`Building ${translate("workspace")}`);
     this.imageDragDrop = new ImageDragDrop({
@@ -48,6 +69,9 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   }
 
   public componentDidMount() {
+    this.loadingMessageTimeout =
+      window.setTimeout(this.handleDocumentLoadingMessageTimeout, kDocumentLoadingMessageMs);
+    this.openTimeout = window.setTimeout(this.handleDocumentOpenTimeout, kDocumentOpenTimeoutMs);
     this.guaranteeInitialDocuments();
 
     // Keep the primary document in step with the user's group. Watching the primary's group id
@@ -90,6 +114,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
 
   public componentWillUnmount() {
     this.unmounted = true;
+    this.clearOpenTimeouts();
     this.groupChangeDisposer?.();
   }
 
@@ -101,6 +126,11 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
       const primaryDocument = this.getPrimaryDocument(problemWorkspace.primaryDocumentKey);
       if (primaryDocument) {
         this.primaryDocumentLoaded = true;
+        this.clearOpenTimeouts();
+        // Nothing else takes a message down, and it would otherwise sit on top of working content.
+        if (this.state.primaryDocumentMessage) {
+          this.setState({ primaryDocumentMessage: undefined });
+        }
         const sections = this.stores.problem.sections;
         // Take into account that teachers have extra "curriculum documents" in the TeacherGuide tab
         let curriculumDocSections = [...sections]; //these are for the "Problem" tab
@@ -125,8 +155,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
     const groupVirtualDocument = comparisonDocumentKey
       && groups.virtualDocumentForGroup(comparisonDocumentKey);
 
-    if (!primaryDocument) {
-      return this.renderDocument("single-workspace", "primary");
+    // `localStorage.debug = "openFailure"` blanks the workspace and leaves the message up, which is
+    // the only way to see it: the failure it stands for cannot be produced on demand, and the real
+    // message takes itself down as soon as the document arrives.
+    if (!primaryDocument || DEBUG_OPEN_FAILURE) {
+      return this.renderDocument("single-workspace", "primary",
+        this.renderPrimaryDocumentMessage(DEBUG_OPEN_FAILURE ? "failed" : this.state.primaryDocumentMessage));
     }
 
     const CompareDocument = groupVirtualDocument
@@ -181,6 +215,40 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
     }
   }
 
+  private clearOpenTimeouts() {
+    window.clearTimeout(this.loadingMessageTimeout);
+    window.clearTimeout(this.openTimeout);
+    this.loadingMessageTimeout = undefined;
+    this.openTimeout = undefined;
+  }
+
+  private handleDocumentLoadingMessageTimeout = () => {
+    this.loadingMessageTimeout = undefined;
+    const { persistentUI: { problemWorkspace } } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+    this.setState({ primaryDocumentMessage: "loading" });
+  };
+
+  // The promise the primary document is awaited on has no reject path and no timeout, so a listener
+  // that never fires leaves this workspace blank indefinitely with nothing logged anywhere. The wait
+  // is bounded here because this is the only place that knows the student is looking at the gap.
+  private handleDocumentOpenTimeout = () => {
+    this.openTimeout = undefined;
+    const { persistentUI: { problemWorkspace }, user } = this.stores;
+    if (this.unmounted || this.getPrimaryDocument(problemWorkspace.primaryDocumentKey)) return;
+
+    this.setState({ primaryDocumentMessage: "failed" });
+    // The log message already carries the student, their class, the problem and any disconnect
+    // counts, so only what is particular to this failure is worth naming.
+    const openPath = problemWorkspace.primaryDocumentKey ? "saved" : this.primaryOpenPath;
+    const detail = {
+      waitedMs: kDocumentOpenTimeoutMs, openPath, startsInGroupDocument: this.startsInGroupDocumentAsStudent
+    };
+    Logger.log(LogEventName.PRIMARY_DOCUMENT_OPEN_FAILED, detail);
+    reportErrorToRollbar(new Error("The student's primary document did not open"),
+      { ...detail, userId: `${user.id}@${user.portal}` });
+  };
+
   private getDefaultDocumentContentSpec() {
     const { appConfig: { defaultDocumentType, defaultDocumentTemplate, defaultDocumentTemplateEnabled } }
       = this.stores;
@@ -219,6 +287,7 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
   }
 
   private async openDefaultPrimaryDocument() {
+    this.primaryOpenPath = "default";
     const defaultDocument = await this.guaranteeDefaultDocument();
     if (defaultDocument) {
       this.stores.persistentUI.problemWorkspace.setPrimaryDocument(defaultDocument);
@@ -227,11 +296,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
 
   // Opens the given group's document as the primary. Called from the group-change reaction, which fires
   // again if membership moves while the resolve is in flight, so a result for a group the student has
-  // since left is simply dropped. app.tsx only mounts the workspace once a student is in a group, so the
-  // group context db.requireGroupContext needs is already in place.
+  // since left is simply dropped. The reaction calls this only once the student has a current group, so
+  // the group context db.requireGroupContext needs is already in place.
   private async openGroupPrimaryDocument(groupId: string): Promise<void> {
     const { db, persistentUI: { problemWorkspace }, user } = this.stores;
     const stale = () => this.unmounted || user.currentGroupId !== groupId;
+    this.primaryOpenPath = "group";
     try {
       const groupDocument = await db.getOrCreateGroupDocument();
       if (stale()) return;
@@ -258,8 +328,12 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
             unit: { planningDocument }, user: { type: role } } = this.stores;
     if (!problemWorkspace.primaryDocumentKey) {
       if (this.startsInGroupDocumentAsStudent) {
-        // The group-change reaction opens the group document as the primary. The student's own default
-        // document is still guaranteed, without being shown — 4-up and publishing depend on it.
+        // The group-change reaction opens the group document as the primary, but only once the student's
+        // group is known. app.tsx can mount the workspace before a joinGroup it started has finished, so
+        // until the reaction starts the group open, a timeout should report the wait for the group.
+        this.primaryOpenPath = "waiting-for-group";
+        // The student's own default document is still guaranteed, without being shown — 4-up and
+        // publishing depend on it.
         const defaultDocument = await this.guaranteeDefaultDocument();
         if (!defaultDocument) {
           console.warn("Student's own default document was not created; 4-up and publishing need it");
@@ -297,6 +371,26 @@ export class DocumentWorkspaceComponent extends BaseComponent<IProps> {
         {child}
       </div>
     );
+  }
+
+  // The failure wording was settled with the product owner, so it is not to be reworded in passing. It
+  // names the two ways back in, because the alternative is a student who assumes the blank workspace is
+  // the lesson.
+  private renderPrimaryDocumentMessage(message?: "loading" | "failed") {
+    if (message === "loading") {
+      return (
+        <div className="document-open-message loading" role="status">
+          <p>Loading this document…</p>
+        </div>
+      );
+    }
+    if (message === "failed") {
+      return (
+        <div className="document-open-message failed" role="alert">
+          <p>Something went wrong loading this document. Please reload the page or use the link to open again.</p>
+        </div>
+      );
+    }
   }
 
   private renderComparisonPlaceholder() {
