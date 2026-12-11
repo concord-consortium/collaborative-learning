@@ -13,7 +13,7 @@ const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
 const kSelectionDashArray = "10 5";
 
-/** Given to the shape being edited, which shows a text box in place of its label. */
+/** Given to the shape or wire being edited, which shows a text box in place of its label. */
 export interface IFlowchartLabelEditor {
   onChange: (text: string) => void;
   /** Saves the text. Also called when the text box loses focus. */
@@ -107,8 +107,12 @@ function Label({ shape, width, height, text }: ILabelProps) {
   );
 }
 
-interface ILabelEditorProps extends ILabelProps {
+interface ILabelEditorProps {
+  text: string;
   editor: IFlowchartLabelEditor;
+  ariaLabel: string;
+  /** The text box's position and size, for the text typed so far. */
+  layout: (text: string) => React.CSSProperties;
 }
 
 /** True while an input method (IME) is composing, when Enter and Escape belong to the IME. */
@@ -118,7 +122,7 @@ function isComposing(e: KeyboardEvent) {
 
 /**
  * Ends an edit from its text box, then gives focus back to the canvas so Enter and Delete work on
- * the shape again. end() runs first, so the blur that follows finds no edit to save.
+ * the selection again. end() runs first, so the blur that follows finds no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
   const canvas = textArea?.closest<HTMLElement>(".flowchart-canvas");
@@ -126,8 +130,8 @@ function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
   canvas?.focus();
 }
 
-/** A text box over the label's box, as tall as the lines it holds so they stay centered. */
-function LabelEditor({ shape, width, height, text: startText, editor }: ILabelEditorProps) {
+/** A text box for editing a shape's or a wire's label. */
+export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILabelEditorProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   // The text box keeps its own text. React Flow hands a shape its data one render late, so a text
   // box showing the text from there would be set back after each keystroke, moving the cursor.
@@ -166,29 +170,39 @@ function LabelEditor({ shape, width, height, text: startText, editor }: ILabelEd
     if (!e.repeat) endEdit(textAreaRef.current, editor.onSave);
   };
 
-  const box = labelBox(shape, { width, height });
-  const lineCount = Math.max(layoutLabel(shape, text).lines.length, 1);
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setText(e.target.value);
     editor.onChange(e.target.value);
   };
-  const editorHeight = Math.min(lineCount * kFlowchartLabelLineHeight, box.height);
   return (
     // nodrag: React Flow would otherwise start dragging the shape on a press in the text box.
     <textarea ref={textAreaRef} className="flowchart-label-editor nodrag"
-      data-testid="flowchart-label-editor" aria-label="Shape label"
+      data-testid="flowchart-label-editor" aria-label={ariaLabel}
       value={text} onChange={handleChange}
       onKeyDown={handleKeyDown} onBlur={editor.onSave}
       style={{
-        left: box.x + kFlowchartLabelPadding,
-        top: box.y + (box.height - editorHeight) / 2,
-        width: Math.max(box.width - 2 * kFlowchartLabelPadding, 0),
-        height: editorHeight,
+        ...layout(text),
         fontFamily: defaultFontStack,
         fontSize: defaultFontSize,
         lineHeight: `${kFlowchartLabelLineHeight}px`
       }} />
   );
+}
+
+/** A text box over the shape's label box, as tall as the lines it holds so they stay centered. */
+function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & { editor: IFlowchartLabelEditor }) {
+  const box = labelBox(shape, { width, height });
+  const layout = (current: string) => {
+    const lineCount = Math.max(layoutLabel(shape, current).lines.length, 1);
+    const editorHeight = Math.min(lineCount * kFlowchartLabelLineHeight, box.height);
+    return {
+      left: box.x + kFlowchartLabelPadding,
+      top: box.y + (box.height - editorHeight) / 2,
+      width: Math.max(box.width - 2 * kFlowchartLabelPadding, 0),
+      height: editorHeight
+    };
+  };
+  return <LabelEditor text={text} editor={editor} ariaLabel="Shape label" layout={layout} />;
 }
 
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
@@ -212,7 +226,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart }, se
             strokeDasharray={kSelectionDashArray} pointerEvents="none" />
         }
       </svg>
-      {editor && <LabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
+      {editor && <ShapeLabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
       <ConnectionPoints wireStart={wireStart} />
     </div>
   );

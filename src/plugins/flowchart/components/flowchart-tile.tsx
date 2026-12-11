@@ -17,7 +17,7 @@ import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle } from "./flowchart-nodes";
-import { kFlowchartEdgeTypes } from "./flowchart-wire";
+import { IFlowchartWireData, kFlowchartEdgeTypes } from "./flowchart-wire";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
@@ -36,7 +36,7 @@ const kDraggedWireStyle = {
   strokeDasharray: "none", strokeLinecap: "butt" as const
 };
 
-/** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
+/** The shape or wire whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
 
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
@@ -66,7 +66,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // Whether a wire end is being dragged, which shows the points.
   const [movingWireEnd, setMovingWireEnd] = useState(false);
 
-  // The label being edited. The shape is sized to it on screen, and the model only changes when the
+  // The label being edited. A shape is sized to it on screen, and the model only changes when the
   // edit is saved. Handlers read the ref, since the text box can lose focus in the same tick as a
   // state change.
   const labelEditRef = useRef<ILabelEdit | null>(null);
@@ -76,24 +76,29 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     setLabelEdit(next);
   }, []);
 
+  const getLabeled = useCallback((id: string) => content.getNode(id) ?? content.getWire(id), [content]);
+
   const startLabelEdit = useCallback((id: string) => {
-    const node = content.getNode(id);
+    const labeled = getLabeled(id);
     // A double-click in the text box (to select a word) shouldn't start the edit over.
-    if (!node || labelEditRef.current?.id === id) return;
+    if (!labeled || labelEditRef.current?.id === id) return;
     content.setSelectedIds([id]);
-    updateLabelEdit({ id, startText: node.text, text: node.text });
-  }, [content, updateLabelEdit]);
+    updateLabelEdit({ id, startText: labeled.text, text: labeled.text });
+  }, [content, getLabeled, updateLabelEdit]);
 
   const saveLabelEdit = useCallback(() => {
     const edit = labelEditRef.current;
     if (!edit) return;
     updateLabelEdit(null);
-    const node = content.getNode(edit.id);
     const text = normalizeLabel(edit.text);
     // Comparing with the text the edit started with, not the label now, means an edit that
     // changed nothing never writes over a change another user made meanwhile.
-    if (node && text !== normalizeLabel(edit.startText)) {
+    if (text === normalizeLabel(edit.startText)) return;
+    const node = content.getNode(edit.id);
+    if (node) {
       content.setNodeLabel(edit.id, text, layoutLabel(node.shape, text).size);
+    } else {
+      content.setWireLabel(edit.id, text);
     }
   }, [content, updateLabelEdit]);
 
@@ -104,21 +109,23 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
 
   const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
 
-  // Undo or another user can remove the shape being edited. The edit ends, and focus goes back to
-  // the canvas unless it has already moved somewhere else.
-  const editedNode = labelEdit && !readOnly ? content.getNode(labelEdit.id) : undefined;
+  // Undo or another user can remove the shape or wire being edited. The edit ends, and focus goes
+  // back to the canvas unless it has already moved somewhere else.
+  const edited = labelEdit && !readOnly ? getLabeled(labelEdit.id) : undefined;
   useEffect(() => {
-    if (labelEdit && !editedNode) {
+    if (labelEdit && !edited) {
       updateLabelEdit(null);
       const focused = document.activeElement;
       if (focused === document.body || focused?.closest(".flowchart-label-editor")) {
         canvasRef.current?.focus();
       }
     }
-  }, [editedNode, labelEdit, updateLabelEdit]);
+  }, [edited, labelEdit, updateLabelEdit]);
+
+  const editor = { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit };
 
   const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
-    const editing = labelEdit && node === editedNode;
+    const editing = labelEdit && node === edited;
     const size = editing ? layoutLabel(node.shape, labelEdit.text).size : node;
     return {
       id: node.id,
@@ -128,9 +135,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         width: size.width,
         height: size.height,
         text: node.text,
-        editor: editing
-          ? { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit }
-          : undefined,
+        editor: editing ? editor : undefined,
         wireStart: wireStart?.node === node.id ? wireStart.point : undefined
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
@@ -139,7 +144,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     };
   });
 
-  const edges: Edge[] = content.wireList.map(wire => ({
+  const edges: Edge<IFlowchartWireData>[] = content.wireList.map(wire => ({
     id: wire.id,
     type: "wire",
     source: wire.fromNode,
@@ -149,6 +154,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     markerStart: wire.arrows === "start" || wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
+    data: { text: wire.text, editor: wire === edited ? editor : undefined },
     selected: !readOnly && content.isSelected(wire.id),
     // Only a selected wire's ends can be dragged.
     updatable: !wireTool && content.isSelected(wire.id)
@@ -202,7 +208,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button. Enter edits the label of the selected shape, when there is just one. The keys are
+  // button. Enter edits the label of the selected shape or wire, when there is just one. The keys are
   // handled on the canvas, which takes focus when a shape or the canvas is clicked, so typing in
   // the tile's title never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
@@ -212,11 +218,13 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
       e.preventDefault();
       content.deleteSelection();
     } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) {
-      // Box-selecting a shape selects its wires too, so only the shapes are counted.
-      const shapeIds = Array.from(content.selectedIds).filter(id => content.getNode(id));
-      if (shapeIds.length !== 1) return;
+      // Box-selecting a shape selects its wires too, so a wire is only edited when no shape is selected.
+      const selectedIds = Array.from(content.selectedIds);
+      const shapeIds = selectedIds.filter(id => content.getNode(id));
+      const toEdit = shapeIds.length ? shapeIds : selectedIds;
+      if (toEdit.length !== 1) return;
       e.preventDefault();
-      startLabelEdit(shapeIds[0]);
+      startLabelEdit(toEdit[0]);
     }
   }, [content, readOnly, startLabelEdit]);
 
@@ -285,6 +293,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
             onEdgesChange={readOnly ? undefined : applySelectChanges}
             onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
             onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => startLabelEdit(node.id)}
+            onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
             onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
             onEdgeUpdateStart={() => setMovingWireEnd(true)}
             onEdgeUpdateEnd={() => setMovingWireEnd(false)}

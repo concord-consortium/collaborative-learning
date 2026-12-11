@@ -408,6 +408,112 @@ describe("FlowchartToolComponent", () => {
     });
   });
 
+  describe("wire labels", () => {
+    let wireId: string;
+    let otherWireId: string;
+    beforeEach(() => {
+      wireId = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none").id;
+      otherWireId = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none").id;
+    });
+
+    const renderForEditing = (props: Partial<ITileProps> = {}) => {
+      mockLayout();
+      const result = renderTile(props);
+      const { container } = result;
+      const wire = (id: string) => container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
+      const label = () => container.querySelector<HTMLElement>(".flowchart-wire-label");
+      const textBox = () => container.querySelector<HTMLTextAreaElement>(".flowchart-label-editor");
+      const editByDoubleClick = (id: string) => {
+        act(() => { fireEvent.doubleClick(wire(id)); });
+        return textBox()!;
+      };
+      return { ...result, wire, label, textBox, editByDoubleClick };
+    };
+
+    it("starts editing when the wire is double-clicked, selects it, and saves on Enter", () => {
+      const { canvas, label, textBox, editByDoubleClick } = renderForEditing();
+      const spy = jest.spyOn(content, "setWireLabel");
+      const editor = editByDoubleClick(wireId);
+      expect(label()).toContainElement(editor);
+      expect(editor).toHaveAttribute("aria-label", "Wire label");
+      expect(editor).toHaveFocus();
+      expect(content.selectedIds).toEqual(new Set([wireId]));
+
+      act(() => { fireEvent.change(editor, { target: { value: " yes " } }); });
+      act(() => { fireEvent.keyDown(editor, { key: "Enter" }); });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(content.getWire(wireId)!.text).toBe("yes");
+      expect(textBox()).toBeNull();
+      expect(label()).toHaveTextContent("yes");
+      expect(canvas()).toHaveFocus();
+    });
+
+    it("selects the wire on a click on its label, and edits the label on a double-click", () => {
+      content.setWireLabel(wireId, "no");
+      const { label, textBox } = renderForEditing();
+      click(label()!);
+      expect(content.selectedIds).toEqual(new Set([wireId]));
+      act(() => { fireEvent.doubleClick(label()!); });
+      expect(textBox()).toHaveValue("no");
+    });
+
+    it("starts editing on Enter with one wire and no shapes selected, and not with two wires", () => {
+      const { canvas, textBox } = renderForEditing();
+      act(() => { content.setSelectedIds([wireId, otherWireId]); });
+      expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(false);
+      expect(textBox()).toBeNull();
+      act(() => { content.setSelectedIds([wireId]); });
+      expect(keyDown(canvas(), "Enter").defaultPrevented).toBe(true);
+      expect(textBox()).not.toBeNull();
+    });
+
+    it("cancels on Escape, writes nothing when unchanged, and removes the label when it's cleared", () => {
+      content.setWireLabel(wireId, "yes");
+      const { label, editByDoubleClick } = renderForEditing();
+      const spy = jest.spyOn(content, "setWireLabel");
+      let editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.change(editor, { target: { value: "maybe" } }); });
+      act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
+      editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.blur(editor); });
+      expect(spy).not.toHaveBeenCalled();
+      expect(content.getWire(wireId)!.text).toBe("yes");
+
+      editor = editByDoubleClick(wireId);
+      act(() => { fireEvent.change(editor, { target: { value: "  " } }); });
+      act(() => { fireEvent.blur(editor); });
+      expect(content.getWire(wireId)!.text).toBe("");
+      expect(label()).toBeNull();
+    });
+
+    it("ends the edit when the wire is removed, such as by undo", () => {
+      const { canvas, textBox, editByDoubleClick } = renderForEditing();
+      editByDoubleClick(wireId);
+      act(() => { content.deleteWires([wireId]); });
+      expect(textBox()).toBeNull();
+      expect(canvas()).toHaveFocus();
+    });
+
+    it("can't be edited in a read-only copy, or while a wire tool is in use", () => {
+      content.setWireLabel(wireId, "yes");
+      content.setSelectedIds([wireId]);
+      const setSelectedIds = jest.spyOn(content, "setSelectedIds");
+      const { canvas, wire, label, textBox, unmount } = renderForEditing({ readOnly: true });
+      act(() => { fireEvent.doubleClick(wire(wireId)); });
+      act(() => { fireEvent.doubleClick(label()!); });
+      keyDown(canvas(), "Enter");
+      expect(setSelectedIds).not.toHaveBeenCalled();
+      expect(textBox()).toBeNull();
+      unmount();
+
+      content.setWireTool("end");
+      const withWireTool = renderForEditing();
+      act(() => { fireEvent.doubleClick(withWireTool.wire(wireId)); });
+      act(() => { fireEvent.doubleClick(withWireTool.label()!); });
+      expect(withWireTool.textBox()).toBeNull();
+    });
+  });
+
   describe("read-only copy", () => {
     it("hides the selection and can't change the shapes or the selection", () => {
       content.setSelectedIds([rectId]);
@@ -462,6 +568,32 @@ describe("FlowchartToolComponent", () => {
       expectArrowheads(startArrow.id, true, false);
       expectArrowheads(endArrow.id, false, true);
       expectArrowheads(bothArrows.id, true, true);
+    });
+
+    it("draws a wire's label, and nothing for a wire without one", () => {
+      mockLayout();
+      const labeled = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none");
+      content.setWireLabel(labeled.id, "yes");
+      const { container } = renderTile();
+      const labels = Array.from(container.querySelectorAll(".flowchart-wire-label")).map(l => l.textContent);
+      expect(labels).toEqual(["yes"]);
+    });
+
+    it("centers a wire's label on the wire, and puts a loop's label past the loop, away from the shape", () => {
+      mockLayout();
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      const loop = content.addWire({ node: rectId, point: "bottom" }, { node: rectId, point: "bottom" }, "none");
+      content.setWireLabel(wire.id, "yes");
+      content.setWireLabel(loop.id, "again");
+      const { container } = renderTile();
+      const transforms = Array.from(container.querySelectorAll<HTMLElement>(".flowchart-wire-label"))
+        .map(l => [l.textContent, l.style.transform]);
+      expect(transforms).toEqual([
+        ["yes", "translate(-50%, -50%) translate(305px, 170px)"],
+        // 0.75 of the way out to the loop's tip (50px), and 4px more.
+        ["again", "translate(-50%, 0) translate(210px, 361.5px)"]
+      ]);
     });
 
     it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
