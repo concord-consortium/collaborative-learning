@@ -15,12 +15,8 @@ export function servoAngleForValue(value: number, proportionMode: boolean) {
   return Math.min(Math.max(scaled, kServoMinAngle), kServoMaxAngle);
 }
 
-const servoPercent = (angle: number) => (angle / kServoMaxAngle) * 100;
-
-/** A stored servo angle in the units the unit shows it in: % of full rotation or degrees. */
-export function servoValueInDisplayUnits(angle: number, proportionMode: boolean) {
-  return proportionMode ? servoPercent(angle) : angle;
-}
+/** A stored servo angle as the % of full rotation that proportion mode shows. */
+export const servoPercent = (angle: number) => (angle / kServoMaxAngle) * 100;
 
 /** How a servo minigraph is drawn: the units its field reads, and the full travel as the axis. */
 export function servoPlotScale(proportionMode: boolean): IPlotScale {

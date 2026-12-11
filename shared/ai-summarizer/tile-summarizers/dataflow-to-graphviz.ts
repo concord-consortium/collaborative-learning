@@ -225,18 +225,22 @@ function propertiesToTableRows(
   });
 }
 
-function isServoNode(node: ProgramNode) {
+// Two outputs store a value in other units than their block shows: a servo stores degrees (0-180)
+// but in proportion mode shows % rotation, and a demo gripper stores a 0-1 fraction but shows
+// % closed. The AI is given what the student sees, matching the dataflow plugin's display messages.
+function displayedNodeValue(node: ProgramNode, nodeValue: string | undefined, servoInputMode?: string) {
+  const value = Number(nodeValue);
+  if (nodeValue == null || !isFinite(value)) return nodeValue;
   const { type, outputType, liveOutputType } = node.data;
-  return (type === "Demo Output" && outputType === "Servo")
+  if (type === "Demo Output" && (outputType === "Grabber" || outputType === "Advanced Grabber")) {
+    return `${Math.round(value * 100)}% closed`;
+  }
+  const isServo = (type === "Demo Output" && outputType === "Servo")
     || (type === "Live Output" && liveOutputType === "Servo");
-}
-
-// A servo stores degrees (0-180); in proportion mode its field reads this instead, so the AI sees
-// the number the student does. Mirrors servoDisplayMessage in the dataflow plugin.
-function servoPercentLabel(nodeValue: string | undefined) {
-  const angle = Number(nodeValue);
-  if (nodeValue == null || !isFinite(angle)) return nodeValue;
-  return `${Math.round(angle / 180 * 100)}% rotation`;
+  if (isServo && servoInputMode === "proportion") {
+    return `${Math.round(value / 180 * 100)}% rotation`;
+  }
+  return nodeValue;
 }
 
 /**
@@ -328,9 +332,7 @@ export function programToGraphviz(program: Program, options?: { servoInputMode?:
   const getCurrentNodeValue = (node: ProgramNode): string | undefined => {
     const data = node.data as NodeDataBase;
     if (lastTick && data.tickEntries && data.tickEntries[lastTick]) {
-      const nodeValue = data.tickEntries[lastTick].nodeValue;
-      return options?.servoInputMode === "proportion" && isServoNode(node)
-        ? servoPercentLabel(nodeValue) : nodeValue;
+      return displayedNodeValue(node, data.tickEntries[lastTick].nodeValue, options?.servoInputMode);
     }
     return undefined;
   };

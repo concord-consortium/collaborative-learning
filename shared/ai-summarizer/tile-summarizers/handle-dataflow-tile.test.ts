@@ -37,8 +37,8 @@ describe("handleDataflowTile — unit output config note", () => {
 
   // A servo stores degrees, but in proportion mode the student sees, and the table records, a
   // percentage. The AI has to see the same number the student does.
-  describe("servo values", () => {
-    const servoProgram = (data: Record<string, unknown>) => ({
+  describe("output values stored in other units than they show", () => {
+    const outputProgram = (data: Record<string, unknown>) => ({
       id: "p1",
       recentTicks: ["t1"],
       connections: {},
@@ -55,15 +55,23 @@ describe("handleDataflowTile — unit output config note", () => {
 
     it.each(servoNodes)("shows a $label servo as % rotation in proportion mode", ({ data }) => {
       const result = handleDataflowTile(dataflowTile({
-        outputConfig: { servoInputMode: "proportion" }, program: servoProgram(data)
+        outputConfig: { servoInputMode: "proportion" }, program: outputProgram(data)
       }));
       expect(result).toContain("<td>nodeValue</td><td>50% rotation</td>");
       expect(result).toContain("as a percentage of full rotation");
     });
 
     it.each(servoNodes)("shows a $label servo in degrees by default", ({ data }) => {
-      const result = handleDataflowTile(dataflowTile({ program: servoProgram(data) }));
+      const result = handleDataflowTile(dataflowTile({ program: outputProgram(data) }));
       expect(result).toContain("<td>nodeValue</td><td>90</td>");
+    });
+
+    // A demo gripper stores a 0-1 fraction but shows "% closed".
+    it.each(["Grabber", "Advanced Grabber"])("shows a demo %s as % closed", outputType => {
+      const program = outputProgram({ type: "Demo Output", outputType });
+      program.nodes.s1.data.tickEntries.t1.nodeValue = "0.5";
+      const result = handleDataflowTile(dataflowTile({ program }));
+      expect(result).toContain("<td>nodeValue</td><td>50% closed</td>");
     });
   });
 

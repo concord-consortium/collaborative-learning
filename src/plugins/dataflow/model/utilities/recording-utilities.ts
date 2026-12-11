@@ -1,19 +1,29 @@
 import { DataflowContentModelType } from "../dataflow-content";
 import { addCanonicalCasesToDataSet, IDataSet } from "../../../../models/data/data-set";
 import { ICaseCreation } from "../../../../models/data/data-set-types";
-import { servoValueInDisplayUnits } from "../../nodes/utilities/servo";
+import { servoPercent } from "../../nodes/utilities/servo";
 import { IDataflowNodeModel } from "../dataflow-program-model";
 import { IDemoOutputNodeModel } from "../../nodes/demo-output-node";
 import { ILiveOutputNodeModel } from "../../nodes/live-output-node";
-import { kServoOutputTypes } from "./node";
+import { kDemoGripperOutputTypes, kServoOutputTypes } from "./node";
 
-// A servo stores degrees whatever the unit shows, so its column is converted to match its field.
+// Converting to a percentage can turn 0.07 into 7.000000000000001, which export and the AI would show.
+const roundPercent = (percent: number) => Math.round(percent * 1e4) / 1e4;
+
+// Each column is recorded in the units its block shows. Two outputs store something else: a servo
+// stores degrees whatever the unit shows, and a demo gripper a 0-1 fraction it shows as "% closed".
 function recordedValue(data: IDataflowNodeModel["data"], servoProportionMode: boolean) {
   const { nodeValue } = data;
+  if (nodeValue == null) return nodeValue;
   const outputType = data.type === "Demo Output" ? (data as IDemoOutputNodeModel).outputType
     : data.type === "Live Output" ? (data as ILiveOutputNodeModel).liveOutputType : undefined;
-  if (nodeValue == null || !outputType || !kServoOutputTypes.includes(outputType)) return nodeValue;
-  return servoValueInDisplayUnits(nodeValue, servoProportionMode);
+  if (data.type === "Demo Output" && outputType && kDemoGripperOutputTypes.includes(outputType)) {
+    return roundPercent(nodeValue * 100);
+  }
+  if (outputType && kServoOutputTypes.includes(outputType) && servoProportionMode) {
+    return roundPercent(servoPercent(nodeValue));
+  }
+  return nodeValue;
 }
 
 // this function adds one to index to skip time attribute
