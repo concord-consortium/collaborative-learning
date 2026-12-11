@@ -637,20 +637,27 @@ describe("FlowchartToolComponent", () => {
           .toEqual([[rectId, "right", diamondId, "left"]]);
       });
 
-      it("takes a tap that wobbles for a click, not a loop", async () => {
+      it("takes taps that wobble for clicks, whether released on or off the point", () => {
         const { container } = renderTile();
         useTool("none");
-        under = point(container, rectId, "top");
         const touchAt = (clientX: number) =>
           ({ touches: [{ clientX, clientY: 0 }], changedTouches: [{ clientX, clientY: 0 }] });
-        act(() => { fireEvent.touchStart(under!, touchAt(0)); });
-        act(() => { fireEvent.touchMove(document, touchAt(6)); });
-        act(() => { fireEvent.touchEnd(document, { changedTouches: [{ clientX: 6, clientY: 0 }] }); });
-        // The browser follows a tap with mouse events and a click, in a later task.
-        await act(() => new Promise(resolve => setTimeout(resolve)));
-        click(under);
-        expect(content.wires.size).toBe(0);
+        // Returns whether the release went uncancelled, which would let the browser follow the tap
+        // with mouse events and a click.
+        const tap = (pt: Element, releasedOver: Element | null) => {
+          let uncancelled = true;
+          under = pt;
+          act(() => { fireEvent.touchStart(pt, touchAt(0)); });
+          under = releasedOver;
+          act(() => { fireEvent.touchMove(document, touchAt(6)); });
+          act(() => { uncancelled = fireEvent.touchEnd(document, { changedTouches: [{ clientX: 6, clientY: 0 }] }); });
+          return uncancelled;
+        };
+        expect(tap(point(container, rectId, "top"), point(container, rectId, "top"))).toBe(false);
         expect(point(container, rectId, "top")).toHaveClass("wire-start");
+        expect(tap(point(container, diamondId, "left"), null)).toBe(false);
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "top", diamondId, "left"]]);
       });
 
       it("doesn't start a wire from a point without a wire tool", () => {

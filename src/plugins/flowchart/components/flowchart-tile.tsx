@@ -42,9 +42,8 @@ interface ILabelEdit { id: string; startText: string; text: string; }
 /** A wire being dragged from a point, and whether it was dropped on another point. */
 interface IWireDrag { from: IWireEnd; connected: boolean; }
 
-/** Whether a mouse or touch release is over the given point. */
-function isReleasedOver(e: MouseEvent | TouchEvent, { node, point }: IWireEnd) {
-  const { clientX, clientY } = "changedTouches" in e ? e.changedTouches[0] : e;
+/** Whether a mouse release is over the given point. */
+function isReleasedOver({ clientX, clientY }: MouseEvent, { node, point }: IWireEnd) {
   const pointElt = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".flowchart-point");
   return pointElt?.dataset.nodeid === node && pointElt.dataset.handleid === point;
 }
@@ -206,7 +205,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
 
   // While a wire tool is in use, a wire can also be dragged from one point to another. React Flow
   // calls these for every press on a point, clicks included. A press that isn't dropped on another
-  // point counts as a click on its own point: handleWireClick gets the click when the release is
+  // point counts as a click on its own point: handleWireClick gets the click when a mouse is released
   // over that point, and handleConnectEnd handles it otherwise, since the click goes elsewhere.
   const handleConnectStart = useCallback((_e: unknown, { nodeId, handleId }: OnConnectStartParams) => {
     if (!wireTool || !nodeId || !isFlowchartPoint(handleId)) return;
@@ -227,14 +226,21 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     const drag = wireDragRef.current;
     wireDragRef.current = null;
     setWireDragStart(null);
-    if (!drag || (!drag.connected && isReleasedOver(e, drag.from))) return;
+    if (!drag) return;
+    const isTouch = "changedTouches" in e;
+    if (!isTouch && !drag.connected && isReleasedOver(e, drag.from)) return;
     if (drag.connected) {
       setWireStart(null);
     } else {
       clickPoint(drag.from);
     }
-    ignoreClickRef.current = true;
-    setTimeout(() => { ignoreClickRef.current = false; });
+    if (isTouch) {
+      // Stops the mouse events and click the browser sends after a tap, in a later task.
+      e.preventDefault();
+    } else {
+      ignoreClickRef.current = true;
+      setTimeout(() => { ignoreClickRef.current = false; });
+    }
   }, [clickPoint]);
 
   // React Flow stops presses from reaching anything above a shape, so this listens in the capture
