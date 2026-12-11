@@ -10,8 +10,7 @@ import { kDemoGripperOutputTypes, kServoOutputTypes } from "./node";
 // Converting to a percentage can turn 0.07 into 7.000000000000001, which export and the AI would show.
 const roundPercent = (percent: number) => Math.round(percent * 1e4) / 1e4;
 
-// Each column is recorded in the units its block shows. Two outputs store something else: a servo
-// stores degrees whatever the unit shows, and a demo gripper a 0-1 fraction it shows as "% closed".
+// Each column is recorded in the units its block shows, which for these outputs is not what they store.
 function recordedValue(data: IDataflowNodeModel["data"], servoProportionMode: boolean) {
   const { nodeValue } = data;
   if (nodeValue == null) return nodeValue;
