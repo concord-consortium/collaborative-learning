@@ -46,6 +46,20 @@ function initRollbar(stores: IStores, problemId: string) {
   }
 }
 
+/**
+ * Reports a failure the app catches and handles as an error item in Rollbar.
+ *
+ * Rollbar records errors by itself only when they go uncaught. CLUE log events also reach Rollbar,
+ * through the log listener in `problemLoaded`, but only as telemetry: a trail attached to the
+ * session's next error, not an item of its own. A handled failure needs this call to appear in
+ * Rollbar's item list, where it can be searched and can trigger alerts.
+ */
+export function reportErrorToRollbar(error: unknown, payload?: Record<string, unknown>) {
+  const _Rollbar = (window as any).Rollbar;
+  if (typeof _Rollbar?.error !== "function") return;
+  _Rollbar.error(error instanceof Error ? error : String(error), payload);
+}
+
 export function problemLoaded(stores: IStores, problemId: string) {
   setPageTitle(stores);
   initRollbar(stores, problemId);

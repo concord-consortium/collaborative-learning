@@ -11,6 +11,26 @@
 .single-workspace {
   position: relative;
   height: 100%;
+
+  // Deliberately the same block as .comparison-placeholder, the other "there is nothing on this
+  // side" panel: the two should keep looking alike, so restyling one means restyling both.
+  .document-open-message {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    color: #000;
+    background-color: #F8FCFE;
+    margin: $margin;
+    padding: 0 $double-margin;
+    border: $border-width solid $border-color;
+    border-radius: $border-radius;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
 }
 
 .left-workspace {
