@@ -58,7 +58,7 @@ describe("handleDataflowTile — unit output config note", () => {
         outputConfig: { servoInputMode: "proportion" }, program: outputProgram(data)
       }));
       expect(result).toContain("<td>nodeValue</td><td>50% rotation</td>");
-      expect(result).toContain("as a percentage of full rotation");
+      expect(result).toContain("A recorded Servo column headed with (%) holds that percentage");
     });
 
     it.each(servoNodes)("shows a $label servo in degrees by default", ({ data }) => {
@@ -69,9 +69,10 @@ describe("handleDataflowTile — unit output config note", () => {
     // A demo gripper stores a 0-1 fraction but shows "% closed".
     it.each(["Grabber", "Advanced Grabber"])("shows a demo %s as % closed", outputType => {
       const program = outputProgram({ type: "Demo Output", outputType });
-      program.nodes.s1.data.tickEntries.t1.nodeValue = "0.5";
+      // The block rounds to the nearest 10%, so 0.07 reads "10% closed" on screen.
+      program.nodes.s1.data.tickEntries.t1.nodeValue = "0.07";
       const result = handleDataflowTile(dataflowTile({ program }));
-      expect(result).toContain("<td>nodeValue</td><td>50% closed</td>");
+      expect(result).toContain("<td>nodeValue</td><td>10% closed</td>");
     });
   });
 

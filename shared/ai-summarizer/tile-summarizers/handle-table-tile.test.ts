@@ -1,4 +1,4 @@
-import { describeTableObject } from "./handle-table-tile";
+import { describeTableObject, handleTableTile } from "./handle-table-tile";
 import { NormalizedDataSet } from "../ai-summarizer-types";
 
 const dataSet: NormalizedDataSet = {
@@ -46,5 +46,23 @@ describe("describeTableObject", () => {
 
   it("falls back to a clumsy phrase for an object type it does not handle", () => {
     expect(describe_("c1", "row")).toBe("row c1");
+  });
+});
+
+describe("handleTableTile", () => {
+  // A bare 50 means something else in a column of degrees than in a column of percentages.
+  it("puts a column's units in its header", () => {
+    const withUnits: NormalizedDataSet = {
+      ...dataSet,
+      attributes: [{ id: "a1", name: "Servo 1", units: "%", values: ["50"] }],
+      numCases: 1,
+      data: [["50"]]
+    };
+    const result = handleTableTile({
+      tile: { model: { id: "table1", content: { type: "Table" } }, sharedDataSet: withUnits },
+      dataSets: [withUnits],
+      options: { dataSetTables: "full" }
+    } as any);
+    expect(result).toContain("| Servo 1 (%) |");
   });
 });

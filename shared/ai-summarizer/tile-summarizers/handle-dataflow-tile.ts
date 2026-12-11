@@ -25,8 +25,9 @@ export function handleDataflowTile({ tile }: TileHandlerParams): string|undefine
   if (outputConfig?.servoInputMode === "proportion") {
     result += " In this unit the Servo output accepts a value from 0 to 1 (a proportion), not 0 to 180 " +
       `degrees: 0 = no rotation, 1 = full rotation. ${displayNameForType("Logic")}-block outputs (0 or 1) ` +
-      "can be wired straight to it. Its value is shown, and recorded in tables, as a percentage of full " +
-      "rotation (0 to 100).";
+      "can be wired straight to it. Its value is shown as a percentage of full rotation (0 to 100). A " +
+      "recorded Servo column headed with (%) holds that percentage; one without it was recorded in " +
+      "degrees (0 to 180).";
   }
 
   if (!tile.model.content.program) return result;

@@ -49,6 +49,11 @@ export function generateVariablesMarkdownTable(variables: NormalizedVariable[]) 
   ]));
 }
 
+/** A data table's header for a column: its name, with its units when it has any. */
+export function attributeColumnHeader(attr: NormalizedAttribute) {
+  return attr.units ? `${attr.name} (${attr.units})` : attr.name;
+}
+
 const attributeHeaders = ["id", "Name", "Formula"];
 export function generateAttributesMarkdownTable(attributes: NormalizedAttribute[]) {
   return generateMarkdownTable(attributeHeaders, attributes.map(attr => [

@@ -233,7 +233,7 @@ function displayedNodeValue(node: ProgramNode, nodeValue: string | undefined, se
   if (nodeValue == null || !isFinite(value)) return nodeValue;
   const { type, outputType, liveOutputType } = node.data;
   if (type === "Demo Output" && (outputType === "Grabber" || outputType === "Advanced Grabber")) {
-    return `${Math.round(value * 100)}% closed`;
+    return `${Math.round(value * 10) * 10}% closed`;
   }
   const isServo = (type === "Demo Output" && outputType === "Servo")
     || (type === "Live Output" && liveOutputType === "Servo");
