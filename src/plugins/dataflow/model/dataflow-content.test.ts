@@ -490,7 +490,7 @@ describe("recordCase", () => {
       { label: "Live Output", data: { type: "Live Output", liveOutputType: "Servo" } }
     ];
 
-    const contentWithOutput = (data: Record<string, unknown>, value: number, servoInputMode?: "proportion") => {
+    const recordOutputAt = (data: Record<string, unknown>, value: number, servoInputMode?: "proportion") => {
       const content = setupContentWithSharedModel();
       content.setOutputConfig({ servoInputMode });
       content.program.addNodeSnapshot({
@@ -498,16 +498,9 @@ describe("recordCase", () => {
       } as any);
       content.program.addNewTick(uniqueId());
       content.program.nodes.get("servo")?.data.setNodeValue(value);
-      return content;
-    };
-    const recordedValues = (content: DataflowContentModelType) =>
-      content.dataSet.cases.map((_c, i) => content.dataSet.getValueAtIndex(i, content.dataSet.attributes[1].id));
-
-    const recordOutputAt = (data: Record<string, unknown>, value: number, servoInputMode?: "proportion") => {
-      const content = contentWithOutput(data, value, servoInputMode);
       content.prepareCapture();
       recordCase(content);
-      return recordedValues(content)[0];
+      return content.dataSet.getValueAtIndex(0, content.dataSet.attributes[1].id);
     };
 
     it.each(servoNodes)("records a $label servo as a percentage in proportion mode", ({ data }) => {
@@ -528,43 +521,6 @@ describe("recordCase", () => {
       expect(recordOutputAt({ type: "Demo Output", outputType }, 0.5)).toBe(50);
       // Without rounding, 0.07 * 100 records as 7.000000000000001.
       expect(recordOutputAt({ type: "Demo Output", outputType }, 0.07)).toBe(7);
-    });
-
-    it("marks only the columns it records as percentages", () => {
-      const content = contentWithOutput(servoNodes[0].data, 90, "proportion");
-      content.program.addNodeSnapshot({
-        id: "bulb", name: "Demo Output", x: 0, y: 0,
-        data: { type: "Demo Output", outputType: "Light Bulb", orderedDisplayName: "Bulb 1" }
-      } as any);
-      content.prepareCapture();
-      expect(content.dataSet.attributes.map(a => a.units)).toEqual(["", "%", ""]);
-    });
-
-    // A table captured before servos were recorded as percentages holds degrees. Rows appended to
-    // it have to stay in degrees, or one column would hold both.
-    describe("a capture recorded before the change", () => {
-      const legacyCapture = () => {
-        const content = contentWithOutput(servoNodes[0].data, 90, "proportion");
-        content.prepareCapture();
-        content.dataSet.attributes[1].setUnits("");
-        recordCase(content);
-        return content;
-      };
-
-      it("keeps appending in the units it already holds", () => {
-        const content = legacyCapture();
-        content.startRecording(jest.fn());
-        recordCase(content);
-        expect(recordedValues(content)).toEqual([90, 90]);
-        expect(content.dataSet.attributes[1].units).toBe("");
-      });
-
-      it("records percentages once it is cleared", () => {
-        const content = legacyCapture();
-        content.clearRecording();
-        recordCase(content);
-        expect(recordedValues(content)).toEqual([50]);
-      });
     });
 
     // The live gripper already stores a percentage.

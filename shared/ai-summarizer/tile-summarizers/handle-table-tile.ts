@@ -1,10 +1,8 @@
 import {
-  AiSummarizerOptions, AnnotationDescriberParams, NormalizedDataSet, TileHandlerParams
+  AiSummarizerOptions, AnnotationDescriberParams, NormalizedAttribute, NormalizedDataSet, TileHandlerParams
 } from "../ai-summarizer-types";
 import { decipherCellId } from "../../annotations/object-ids";
-import {
-  attributeColumnHeader, generateMarkdownTable, genericObjectPhrase, pluralize
-} from "../ai-summarizer-utils";
+import { generateMarkdownTable, genericObjectPhrase, pluralize } from "../ai-summarizer-utils";
 
 // After this many rows a table is truncated with a "...and N more rows" note. Applies regardless
 // of AiSummarizerOptions.dataSetTables -- unlike the document-level "Data Sets" summary, "full"
@@ -67,7 +65,7 @@ function summarizeInlineColumns(columns: InlineTableColumn[], options: AiSummari
 }
 
 function summarizeDataSet(dataSet: NormalizedDataSet): string {
-  const headers = dataSet.attributes.map(attributeColumnHeader);
+  const headers = dataSet.attributes.map((attr: NormalizedAttribute) => attr.name);
   return renderCappedTable(headers, dataSet.data);
 }
 

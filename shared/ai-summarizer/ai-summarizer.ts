@@ -11,8 +11,7 @@ import {
   NormalizedVariable, SharedModelMapEntry, TileMap
 } from "./ai-summarizer-types";
 import {
-  attributeColumnHeader, generateAttributesMarkdownTable, generateMarkdownTable, generateVariablesMarkdownTable,
-  heading, pluralize
+  generateAttributesMarkdownTable, generateMarkdownTable, generateVariablesMarkdownTable, heading, pluralize
 } from "./ai-summarizer-utils";
 import { annotationsSummary } from "./annotations-summary";
 import { rowsSummary, tileSummary } from "./ai-tile-summarizer";
@@ -369,7 +368,7 @@ export function documentSummary(preamble: string, dataSets: NormalizedDataSet[],
         const caseData = options.dataSetTables === "schema-only"
           ? `There are ${dataSet.numCases} ${caseWord} in this data set.\n`
           : `There are ${dataSet.numCases} ${caseWord} in this data set, shown below in a Markdown table.\n\n` +
-            `${generateMarkdownTable(dataSet.attributes.map(attributeColumnHeader), dataSet.data)}\n`;
+            `${generateMarkdownTable(dataSet.attributes.map(a => a.name), dataSet.data)}\n`;
         return heading(headingLevel + 2, dataSet.name || `Data set ${dataSet.id}`) +
           `This data set has an id of ${dataSet.id} and is used in ${dataSet.tileIds.length} ${tileWord}.\n` +
           `It contains ${dataSet.attributes.length} ${attributeWord}, described in the following Markdown table.\n\n` +

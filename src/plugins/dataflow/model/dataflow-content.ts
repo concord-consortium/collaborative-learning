@@ -32,7 +32,7 @@ import { getTileModel } from "../../../models/tiles/tile-model";
 import { IClueTileObject } from "../../../models/annotations/clue-object";
 import { IConnectFailure } from "./connect-failures";
 import { NodeChannelInfo } from "./utilities/channel";
-import { kPercentUnits, percentConversion, recordCase } from "./utilities/recording-utilities";
+import { recordCase } from "./utilities/recording-utilities";
 import { simulatedChannelId } from "./utilities/simulated-channel";
 import { simulatedHubName } from "./utilities/simulated-output";
 
@@ -703,13 +703,6 @@ export const DataflowContentModel = TileContentModel
         addAttributeToDataSet(self.dataSet, { name: kPointAttributeName });
         self.program.nodes.forEach((n) => { //add attributes based on nodes in tile
           n.data.orderedDisplayName && self.addNewAttrFromNode(n.id, n.data.orderedDisplayName);
-        });
-      }
-      // Only an empty table: marking columns that already hold rows would relabel their old units.
-      if (self.dataSet.cases.length === 0) {
-        const servoProportionMode = self.outputConfig?.servoInputMode === "proportion";
-        captureColumnsWithNodes(self.dataSet, self.program).forEach(({ attr, node }) => {
-          attr.setUnits(percentConversion(node.data, servoProportionMode) ? kPercentUnits : "");
         });
       }
       self.dataSet.setName(captureName(self.dataSet.name, startedAt));

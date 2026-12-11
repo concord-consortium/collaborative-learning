@@ -58,7 +58,7 @@ describe("handleDataflowTile — unit output config note", () => {
         outputConfig: { servoInputMode: "proportion" }, program: outputProgram(data)
       }));
       expect(result).toContain("<td>nodeValue</td><td>50% rotation</td>");
-      expect(result).toContain("A recorded Servo column headed with (%) holds that percentage");
+      expect(result).toContain("as a percentage of full rotation");
     });
 
     it.each(servoNodes)("shows a $label servo in degrees by default", ({ data }) => {
