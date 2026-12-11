@@ -3,7 +3,7 @@ import { observer } from "mobx-react";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Connection, ConnectionLineType, ConnectionMode, Controls, Edge, EdgeChange, MarkerType, Node, NodeChange,
-  NodeDragHandler, ReactFlow, SelectionMode, XYPosition
+  NodeDragHandler, OnConnectStartParams, ReactFlow, SelectionMode, XYPosition
 } from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
@@ -39,6 +39,16 @@ const kDraggedWireStyle = {
 /** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
 
+/** A wire being dragged from a point, and whether it was dropped on another point. */
+interface IWireDrag { from: IWireEnd; connected: boolean; }
+
+/** Whether a mouse or touch release is over the given point. */
+function isReleasedOver(e: MouseEvent | TouchEvent, { node, point }: IWireEnd) {
+  const { clientX, clientY } = "changedTouches" in e ? e.changedTouches[0] : e;
+  const pointElt = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".flowchart-point");
+  return pointElt?.dataset.nodeid === node && pointElt.dataset.handleid === point;
+}
+
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
   const content = model.content;
   if (!isFlowchartContentModel(content)) {
@@ -57,12 +67,19 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const [hadShapesOnLoad] = useState(() => content.nodes.size > 0);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  // The wire tool in use, if any. While one is, clicks place wires (see handleWireClick) and
+  // The wire tool in use, if any. While one is, clicking or dragging between points places wires and
   // nothing can be selected, dragged or edited.
   const wireTool = readOnly ? undefined : content.wireTool;
   // The first end of a half-placed wire. Picking another wire tool, or putting it away, cancels it.
   const [wireStart, setWireStart] = useState<IWireEnd | null>(null);
   useEffect(() => setWireStart(null), [wireTool]);
+  // The wire being dragged from a point, if any (see handleConnectStart). The point it's dragged
+  // from shows as the wire's start while the drag is under way.
+  const wireDragRef = useRef<IWireDrag | null>(null);
+  const [wireDragStart, setWireDragStart] = useState<IWireEnd | null>(null);
+  // Set when a drag ends, so the click the browser sends straight after the release, if any, isn't
+  // taken for a click on a point.
+  const ignoreClickRef = useRef(false);
   // Whether a wire end is being dragged, which shows the points.
   const [movingWireEnd, setMovingWireEnd] = useState(false);
 
@@ -117,6 +134,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     }
   }, [editedNode, labelEdit, updateLabelEdit]);
 
+  const shownWireStart = wireDragStart ?? wireStart;
   const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
     const editing = labelEdit && node === editedNode;
     const size = editing ? layoutLabel(node.shape, labelEdit.text).size : node;
@@ -131,7 +149,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         editor: editing
           ? { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit }
           : undefined,
-        wireStart: wireStart?.node === node.id ? wireStart.point : undefined
+        wireStart: shownWireStart?.node === node.id ? shownWireStart.point : undefined,
+        wiring: !!wireTool
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
       // otherwise show it too.
@@ -155,23 +174,68 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }));
 
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
-  // same one for a loop, finishes it. Clicking anywhere else cancels it. Clicks rather than
-  // presses, since a tap on a touch screen sends both a touch and a mouse press.
+  // same one for a loop, finishes it.
+  const clickPoint = useCallback((end: IWireEnd) => {
+    if (!wireTool) return;
+    if (!wireStart || !content.getNode(wireStart.node)) {
+      // Also starts over when undo or another user has removed the start's shape.
+      setWireStart(end);
+    } else {
+      content.addWire(wireStart, end, wireTool);
+      setWireStart(null);
+    }
+  }, [content, wireStart, wireTool]);
+
+  // Clicking anywhere but a point cancels a started wire. Clicks rather than presses, since a tap on
+  // a touch screen sends both a touch and a mouse press.
   const handleWireClick = useCallback((e: React.MouseEvent) => {
     if (!wireTool) return;
+    if (ignoreClickRef.current) {
+      ignoreClickRef.current = false;
+      return;
+    }
     const pointElt = (e.target as HTMLElement).closest<HTMLElement>(".flowchart-point");
     const node = pointElt?.dataset.nodeid;
     const point = pointElt?.dataset.handleid;
     if (!node || !isFlowchartPoint(point)) {
       setWireStart(null);
-    } else if (!wireStart || !content.getNode(wireStart.node)) {
-      // Also starts over when undo or another user has removed the start's shape.
-      setWireStart({ node, point });
     } else {
-      content.addWire(wireStart, { node, point }, wireTool);
-      setWireStart(null);
+      clickPoint({ node, point });
     }
-  }, [content, wireStart, wireTool]);
+  }, [clickPoint, wireTool]);
+
+  // While a wire tool is in use, a wire can also be dragged from one point to another. React Flow
+  // calls these for every press on a point, clicks included. A press that isn't dropped on another
+  // point counts as a click on its own point: handleWireClick gets the click when the release is
+  // over that point, and handleConnectEnd handles it otherwise, since the click goes elsewhere.
+  const handleConnectStart = useCallback((_e: unknown, { nodeId, handleId }: OnConnectStartParams) => {
+    if (!wireTool || !nodeId || !isFlowchartPoint(handleId)) return;
+    const from = { node: nodeId, point: handleId };
+    wireDragRef.current = { from, connected: false };
+    setWireDragStart(from);
+  }, [wireTool]);
+
+  // The connection's source is always the point the drag started from.
+  const handleConnect = useCallback(({ target, targetHandle }: Connection) => {
+    const drag = wireDragRef.current;
+    if (!wireTool || !drag || !target || !isFlowchartPoint(targetHandle)) return;
+    content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
+    drag.connected = true;
+  }, [content, wireTool]);
+
+  const handleConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
+    const drag = wireDragRef.current;
+    wireDragRef.current = null;
+    setWireDragStart(null);
+    if (!drag || (!drag.connected && isReleasedOver(e, drag.from))) return;
+    if (drag.connected) {
+      setWireStart(null);
+    } else {
+      clickPoint(drag.from);
+    }
+    ignoreClickRef.current = true;
+    setTimeout(() => { ignoreClickRef.current = false; });
+  }, [clickPoint]);
 
   // React Flow stops presses from reaching anything above a shape, so this listens in the capture
   // phase. Any press in the tile makes it the one selected tile. The tile handles its own
@@ -288,6 +352,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
             onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
             onEdgeUpdateStart={() => setMovingWireEnd(true)}
             onEdgeUpdateEnd={() => setMovingWireEnd(false)}
+            onConnectStart={readOnly ? undefined : handleConnectStart}
+            onConnect={readOnly ? undefined : handleConnect}
+            onConnectEnd={readOnly ? undefined : handleConnectEnd}
+            // handleWireClick handles clicks on points, so React Flow doesn't keep its own click-to-connect state.
+            connectOnClick={false}
             defaultViewport={kDefaultViewport}
             minZoom={kMinZoom}
             nodesDraggable={!readOnly && !wireTool}
