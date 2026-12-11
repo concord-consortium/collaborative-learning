@@ -41,6 +41,7 @@ export const DEBUG_IMAGES = debugContains("images");
 export const DEBUG_LISTENERS = debugContains("listeners");
 export const DEBUG_LOADING = debugContains("loading");
 export const DEBUG_LOGGER = debugContains("logger");
+export const DEBUG_OPEN_FAILURE = debugContains("openFailure");
 export const DEBUG_SAVE = debugContains("save");
 export const DEBUG_SHARED_MODELS = debugContains("sharedModels");
 export const DEBUG_STORES = debugContains("stores");
