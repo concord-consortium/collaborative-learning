@@ -22,15 +22,18 @@ export function handleDataflowTile({ tile }: TileHandlerParams): string|undefine
     result += ` In this unit, the only ${displayNameForType("Live Output")} types available are: ` +
       `${outputConfig.allowedOutputTypes.join(", ")}.`;
   }
+  // A table recorded before servo columns were converted holds degrees, so the AI can misread an old
+  // 90 as 90%. That is accepted on purpose; the reasons are with recordedValue in recording-utilities.ts.
   if (outputConfig?.servoInputMode === "proportion") {
     result += " In this unit the Servo output accepts a value from 0 to 1 (a proportion), not 0 to 180 " +
       `degrees: 0 = no rotation, 1 = full rotation. ${displayNameForType("Logic")}-block outputs (0 or 1) ` +
-      "can be wired straight to it.";
+      "can be wired straight to it. Its value is shown, and recorded in tables, as a percentage of full " +
+      "rotation (0 to 100).";
   }
 
   if (!tile.model.content.program) return result;
 
-  result += "\n```dot\n" + programToGraphviz(tile.model.content.program) + "\n```";
+  result += "\n```dot\n" + programToGraphviz(tile.model.content.program, outputConfig) + "\n```";
   return result;
 }
 
