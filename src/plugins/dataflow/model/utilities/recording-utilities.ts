@@ -11,9 +11,14 @@ import { kDemoGripperOutputTypes, kServoOutputTypes } from "./node";
 const roundPercent = (percent: number) => Math.round(percent * 1e4) / 1e4;
 
 // Each column is recorded in the units its block shows, which for these outputs is not what they store.
-// Tables recorded before this conversion hold the stored units, and rows added to them now are in the
-// new ones. Old tables are deliberately not converted or kept apart: research needs to see exactly
-// what students were shown.
+// Tables recorded before this conversion hold the stored units (degrees, or a 0-1 fraction), and rows
+// added to them now are in the new ones, so one column can hold both. That is deliberate:
+// - Old tables are never converted. A few were shown to students, and research needs to see exactly
+//   what students saw, especially where it was wrong or confusing.
+// - Nothing marks, separates or explains old tables, here or in the AI summary. New recordings simply
+//   do the right thing, and nothing carries the old behavior forward.
+// - Only a handful of tables are affected, so a mixed column, or the AI misreading an old value, is
+//   not worth code to prevent.
 function recordedValue(data: IDataflowNodeModel["data"], servoProportionMode: boolean) {
   const { nodeValue } = data;
   if (nodeValue == null) return nodeValue;
