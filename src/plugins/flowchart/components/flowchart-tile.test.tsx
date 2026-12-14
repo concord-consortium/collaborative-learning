@@ -12,6 +12,9 @@ import { FlowchartToolComponent } from "./flowchart-tile";
 // Registers the Flowchart type, so TileModel.create accepts Flowchart content.
 import "../flowchart-registration";
 
+// These tiles aren't in a document, so the real logger would warn on every change.
+jest.mock("../flowchart-logging", () => ({ logFlowchartEvent: jest.fn() }));
+
 // jsdom can't measure text, so labels are measured at 10 pixels a character.
 jest.mock("../../../components/tiles/hooks/use-measure-text", () => ({
   measureText: (text: string) => text.length * 10

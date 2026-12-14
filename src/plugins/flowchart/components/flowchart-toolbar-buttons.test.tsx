@@ -9,6 +9,9 @@ import {
 } from "./flowchart-toolbar-buttons";
 import "../flowchart-registration";
 
+// These tiles aren't in a document, so the real logger would warn on every change.
+jest.mock("../flowchart-logging", () => ({ logFlowchartEvent: jest.fn() }));
+
 describe("Flowchart toolbar buttons", () => {
   let content: FlowchartContentModelType;
 
