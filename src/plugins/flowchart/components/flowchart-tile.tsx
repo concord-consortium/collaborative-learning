@@ -253,15 +253,17 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
   }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
-  // While a wire tool is in use, Escape on the canvas cancels a half-placed wire, or else puts the
-  // tool away. Caught on the window, like LabelEditor's Escape, so the focus trap doesn't take it.
+  // While a wire tool is in use, Escape on the canvas cancels a half-placed or dragged wire, or else
+  // puts the tool away. Caught on the window, like LabelEditor's Escape, so the focus trap doesn't take it.
   useEffect(() => {
     if (!wireTool) return;
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.target !== canvasRef.current) return;
       e.preventDefault();
       e.stopPropagation();
-      if (wireStart) {
+      if (wireStart || wireDragRef.current) {
+        wireDragRef.current = null;
+        setWireDragStart(null);
         setWireStart(null);
       } else {
         content.setWireTool(undefined);

@@ -660,6 +660,23 @@ describe("FlowchartToolComponent", () => {
           .toEqual([[rectId, "top", diamondId, "left"]]);
       });
 
+      it("cancels a wire being dragged on Escape, keeping the tool", () => {
+        const { container, canvas, pane } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        keyDown(canvas(), "Escape");
+        expect(container.querySelector(".wire-start")).toBeNull();
+        under = point(container, diamondId, "left");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(pane()); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.wireTool).toBe("none");
+      });
+
       it("doesn't start a wire from a point without a wire tool", () => {
         const { container, canvas } = renderTile();
         drag(point(container, rectId, "right"), point(container, diamondId, "left"), canvas());
