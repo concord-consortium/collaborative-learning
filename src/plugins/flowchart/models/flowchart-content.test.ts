@@ -1,5 +1,5 @@
 import { autorun } from "mobx";
-import { applySnapshot, getSnapshot } from "mobx-state-tree";
+import { applyPatch, applySnapshot, getSnapshot } from "mobx-state-tree";
 import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
 import {
   kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots
@@ -388,7 +388,15 @@ describe("FlowchartContent", () => {
       expect(mockLog).toHaveBeenCalledWith(content, "addNode", { id: node.id, shape: "diamond", x: 5, y: 6 });
     });
 
-    it("logs a drag as one move of the shapes that exist", () => {
+    it("logs the position a shape added without one is given", () => {
+      const content = FlowchartContentModel.create();
+      mockLog.mockClear();
+      const node = content.addNode("rectangle");
+      expect(mockLog).toHaveBeenCalledWith(content, "addNode",
+        { id: node.id, shape: "rectangle", x: kFlowchartNewNodeOrigin.x, y: kFlowchartNewNodeOrigin.y });
+    });
+
+    it("logs moving several shapes as one event, for the shapes that exist", () => {
       const { content, a, b } = setUp();
       content.moveNodes([{ id: a, x: 1, y: 2 }, { id: "gone", x: 3, y: 4 }, { id: b, x: 5, y: 6 }]);
       expect(mockLog).toHaveBeenCalledTimes(1);
@@ -427,14 +435,33 @@ describe("FlowchartContent", () => {
       expect(mockLog).toHaveBeenCalledWith(content, "deleteSelection", { nodes: [a], wires: [ab, bc, ca] });
     });
 
+    it("logs wires attached to a deleted shape even when they're hidden", () => {
+      const { content, a, b } = setUp();
+      const ab = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end").id;
+      // Removed the way undo or another user would, leaving the wire stored but hidden.
+      applyPatch(content, { op: "remove", path: `/nodes/${b}` });
+      content.setSelectedIds([a]);
+      mockLog.mockClear();
+      content.deleteSelection();
+      expect(mockLog).toHaveBeenCalledWith(content, "deleteSelection", { nodes: [a], wires: [ab] });
+    });
+
     it("logs nothing for changes to shapes or wires that don't exist, or an empty selection", () => {
-      const { content } = setUp();
+      const { content, a } = setUp();
+      content.addWire({ node: a, point: "right" }, { node: "gone", point: "left" }, "end");
       content.moveNodes([{ id: "gone", x: 1, y: 2 }]);
       content.setNodeLabel("gone", "x", { width: 100, height: 50 });
       content.setWireEnds("gone", { node: "a", point: "top" }, { node: "b", point: "top" });
       content.setWireLabel("gone", "x");
       content.deleteSelection();
       expect(loggedOperations()).toEqual([]);
+    });
+
+    it("logs nothing for changes applied as patches or snapshots, as undo and remote changes are", () => {
+      const { content, a } = setUp();
+      applyPatch(content, { op: "replace", path: `/nodes/${a}/x`, value: 99 });
+      applySnapshot(content, { ...getSnapshot(content), nodes: {} });
+      expect(mockLog).not.toHaveBeenCalled();
     });
 
     it("logs nothing for selection or wire tool changes", () => {

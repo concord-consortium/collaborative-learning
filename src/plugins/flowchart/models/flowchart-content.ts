@@ -185,9 +185,12 @@ export const FlowchartContentModel = TileContentModel
       const wire = self.wires.put({
         fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows
       });
-      logFlowchartEvent(self, "addWire", {
-        id: wire.id, fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows
-      });
+      // Not logged when a shape is gone, since the wire is then hidden (see getWire).
+      if (self.getWire(wire.id)) {
+        logFlowchartEvent(self, "addWire", {
+          id: wire.id, fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows
+        });
+      }
       return wire;
     },
     setWireEnds(id: string, from: IWireEnd, to: IWireEnd) {
@@ -229,9 +232,10 @@ export const FlowchartContentModel = TileContentModel
     deleteSelection() {
       const ids = Array.from(self.selectedIds);
       if (!ids.length) return;
-      // Logged as one event, with the wires that go with the deleted shapes as well as the selected ones.
+      // Logged as one event, with every wire the delete removes: the selected ones and any attached to
+      // the deleted shapes, including hidden ones whose other shape is already gone.
       const nodes = ids.filter(id => self.getNode(id));
-      const wires = self.wireList
+      const wires = Array.from(self.wires.values())
         .filter(wire => ids.includes(wire.id) || nodes.includes(wire.fromNode) || nodes.includes(wire.toNode))
         .map(wire => wire.id);
       // Each ignores the other's ids.

@@ -4,9 +4,9 @@ import { ITileContentModel } from "../../models/tiles/tile-content";
 import { getTileIdFromContent } from "../../models/tiles/tile-model";
 
 /**
- * Logs a FLOWCHART_TOOL_CHANGE for one student action in a flowchart tile. logTileChangeEvent adds
- * the user, group, document and tile context, so `change` only needs what the action did, such as
- * the ids of the shapes or wires it touched.
+ * Logs a FLOWCHART_TOOL_CHANGE for one student action in a flowchart tile. The logger adds the user,
+ * group, document and tile context, so `change` only needs what the action did, such as the ids of
+ * the shapes or wires it touched.
  */
 export function logFlowchartEvent(
   content: ITileContentModel, operation: string, change: Record<string, any> = {}
