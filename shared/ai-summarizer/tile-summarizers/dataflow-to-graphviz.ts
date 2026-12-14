@@ -225,12 +225,30 @@ function propertiesToTableRows(
   });
 }
 
+// Two outputs store a value in other units than their block shows: a servo stores degrees (0-180)
+// but in proportion mode shows % rotation, and a demo gripper stores a 0-1 fraction but shows
+// % closed. The AI is given what the student sees, matching the dataflow plugin's display messages.
+function displayedNodeValue(node: ProgramNode, nodeValue: string | undefined, servoInputMode?: string) {
+  const value = Number(nodeValue);
+  if (nodeValue == null || !isFinite(value)) return nodeValue;
+  const { type, outputType, liveOutputType } = node.data;
+  if (type === "Demo Output" && (outputType === "Grabber" || outputType === "Advanced Grabber")) {
+    return `${Math.round(value * 10) * 10}% closed`;
+  }
+  const isServo = (type === "Demo Output" && outputType === "Servo")
+    || (type === "Live Output" && liveOutputType === "Servo");
+  if (isServo && servoInputMode === "proportion") {
+    return `${Math.round(value / 180 * 100)}% rotation`;
+  }
+  return nodeValue;
+}
+
 /**
  * Converts a dataflow program object to Graphviz DOT format
  * @param program - The dataflow program object
  * @returns A string containing the Graphviz DOT representation
  */
-export function programToGraphviz(program: Program): string {
+export function programToGraphviz(program: Program, options?: { servoInputMode?: string }): string {
   const lines: string[] = [];
 
   // Start the digraph
@@ -314,7 +332,7 @@ export function programToGraphviz(program: Program): string {
   const getCurrentNodeValue = (node: ProgramNode): string | undefined => {
     const data = node.data as NodeDataBase;
     if (lastTick && data.tickEntries && data.tickEntries[lastTick]) {
-      return data.tickEntries[lastTick].nodeValue;
+      return displayedNodeValue(node, data.tickEntries[lastTick].nodeValue, options?.servoInputMode);
     }
     return undefined;
   };

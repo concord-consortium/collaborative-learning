@@ -595,4 +595,6 @@ export const kAnimatedBinaryTypes = ["Fan", "Humidifier"];
 export const kMicroBitHubRelaysIndexed =  ["Heat Lamp", "Fan", "Humidifier"];
 export const kBinaryOutputTypes = [...kMicroBitHubRelaysIndexed, "Light Bulb"];
 export const kGripperOutputTypes = ["Grabber", "Gripper", "Gripper 2.0"];
+// Demo Output grippers store a 0-1 fraction and show it as "% closed"; the live ones store percent.
+export const kDemoGripperOutputTypes = ["Grabber", "Advanced Grabber"];
 export const kServoOutputTypes = ["Servo"];
