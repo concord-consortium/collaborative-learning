@@ -26,6 +26,8 @@ export interface IFlowchartNodeData extends ISize {
   editor?: IFlowchartLabelEditor;
   // The point a half-placed wire starts from, if it's on this shape.
   wireStart?: FlowchartPoint;
+  // Whether a wire tool is in use, which lets a wire be dragged from a point.
+  wiring?: boolean;
 }
 
 // React Flow centers a handle on its side of the node, which puts it where kFlowchartPoints says.
@@ -37,15 +39,15 @@ const kHandlePositions: Record<FlowchartPoint, Position> = {
 };
 
 /**
- * The points where wires attach (styled in flowchart-tile.scss). Wires are placed by clicking points
- * (see handleWireClick), so a point never starts a React Flow connection.
+ * The points where wires attach (styled in flowchart-tile.scss). While a wire tool is in use, a wire
+ * is placed by clicking two points (see handleWireClick) or dragging from one to the other.
  */
-function ConnectionPoints({ wireStart }: { wireStart?: FlowchartPoint }) {
+function ConnectionPoints({ wireStart, wiring }: { wireStart?: FlowchartPoint, wiring?: boolean }) {
   return (
     <>
       {kFlowchartPoints.map(point =>
         <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
-          isConnectableStart={false} data-testid={`flowchart-point-${point}`}
+          isConnectableStart={!!wiring} data-testid={`flowchart-point-${point}`}
           className={classNames("flowchart-point", { "wire-start": point === wireStart })} />
       )}
     </>
@@ -195,7 +197,7 @@ interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height, text, editor, wireStart }, selected }: IShapeNodeProps) {
+function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring }, selected }: IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   return (
@@ -213,7 +215,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart }, se
         }
       </svg>
       {editor && <LabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
-      <ConnectionPoints wireStart={wireStart} />
+      <ConnectionPoints wireStart={wireStart} wiring={wiring} />
     </div>
   );
 }
