@@ -677,6 +677,34 @@ describe("FlowchartToolComponent", () => {
         expect(content.wireTool).toBe("none");
       });
 
+      it("takes nothing from a release in place after Escape", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        keyDown(canvas(), "Escape");
+        release(document as any, 0, 0);
+        act(() => { fireEvent.click(under!); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.wireTool).toBe("none");
+      });
+
+      it("hides the dragged wire on Escape, and puts the tool away on a second Escape", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        move(document as any, 30, 0);
+        expect(container.querySelector(".react-flow__connectionline")).not.toBeNull();
+        keyDown(canvas(), "Escape");
+        move(document as any, 40, 0);
+        expect(container.querySelector(".react-flow__connectionline")).toBeNull();
+        keyDown(canvas(), "Escape");
+        expect(content.wireTool).toBeUndefined();
+        release(document as any, 40, 0);
+      });
+
       it("doesn't start a wire from a point without a wire tool", () => {
         const { container, canvas } = renderTile();
         drag(point(container, rectId, "right"), point(container, diamondId, "left"), canvas());

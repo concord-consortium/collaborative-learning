@@ -3,7 +3,7 @@ import { observer } from "mobx-react";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   Connection, ConnectionLineType, ConnectionMode, Controls, Edge, EdgeChange, MarkerType, Node, NodeChange,
-  NodeDragHandler, OnConnectStartParams, ReactFlow, SelectionMode, XYPosition
+  NodeDragHandler, OnConnectStartParams, ReactFlow, SelectionMode, useStoreApi, XYPosition
 } from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
@@ -39,14 +39,15 @@ const kDraggedWireStyle = {
 /** The shape whose label is being edited, its label when the edit started, and the text typed so far. */
 interface ILabelEdit { id: string; startText: string; text: string; }
 
-/** A wire being dragged from a point, and whether it was dropped on another point. */
-interface IWireDrag { from: IWireEnd; connected: boolean; }
+/** A wire being dragged from a point, whether it was dropped on another point, and whether Escape cancelled it. */
+interface IWireDrag { from: IWireEnd; connected: boolean; cancelled?: boolean; }
 
-/** Whether a mouse release is over the given point. */
-function isReleasedOver({ clientX, clientY }: MouseEvent, { node, point }: IWireEnd) {
-  const pointElt = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>(".flowchart-point");
-  return pointElt?.dataset.nodeid === node && pointElt.dataset.handleid === point;
-}
+/** Hands the tile React Flow's cancelConnection, which only a child of <ReactFlow> can reach. */
+const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(() => void) | undefined> }) => {
+  const store = useStoreApi();
+  useEffect(() => { cancelRef.current = () => store.getState().cancelConnection(); }, [cancelRef, store]);
+  return null;
+};
 
 export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
   const content = model.content;
@@ -76,6 +77,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // from shows as the wire's start while the drag is under way.
   const wireDragRef = useRef<IWireDrag | null>(null);
   const [wireDragStart, setWireDragStart] = useState<IWireEnd | null>(null);
+  const cancelConnectionRef = useRef<() => void>();
   // Set when a drag ends, so the click the browser sends straight after the release, if any, isn't
   // taken for a click on a point.
   const ignoreClickRef = useRef(false);
@@ -205,8 +207,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
 
   // While a wire tool is in use, a wire can also be dragged from one point to another. React Flow
   // calls these for every press on a point, clicks included. A press that isn't dropped on another
-  // point counts as a click on its own point: handleWireClick gets the click when a mouse is released
-  // over that point, and handleConnectEnd handles it otherwise, since the click goes elsewhere.
+  // point counts as a click on its own point, handled on release rather than by handleWireClick.
   const handleConnectStart = useCallback((_e: unknown, { nodeId, handleId }: OnConnectStartParams) => {
     if (!wireTool || !nodeId || !isFlowchartPoint(handleId)) return;
     const from = { node: nodeId, point: handleId };
@@ -217,7 +218,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   // The connection's source is always the point the drag started from.
   const handleConnect = useCallback(({ target, targetHandle }: Connection) => {
     const drag = wireDragRef.current;
-    if (!wireTool || !drag || !target || !isFlowchartPoint(targetHandle)) return;
+    if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
     content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
   }, [content, wireTool]);
@@ -227,14 +228,12 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     wireDragRef.current = null;
     setWireDragStart(null);
     if (!drag) return;
-    const isTouch = "changedTouches" in e;
-    if (!isTouch && !drag.connected && isReleasedOver(e, drag.from)) return;
     if (drag.connected) {
       setWireStart(null);
-    } else {
+    } else if (!drag.cancelled) {
       clickPoint(drag.from);
     }
-    if (isTouch) {
+    if ("changedTouches" in e) {
       // Stops the mouse events and click the browser sends after a tap, in a later task.
       e.preventDefault();
     } else {
@@ -261,9 +260,15 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
       if (e.key !== "Escape" || e.target !== canvasRef.current) return;
       e.preventDefault();
       e.stopPropagation();
-      if (wireStart || wireDragRef.current) {
-        wireDragRef.current = null;
+      const drag = wireDragRef.current;
+      if (drag && !drag.cancelled) {
+        // React Flow keeps the drag going until the release, which then places nothing. Its line is
+        // hidden now, but dragging near the canvas's edge still pans the view.
+        drag.cancelled = true;
+        cancelConnectionRef.current?.();
         setWireDragStart(null);
+        setWireStart(null);
+      } else if (wireStart) {
         setWireStart(null);
       } else {
         content.setWireTool(undefined);
@@ -402,6 +407,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           >
             <Controls showInteractive={false} fitViewOptions={kFlowchartFitViewOptions} />
             {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
+            <CancelConnection cancelRef={cancelConnectionRef} />
           </ReactFlow>
         </div>
       </div>
