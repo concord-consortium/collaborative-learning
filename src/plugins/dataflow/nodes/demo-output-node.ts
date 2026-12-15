@@ -2,7 +2,7 @@ import { ClassicPreset } from "rete";
 import { autorun } from "mobx";
 import { Instance, isAlive } from "mobx-state-tree";
 import { numSocket } from "./num-socket";
-import { NodeDemoOutputTypes, NodePlotRed, kBinaryOutputTypes, kServoOutputTypes }
+import { NodeDemoOutputTypes, NodePlotRed, kBinaryOutputTypes, kDemoGripperOutputTypes, kServoOutputTypes }
   from "../model/utilities/node";
 import { BaseNode, BaseNodeModel, NoOutputs } from "./base-node";
 import { DropdownListControl, IDropdownListControl } from "./controls/dropdown-list-control";
@@ -142,7 +142,7 @@ export class DemoOutputNode extends BaseNode<
     if (kServoOutputTypes.includes(outputType)) {
       return servoPlotScale(this.servoProportionMode);
     }
-    if (outputType === "Grabber" || outputType === "Advanced Grabber") {
+    if (kDemoGripperOutputTypes.includes(outputType)) {
       // Stored as the 0-1 fraction GrabberAnimation's playToPercent takes; the field reads a
       // percentage, so the graph does too.
       return { toPlot: value => value * 100, min: 0, max: 100 };
