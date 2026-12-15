@@ -171,7 +171,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     sourceHandle: wire.fromPoint,
     target: wire.toNode,
     targetHandle: wire.toPoint,
-    markerStart: wire.arrows === "start" || wire.arrows === "both" ? kArrowhead : undefined,
+    markerStart: wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
     data: { text: wire.text, editor: wire === edited ? editor : undefined },

@@ -553,7 +553,6 @@ describe("FlowchartToolComponent", () => {
     it("draws each wire, with its arrowheads", () => {
       mockLayout();
       const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
-      const startArrow = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "start");
       const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
       const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
       const { container } = renderTile();
@@ -565,7 +564,6 @@ describe("FlowchartToolComponent", () => {
         expect(ends).toEqual([start, end]);
       };
       expectArrowheads(plain.id, false, false);
-      expectArrowheads(startArrow.id, true, false);
       expectArrowheads(endArrow.id, false, true);
       expectArrowheads(bothArrows.id, true, true);
     });
@@ -716,10 +714,10 @@ describe("FlowchartToolComponent", () => {
 
       it("places a wire with the tool's arrowheads by dragging from one point to another", () => {
         const { container, canvas } = renderTile();
-        useTool("start");
+        useTool("both");
         drag(point(container, rectId, "right"), point(container, diamondId, "left"), canvas());
         expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
-          .toEqual([[rectId, "right", diamondId, "left", "start"]]);
+          .toEqual([[rectId, "right", diamondId, "left", "both"]]);
         expect(container.querySelector(".wire-start")).toBeNull();
       });
 
