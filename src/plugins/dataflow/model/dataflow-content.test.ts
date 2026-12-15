@@ -481,6 +481,53 @@ describe("recordCase", () => {
     expect(content.dataSet.getValueAtIndex(0, sensor.id)).toBe(400);
     expect(content.dataSet.getValueAtIndex(0, servo.id)).toBe(401);
   });
+
+  // A servo always stores degrees, but in a proportion-mode unit its field and minigraph read a
+  // percentage of full rotation, so the table has to as well.
+  describe("outputs that store other units than they show", () => {
+    const servoNodes = [
+      { label: "Demo Output", data: { type: "Demo Output", outputType: "Servo" } },
+      { label: "Live Output", data: { type: "Live Output", liveOutputType: "Servo" } }
+    ];
+
+    const recordOutputAt = (data: Record<string, unknown>, value: number, servoInputMode?: "proportion") => {
+      const content = setupContentWithSharedModel();
+      content.setOutputConfig({ servoInputMode });
+      content.program.addNodeSnapshot({
+        id: "servo", name: data.type, x: 0, y: 0, data: { ...data, orderedDisplayName: "Servo 1" }
+      } as any);
+      content.program.addNewTick(uniqueId());
+      content.program.nodes.get("servo")?.data.setNodeValue(value);
+      content.prepareCapture();
+      recordCase(content);
+      return content.dataSet.getValueAtIndex(0, content.dataSet.attributes[1].id);
+    };
+
+    it.each(servoNodes)("records a $label servo as a percentage in proportion mode", ({ data }) => {
+      expect(recordOutputAt(data, 90, "proportion")).toBe(50);
+      expect(recordOutputAt(data, 180, "proportion")).toBe(100);
+    });
+
+    it.each(servoNodes)("records a $label servo in degrees by default", ({ data }) => {
+      expect(recordOutputAt(data, 90)).toBe(90);
+    });
+
+    it("leaves other outputs alone in proportion mode", () => {
+      expect(recordOutputAt({ type: "Demo Output", outputType: "Light Bulb" }, 1, "proportion")).toBe(1);
+    });
+
+    // A demo gripper stores the 0-1 fraction its animation takes but shows "% closed".
+    it.each(["Grabber", "Advanced Grabber"])("records a demo %s as a percentage closed", outputType => {
+      expect(recordOutputAt({ type: "Demo Output", outputType }, 0.5)).toBe(50);
+      // Without rounding, 0.07 * 100 records as 7.000000000000001.
+      expect(recordOutputAt({ type: "Demo Output", outputType }, 0.07)).toBe(7);
+    });
+
+    // The live gripper already stores a percentage.
+    it("leaves a live gripper's percentage alone", () => {
+      expect(recordOutputAt({ type: "Live Output", liveOutputType: "Gripper 2.0" }, 50)).toBe(50);
+    });
+  });
 });
 
 describe("getTimeAtRecordedIndex", () => {
