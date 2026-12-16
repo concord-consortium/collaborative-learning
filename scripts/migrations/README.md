@@ -45,8 +45,9 @@ while testing a script aren't recorded.
      batch lists and logs.
 
    Lay the folder out under `scripts/output/` and upload it with
-   `scripts/upload-migration-logs.ts`, which shows what it would upload first and never replaces an
-   uploaded file other than the summary.
+   `scripts/upload-migration-logs.ts`, which shows what it would upload first. It skips files
+   already uploaded with the same contents, so a later run's files can be added to the folder, and
+   never replaces an uploaded file other than the summary.
 2. **Add a row to [runs.md](runs.md)** for each project's run that writes. The repository is
    public, so a row gives counts and roots, not document ids or demo space names; those are in the
    S3 folder.

@@ -109,7 +109,7 @@ Other rules:
   latest deploy, which a later redeploy replaces, so a deploy time after the approval proves
   nothing either way. Find the first deploy from the deploy reports in Slack, the Cloud audit logs
   (`gcloud logging read` on the functions' UpdateFunction and CreateFunction calls), or the PR's
-  author. A story approved before its change was deployed anywhere wasn't tested: ask its tester
+  author. A story approved before its change was deployed where it was tested wasn't tested: ask its tester
   to test it again once staging has it, with `firebaseEnv=staging` **[approve]**, in the status
   post.
 - **Other repositories:** a story can have PRs in other repositories; the script labels them
