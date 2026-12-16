@@ -29,7 +29,10 @@ work or expense may exist and must not be erased or skipped automatically.
 
 A client must use owner-bound ids to start a conversation; a conversation under a legacy id stays
 reachable for its owner. The ownership checks apply to both tutor providers. Anonymous demo and
-permissive QA/dev modes are test modes, not classroom isolation.
+permissive QA/dev modes are test modes, not classroom isolation. A demo learner's id is built from
+the demo name and the demo user, which the client chooses, so everyone previewing as the same demo
+user is one learner to ForeverLearning: they share its memory and, on Learn, its one open session, so
+each one's question closes the other's session and starts a new one.
 
 ## Current lesson and capabilities
 
