@@ -104,6 +104,13 @@ is left to repair.
 later; add it to the follow-ups. A document the script refuses for its own reasons stays as it is;
 list it in the record.
 
+**Record the runs** that wrote, as "Recording a run" in `scripts/migrations/README.md` describes:
+upload the migration's logs to its S3 folder with `scripts/upload-migration-logs.ts`
+**[approve]**, the summary, the write runs' reports, and the sizing and confirming dry runs with
+their batch lists and logs, and add a row to `scripts/migrations/runs.md` for each project, in the
+release record's PR. Show the dry listing the script prints as the preview. The release record
+names the S3 folder rather than repeating its document lists.
+
 ## Release Production [approve]
 
 ```bash
@@ -180,6 +187,7 @@ Check each of these before calling the release finished, and report any that are
 - [ ] Production Firebase has what the deploy-timing decisions called for, `after` parts included
 - [ ] Each migration script in the release has been run against production at its timing, and the
   usual service-account key is back in `scripts/serviceAccountKey.json`
+- [ ] Its logs are in S3 and its runs in `scripts/migrations/runs.md`
 - [ ] Worktrees made for `before` deploys removed
 - [ ] Release story Done; Jira version (and the previous one) released
 - [ ] #clue: "now live" reply in the pre-announcement's thread

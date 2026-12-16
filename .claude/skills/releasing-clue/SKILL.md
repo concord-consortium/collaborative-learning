@@ -30,6 +30,7 @@ These actions are gated, marked **[approve]** in the phase files:
 | Portal | any write to a portal: clients, reports, resources, assignments |
 | Firebase | deploying functions, rules or indexes to any project; running a script that writes, on any project; running any script with the production service-account key, dry runs and read-only scripts (counts, listings) included |
 | Google Cloud | any `gcloud` or `firebase` command that creates, updates or deletes something: probe deploys, function deletes, Cloud Run service or env changes, in any project |
+| AWS | uploading migration logs to S3, or any other write to an AWS account |
 
 For each gated action:
 1. Show exactly what will happen: the message text, the fields and values, or the command.

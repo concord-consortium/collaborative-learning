@@ -51,21 +51,9 @@ the Deploy timing callouts of every PR in a release. See "Deploy timing" in
 
 ## Migration scripts
 
-New scripts that change data in Firestore or the Realtime Database go in `migrations/`. They are
-run by hand around a release, so a PR that adds or changes one needs a Deploy timing entry saying
-whether to run it before, with or after the client release, and the `Deploy Timing` check enforces
-that. See "Deploy timing" in [docs/deploy.md](../docs/deploy.md). Give a migration script a dry run
-by default, and a flag that makes it write. Run it against staging before production, a dry run
-and then the run that writes, with the staging key from "Local Setup" above. Scripts that only read or report stay in this folder, and
-so do older scripts that change data, such as `backfill-group-document-axes.ts` and those in
-`metadata-repair/`.
-
-### Repairing history entries stored out of order
-
-`migrations/fix-out-of-order-history.ts` moves history entries stored ahead of the entry that
-creates their tile, which make history playback fail at the start of a document. Its header has
-the commands and options, and the cases it skips. For a full repair, run it with `--any-tile-type`,
-trying it first on a subset with `--limit` or `--doc`.
+New scripts that change data in Firestore or the Realtime Database go in `migrations/`.
+[migrations/README.md](migrations/README.md) says how to write, run and record one, and
+[migrations/runs.md](migrations/runs.md) lists the runs that wrote data.
 
 ## Running scripts that connect with the portal
 
