@@ -115,6 +115,19 @@ it("starts a new conversation on Learn only while settings/chatTutor turns it on
   expect(learnCalls).toHaveLength(1);
 });
 
+it("measures the Learn budget from when the trigger fired, so a late turn is not sent", async () => {
+  await db().doc(chatTutorSettingsPath).set({learnNewSessions: true});
+  const path = `${parentPath}/messages/m1`;
+  await db().doc(path).set(userMessage());
+  // The trigger reads the clock first, so this is when it fired: 116 s of the 120 s budget are gone.
+  jest.spyOn(Date, "now").mockReturnValueOnce(Date.now() - (LEARN_NETWORK_BUDGET_MS - 4000));
+  await expect(wrapped(fft.makeChange(snapshot(path, {}), snapshot(path, userMessage())),
+    {params: {root: "authed", rootId: "test", conversationId, messageId: "m1"}})).rejects.toThrow();
+  expect(learnCalls).toHaveLength(0);
+  expect((await parent().get()).get("delivery")).toMatchObject({state: "retryable",
+    code: "FL_INVOCATION_BUDGET_EXHAUSTED"});
+});
+
 it("declares the Learn secrets and outlasts the Learn network budget", () => {
   expect(registered.secretEnvironmentVariables.map((secret) => secret.key))
     .toEqual(expect.arrayContaining(["FL_LEARN_API_KEY", "FL_LEARN_RETAINED_CREDENTIALS"]));
