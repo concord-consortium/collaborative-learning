@@ -45,27 +45,22 @@ interface IWireButtonProps extends IToolbarButtonComponentProps {
   arrows: FlowchartArrows;
   title: string;
   Icon: React.FC<React.SVGProps<SVGSVGElement>>;
-  // Turns the icon around, for an arrowhead at the other end.
-  flip?: boolean;
 }
 
-const WireButton = observer(function WireButton({ name, arrows, title, Icon, flip }: IWireButtonProps) {
+const WireButton = observer(function WireButton({ name, arrows, title, Icon }: IWireButtonProps) {
   const content = useContext(FlowchartContentModelContext);
   const inUse = content.wireTool === arrows;
   return (
     // Clicking the tool in use puts it away. Clears the selection, which can't change while wiring.
     <TileToolbarButton name={name} title={title} selected={inUse}
         onClick={() => { content.setSelectedIds([]); content.setWireTool(inUse ? undefined : arrows); }}>
-      <Icon {...kWireIconStyle} style={flip ? { transform: "rotate(180deg)" } : undefined} />
+      <Icon {...kWireIconStyle} />
     </TileToolbarButton>
   );
 });
 
 export const PlainWireButton = ({ name }: IToolbarButtonComponentProps) =>
   <WireButton name={name} arrows="none" title="Wire" Icon={LineIcon} />;
-
-export const StartArrowWireButton = ({ name }: IToolbarButtonComponentProps) =>
-  <WireButton name={name} arrows="start" title="Wire with arrow at start" Icon={LineArrowIcon} flip />;
 
 export const EndArrowWireButton = ({ name }: IToolbarButtonComponentProps) =>
   <WireButton name={name} arrows="end" title="Wire with arrow at end" Icon={LineArrowIcon} />;

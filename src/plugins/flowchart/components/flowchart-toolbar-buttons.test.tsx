@@ -4,8 +4,7 @@ import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import {
-  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton,
-  StartArrowWireButton
+  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton
 } from "./flowchart-toolbar-buttons";
 import "../flowchart-registration";
 
@@ -24,7 +23,6 @@ describe("Flowchart toolbar buttons", () => {
       <RectangleButton name="rectangle" />
       <DiamondButton name="diamond" />
       <PlainWireButton name="wire" />
-      <StartArrowWireButton name="wire-start-arrow" />
       <EndArrowWireButton name="wire-end-arrow" />
       <BothArrowsWireButton name="wire-both-arrows" />
       <DeleteButton name="delete" />
@@ -35,7 +33,7 @@ describe("Flowchart toolbar buttons", () => {
     container.querySelector(`button.${name}`) as HTMLButtonElement;
 
   it("are registered for the flowchart toolbar", () => {
-    const names = ["rectangle", "diamond", "wire", "wire-start-arrow", "wire-end-arrow", "wire-both-arrows", "delete"];
+    const names = ["rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "delete"];
     names.forEach(name => {
       expect(getToolbarButtonInfo("flowchart", name)).toBeDefined();
     });
@@ -77,8 +75,7 @@ describe("Flowchart toolbar buttons", () => {
 
   it("picks the wire tool for each kind of wire, and puts it away when clicked again", () => {
     const { container } = renderButtons();
-    const tools = [["wire", "none"], ["wire-start-arrow", "start"], ["wire-end-arrow", "end"],
-      ["wire-both-arrows", "both"]] as const;
+    const tools = [["wire", "none"], ["wire-end-arrow", "end"], ["wire-both-arrows", "both"]] as const;
     tools.forEach(([name, arrows]) => {
       act(() => { fireEvent.click(button(container, name)); });
       expect(content.wireTool).toBe(arrows);

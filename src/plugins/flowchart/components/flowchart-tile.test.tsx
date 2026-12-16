@@ -556,7 +556,6 @@ describe("FlowchartToolComponent", () => {
     it("draws each wire, with its arrowheads", () => {
       mockLayout();
       const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
-      const startArrow = content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "start");
       const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
       const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
       const { container } = renderTile();
@@ -568,7 +567,6 @@ describe("FlowchartToolComponent", () => {
         expect(ends).toEqual([start, end]);
       };
       expectArrowheads(plain.id, false, false);
-      expectArrowheads(startArrow.id, true, false);
       expectArrowheads(endArrow.id, false, true);
       expectArrowheads(bothArrows.id, true, true);
     });
@@ -595,8 +593,22 @@ describe("FlowchartToolComponent", () => {
       expect(transforms).toEqual([
         ["yes", "translate(-50%, -50%) translate(305px, 170px)"],
         // 0.75 of the way out to the loop's tip (50px), and 4px more.
-        ["again", "translate(-50%, 0) translate(210px, 361.5px)"]
+        ["again", "translate(-50%, 0%) translate(210px, 361.5px)"]
       ]);
+    });
+
+    it.each([
+      ["top", "-50%, -100%"],
+      ["right", "0%, -50%"],
+      ["bottom", "-50%, 0%"],
+      ["left", "-100%, -50%"]
+    ] as const)("lines up a %s loop's label on the side away from the shape", (side, align) => {
+      mockLayout();
+      const loop = content.addWire({ node: rectId, point: side }, { node: rectId, point: side }, "none");
+      content.setWireLabel(loop.id, "again");
+      const { container } = renderTile();
+      const label = container.querySelector<HTMLElement>(".flowchart-wire-label");
+      expect(label?.style.transform).toMatch(new RegExp(`^translate\\(${align}\\) `));
     });
 
     it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
@@ -693,6 +705,158 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.click(point(container, rectId, "top")); });
       act(() => { fireEvent.click(point(container, diamondId, "top")); });
       expect(content.wires.size).toBe(0);
+    });
+
+    describe("dragging", () => {
+      // React Flow finds the point under the pointer with elementFromPoint, which jsdom lacks.
+      // Each test says what is under the pointer.
+      let under: Element | null = null;
+      beforeEach(() => {
+        under = null;
+        (document as any).elementFromPoint = () => under;
+      });
+      afterEach(() => { delete (document as any).elementFromPoint; });
+
+      // A press on one element and a release over another, as a browser sends them: React Flow
+      // listens for the move and release on the document, and the click goes to the element that
+      // holds both.
+      const drag = (from: Element, to: Element, clickTarget: Element) => {
+        under = from;
+        press(from, 0, 0);
+        under = to;
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(clickTarget); });
+      };
+
+      it("places a wire with the tool's arrowheads by dragging from one point to another", () => {
+        const { container, canvas } = renderTile();
+        useTool("both");
+        drag(point(container, rectId, "right"), point(container, diamondId, "left"), canvas());
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
+          .toEqual([[rectId, "right", diamondId, "left", "both"]]);
+        expect(container.querySelector(".wire-start")).toBeNull();
+      });
+
+      it("shows the point a wire is dragged from as the wire's start", () => {
+        const { container } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        expect(point(container, rectId, "right")).toHaveClass("wire-start");
+        under = null;
+        release(document as any, 50, 0);
+      });
+
+      it("takes a wire dropped away from any point for a click on the point it was dragged from", () => {
+        const { container, canvas, pane } = renderTile();
+        useTool("none");
+        drag(point(container, rectId, "bottom"), pane(), canvas());
+        expect(content.wires.size).toBe(0);
+        expect(point(container, rectId, "bottom")).toHaveClass("wire-start");
+        drag(point(container, diamondId, "top"), pane(), canvas());
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "bottom", diamondId, "top"]]);
+        expect(container.querySelector(".wire-start")).toBeNull();
+      });
+
+      it("places one wire, not two, when points are pressed and released in place", () => {
+        const { container } = renderTile();
+        useTool("none");
+        [point(container, rectId, "right"), point(container, diamondId, "left")].forEach(pt => {
+          under = pt;
+          click(pt);
+        });
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "right", diamondId, "left"]]);
+      });
+
+      it("takes a press that wobbles but is released over the same point for a click", () => {
+        const { container } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        under = point(container, diamondId, "left");
+        press(under, 0, 0);
+        move(document as any, 6, 0);
+        release(document as any, 6, 0);
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "right", diamondId, "left"]]);
+      });
+
+      it("takes taps that wobble for clicks, whether released on or off the point", () => {
+        const { container } = renderTile();
+        useTool("none");
+        const touchAt = (clientX: number) =>
+          ({ touches: [{ clientX, clientY: 0 }], changedTouches: [{ clientX, clientY: 0 }] });
+        // Returns whether the release went uncancelled, which would let the browser follow the tap
+        // with mouse events and a click.
+        const tap = (pt: Element, releasedOver: Element | null) => {
+          let uncancelled = true;
+          under = pt;
+          act(() => { fireEvent.touchStart(pt, touchAt(0)); });
+          under = releasedOver;
+          act(() => { fireEvent.touchMove(document, touchAt(6)); });
+          act(() => { uncancelled = fireEvent.touchEnd(document, { changedTouches: [{ clientX: 6, clientY: 0 }] }); });
+          return uncancelled;
+        };
+        expect(tap(point(container, rectId, "top"), point(container, rectId, "top"))).toBe(false);
+        expect(point(container, rectId, "top")).toHaveClass("wire-start");
+        expect(tap(point(container, diamondId, "left"), null)).toBe(false);
+        expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
+          .toEqual([[rectId, "top", diamondId, "left"]]);
+      });
+
+      it("cancels a wire being dragged on Escape, keeping the tool", () => {
+        const { container, canvas, pane } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        keyDown(canvas(), "Escape");
+        expect(container.querySelector(".wire-start")).toBeNull();
+        under = point(container, diamondId, "left");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(pane()); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.wireTool).toBe("none");
+      });
+
+      it("takes nothing from a release in place after Escape", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        keyDown(canvas(), "Escape");
+        release(document as any, 0, 0);
+        act(() => { fireEvent.click(under!); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.wireTool).toBe("none");
+      });
+
+      it("hides the dragged wire on Escape, and puts the tool away on a second Escape", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "bottom");
+        press(under, 0, 0);
+        move(document as any, 30, 0);
+        expect(container.querySelector(".react-flow__connectionline")).not.toBeNull();
+        keyDown(canvas(), "Escape");
+        move(document as any, 40, 0);
+        expect(container.querySelector(".react-flow__connectionline")).toBeNull();
+        keyDown(canvas(), "Escape");
+        expect(content.wireTool).toBeUndefined();
+        release(document as any, 40, 0);
+      });
+
+      it("doesn't start a wire from a point without a wire tool", () => {
+        const { container, canvas } = renderTile();
+        drag(point(container, rectId, "right"), point(container, diamondId, "left"), canvas());
+        expect(content.wires.size).toBe(0);
+      });
     });
   });
 
