@@ -457,6 +457,14 @@ describe("FlowchartContent", () => {
       expect(loggedOperations()).toEqual([]);
     });
 
+    it("logs nothing when a wire's ends are set to where they already are", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      mockLog.mockClear();
+      content.setWireEnds(wire.id, { node: a, point: "right" }, { node: b, point: "left" });
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
     it("logs nothing for changes applied as patches or snapshots, as undo and remote changes are", () => {
       const { content, a } = setUp();
       applyPatch(content, { op: "replace", path: `/nodes/${a}/x`, value: 99 });

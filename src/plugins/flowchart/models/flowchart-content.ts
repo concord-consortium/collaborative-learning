@@ -196,6 +196,9 @@ export const FlowchartContentModel = TileContentModel
     setWireEnds(id: string, from: IWireEnd, to: IWireEnd) {
       const wire = self.getWire(id);
       if (!wire) return;
+      // React Flow also calls this when an end is dropped back on the point it started from.
+      if (wire.fromNode === from.node && wire.fromPoint === from.point &&
+          wire.toNode === to.node && wire.toPoint === to.point) return;
       wire.setEnds(from, to);
       logFlowchartEvent(self, "setWireEnds", {
         id, fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point
