@@ -6,6 +6,7 @@
 
 import { TutorHighlight } from "../../../shared/chat-tutor-highlight";
 import { ChatDelivery, RecoveryAction } from "../../../shared/chat-delivery";
+import { SafetyLevel } from "../../../shared/chat-tutor-safety";
 
 export type { TutorHighlight };
 
@@ -36,6 +37,8 @@ export interface ChatTurn {
   // Objects this reply offered buttons for. Absent on user turns and on replies that pointed at
   // nothing, which is most of them.
   highlights?: TutorHighlight[];
+  // The reply's final safety level. Present on replies from the Learn-based tutor; absent is not "clear".
+  safetyLevel?: SafetyLevel;
 }
 
 export interface ChatTransport {
@@ -46,4 +49,7 @@ export interface ChatTransport {
   // Write a user message (live path) / render what would be sent (debug path).
   sendUserMessage(text: string): Promise<void>;
   recover?: (action: RecoveryAction) => Promise<void>;
+  // The id of the conversation document the turns live under, which Functions binds highlights to.
+  // Absent for a transport with no document.
+  readonly documentId?: string;
 }

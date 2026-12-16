@@ -18,6 +18,24 @@ const chatResult = (turns: ChatTurn[]): UseChatResult => ({
 });
 
 describe("Chat highlight buttons", () => {
+  it("hides unavailable targets without changing the surviving button's target index", () => {
+    const onHighlightToggle = jest.fn();
+    const view = render(<Chat enableHighlights chat={chatResult([turn])} onHighlightToggle={onHighlightToggle} />);
+    view.rerender(<Chat enableHighlights chat={chatResult([turn])} onHighlightToggle={onHighlightToggle}
+      isHighlightAvailable={h => h.objectId === "nodeB"} />);
+    expect(screen.queryByRole("button", { name: /the block that reads the sensor/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /the live output/ }));
+    expect(onHighlightToggle).toHaveBeenCalledWith("t1", 1);
+  });
+  it("withdraws the hover preview of a button hidden under the pointer", () => {
+    const onHighlightHover = jest.fn();
+    const view = render(<Chat enableHighlights chat={chatResult([turn])} onHighlightHover={onHighlightHover} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /the block that reads the sensor/ }));
+    expect(onHighlightHover).toHaveBeenLastCalledWith("t1", 0, true);
+    view.rerender(<Chat enableHighlights chat={chatResult([turn])} onHighlightHover={onHighlightHover}
+      isHighlightAvailable={h => h.objectId === "nodeB"} />);
+    expect(onHighlightHover).toHaveBeenLastCalledWith("t1", 0, false);
+  });
   it("renders one button per highlight, labelled by the model's words", () => {
     render(<Chat enableHighlights chat={chatResult([turn])} />);
     expect(screen.getByRole("button", { name: /the block that reads the sensor/ })).toBeInTheDocument();

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
+import { getSnapshot, IAnyStateTreeNode } from "mobx-state-tree";
+import { currentTutorHighlight } from "./highlight-target";
 import { useStores } from "../../hooks/use-stores";
 import { ProblemModelType } from "../../models/curriculum/problem";
 import type { IHighlightContentModel } from "../../models/highlights/highlight-content-model";
@@ -7,7 +9,7 @@ import { uniqueId } from "../../utilities/js-utils";
 import { urlParams } from "../../utilities/url-params";
 import { Chat, highlightKey } from "./chat";
 import { useChat } from "./use-chat";
-import { ChatTransport } from "./transport";
+import { ChatTransport, TutorHighlight } from "./transport";
 import { conversationDocId } from "./conversation-key";
 import { DebugTransport } from "./debug-transport";
 import { FirestoreTransport } from "./firestore-transport";
@@ -145,8 +147,28 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
   const activeHighlightKey = content?.pinnedHighlightSource === highlightSource
     ? pinnedKey : undefined;
 
-  const findHighlight = (turnId: string, index: number) =>
-    chat.turns.find(t => t.id === turnId)?.highlights?.[index];
+  // Reading the snapshot subscribes this observer to every edit, so only when a highlight needs it.
+  const checksDocument = !!appConfig.chatTutorHighlights &&
+    chat.turns.some(t => t.highlights?.some(h => h.documentId !== undefined));
+  const currentSnapshot = content && checksDocument ? getSnapshot(content as IAnyStateTreeNode) : undefined;
+  // The transport's id, not the owned id built above: it may have resolved to a pre-ownership conversation.
+  const highlightDocumentId = transport.documentId ? hashString(transport.documentId) : undefined;
+  const isHighlightAvailable = (highlight: TutorHighlight) =>
+    currentTutorHighlight(highlight, highlightDocumentId, currentSnapshot);
+  const findHighlight = (turnId: string, index: number) => {
+    const highlight = chat.turns.find(t => t.id === turnId)?.highlights?.[index];
+    return highlight && isHighlightAvailable(highlight) ? highlight : undefined;
+  };
+  // Unpin when the pinned button's target is no longer available.
+  useEffect(() => {
+    if (!pinnedKey) return;
+    const present = chat.turns.some(turn => turn.highlights?.some((h, i) =>
+      highlightKey(turn.id, i) === pinnedKey && currentTutorHighlight(h, highlightDocumentId, currentSnapshot)));
+    if (!present) {
+      content?.clearPinnedHighlightRefIfOwn(highlightSource);
+      setPinnedKey(undefined);
+    }
+  }, [pinnedKey, chat.turns, highlightDocumentId, currentSnapshot, content, highlightSource]);
 
   const handleHighlightHover = (turnId: string, index: number, hovering: boolean) => {
     if (!content) return;
@@ -205,7 +227,8 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
               onHighlightHover={handleHighlightHover}
               onHighlightToggle={handleHighlightToggle}
               activeHighlightKey={activeHighlightKey}
-              enableHighlights={!!appConfig.chatTutorHighlights} />
+              enableHighlights={!!appConfig.chatTutorHighlights}
+              isHighlightAvailable={isHighlightAvailable} />
       </div>
     </div>
   );

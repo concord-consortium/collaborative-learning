@@ -114,3 +114,17 @@ it("retries a lookup that failed on open from a recovery, then attaches the list
   expect(f.added).toHaveLength(1);
   expect(f.added[0]).toMatchObject({id: "network_doc", data: {kind: "recovery", recoveryId: "receipt"}});
 });
+describe("documentId", () => {
+  it("is the owned id before resolution and for a new conversation", async () => {
+    const f = setup();
+    expect(f.transport.documentId).toBe(canonical);
+    await f.transport.sendUserMessage("First");
+    expect(f.transport.documentId).toBe(canonical);
+  });
+  it("is the legacy id once an owner-matched legacy parent is found", async () => {
+    const f = setup({network_doc: owner});
+    await f.transport.sendUserMessage("Continue");
+    expect(f.transport.documentId).toBe("network_doc");
+    expect(f.added[0].id).toBe(f.transport.documentId);
+  });
+});

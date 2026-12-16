@@ -2,7 +2,7 @@ import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import classNames from "classnames";
 import { v4 as uuidv4 } from "uuid";
 import { kReplyDeadlineMs, kTimeoutMessage, UseChatResult } from "./use-chat";
-import { ChatTurn } from "./transport";
+import { ChatTurn, TutorHighlight } from "./transport";
 import {
   deliveryMessage, kContinuedMessage, kNewSessionMessage, recoveryAction
 } from "../../../shared/chat-delivery";
@@ -29,6 +29,7 @@ interface IProps {
   // Whether this unit offers highlight buttons at all. Defaults to false, matching the unit-config
   // default: a caller that forgets to pass it gets the feature off rather than on for every unit.
   enableHighlights?: boolean;
+  isHighlightAvailable?: (highlight: TutorHighlight) => boolean;
 }
 
 // Identifies one button across the conversation. The turn id is the message document id, so this is
@@ -123,7 +124,7 @@ const DebugTurn: React.FC<{ turn: ChatTurn }> = ({ turn }) => {
 };
 
 export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTitle, introText,
-    onHighlightHover, onHighlightToggle, activeHighlightKey, enableHighlights = false }) => {
+    onHighlightHover, onHighlightToggle, activeHighlightKey, enableHighlights = false, isHighlightAvailable }) => {
   const { turns, error, pending, timedOut, sendMessage, header, delivery, recover } = chat;
   const action = delivery && recoveryAction(delivery.state);
   // `recover` is rebuilt for each conversation, so holding the one that started a recovery scopes
@@ -173,6 +174,16 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
   // `:focus-visible` for any focused element, so a guard written against the pseudo-class cannot be
   // tested.
   const pointerFocus = useRef(false);
+
+  // A button hidden under the pointer or focus never sees the leave or blur that would withdraw its claim.
+  useEffect(() => {
+    const available = (id: IHighlightId) => {
+      const highlight = turns.find(t => t.id === id.turnId)?.highlights?.[id.index];
+      return !!highlight && (!isHighlightAvailable || isHighlightAvailable(highlight));
+    };
+    if (hoverId && !available(hoverId)) setHoverId(undefined);
+    if (focusId && !available(focusId)) setFocusId(undefined);
+  }, [hoverId, focusId, turns, isHighlightAvailable]);
 
   // Hover outranks focus, matching the model's rule that a hovered reference replaces a pinned one.
   const activePreview = hoverId ?? focusId;
@@ -238,11 +249,12 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
   const activeHighlightLabel = useMemo(() => {
     if (!activeHighlightKey) return "";
     for (const turn of turns) {
-      const index = turn.highlights?.findIndex((_, i) => highlightKey(turn.id, i) === activeHighlightKey);
+      const index = turn.highlights?.findIndex((h, i) => highlightKey(turn.id, i) === activeHighlightKey &&
+        (!isHighlightAvailable || isHighlightAvailable(h)));
       if (index !== undefined && index >= 0) return turn.highlights?.[index].label ?? "";
     }
     return "";
-  }, [activeHighlightKey, turns]);
+  }, [activeHighlightKey, turns, isHighlightAvailable]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -323,9 +335,11 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                   turn.sender === "system" ? "Delivery notice:" : "Ada said:"}
                 </span>
                 <div className={classNames("chat-bubble", { pending: turn.pending })}>{turn.text}</div>
-                {enableHighlights && turn.highlights?.length
+                {enableHighlights && turn.highlights?.some(h => !isHighlightAvailable || isHighlightAvailable(h))
                   ? <div className="chat-highlights" data-testid="chat-highlights">
-                      {turn.highlights.map((highlight, index) => (
+                      {/* Hidden entries keep their index, so the remaining buttons keep their targets. */}
+                      {turn.highlights.map((highlight, index) =>
+                        (!isHighlightAvailable || isHighlightAvailable(highlight)) && (
                         <button
                           key={highlightKey(turn.id, index)}
                           type="button"
