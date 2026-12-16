@@ -11,9 +11,15 @@ import { getTileIdFromContent } from "../../models/tiles/tile-model";
 export function logFlowchartEvent(
   content: ITileContentModel, operation: string, change: Record<string, any> = {}
 ) {
-  logTileChangeEvent(LogEventName.FLOWCHART_TOOL_CHANGE, {
-    tileId: getTileIdFromContent(content) ?? "",
-    operation,
-    change
-  });
+  // Called from inside the model's actions, after they change the model, so a logging error must
+  // not escape and fail an edit that has already happened.
+  try {
+    logTileChangeEvent(LogEventName.FLOWCHART_TOOL_CHANGE, {
+      tileId: getTileIdFromContent(content) ?? "",
+      operation,
+      change
+    });
+  } catch (e) {
+    console.error("Unable to log flowchart change", e);
+  }
 }

@@ -457,6 +457,17 @@ describe("FlowchartContent", () => {
       expect(loggedOperations()).toEqual([]);
     });
 
+    it("logs nothing for changes to a wire whose shape is gone", () => {
+      const { content, a, b, c } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      // Removed the way undo or another user would, leaving the wire stored but hidden.
+      applyPatch(content, { op: "remove", path: `/nodes/${b}` });
+      mockLog.mockClear();
+      content.setWireEnds(wire.id, { node: a, point: "bottom" }, { node: c, point: "top" });
+      content.setWireLabel(wire.id, "x");
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
     it("logs nothing when a wire's ends are set to where they already are", () => {
       const { content, a, b } = setUp();
       const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
