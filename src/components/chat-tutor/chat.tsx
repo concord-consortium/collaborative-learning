@@ -3,6 +3,7 @@ import classNames from "classnames";
 import { v4 as uuidv4 } from "uuid";
 import { kReplyDeadlineMs, kTimeoutMessage, UseChatResult } from "./use-chat";
 import { ChatTurn, TutorHighlight } from "./transport";
+import { TutorReplyText } from "./tutor-reply-text";
 import {
   deliveryMessage, kContinuedMessage, kNewSessionMessage, recoveryAction
 } from "../../../shared/chat-delivery";
@@ -334,7 +335,10 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                 <span className="visually-hidden">{turn.sender === "user" ? "You said:" :
                   turn.sender === "system" ? "Delivery notice:" : "Ada said:"}
                 </span>
-                <div className={classNames("chat-bubble", { pending: turn.pending })}>{turn.text}</div>
+                <div className={classNames("chat-bubble",
+                  { pending: turn.pending, formatted: turn.sender === "assistant" })}>
+                  {turn.sender === "assistant" ? <TutorReplyText text={turn.text} /> : turn.text}
+                </div>
                 {enableHighlights && turn.highlights?.some(h => !isHighlightAvailable || isHighlightAvailable(h))
                   ? <div className="chat-highlights" data-testid="chat-highlights">
                       {/* Hidden entries keep their index, so the remaining buttons keep their targets. */}
@@ -389,7 +393,9 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
 
       {/* single polite live region announcing the completed assistant reply */}
       <div className="visually-hidden" aria-live="polite" data-testid="chat-live">
-        {!pending && !timedOut && lastAssistantText ? `Ada said: ${lastAssistantText}` : ""}
+        {!pending && !timedOut && lastAssistantText
+          ? <>Ada said: <TutorReplyText text={lastAssistantText} announce /></>
+          : ""}
       </div>
 
       {/* Pinning a highlight moves a ring onto an object elsewhere in the document, where nothing

@@ -203,6 +203,26 @@ $chat-bubble-max-width: 85%;
 
     &.pending { opacity: 0.6; }
     &.typing { padding: 10px 14px; }
+
+    &.formatted {
+      white-space: normal;
+
+      p, li, td, th { white-space: pre-line; }
+
+      p, ul, ol, pre, .reply-table, blockquote { margin: 0 0 0.6em; }
+      pre, code, .reply-fallback { white-space: pre-wrap; }
+      blockquote { padding-left: 0.6em; border-left: 3px solid $charcoal-light-4; }
+      .reply-table {
+        overflow-x: auto;
+        &:focus-visible { outline: 2px solid $focus-ring-color; outline-offset: 1px; }
+      }
+      table { border-collapse: collapse; }
+      th, td { padding: 2px 8px; border: 1px solid $charcoal-light-4; text-align: left; }
+      .align-center { text-align: center; }
+      .align-right { text-align: right; }
+      ul, ol { padding-left: 1.4em; }
+      > :last-child { margin-bottom: 0; }
+    }
   }
 
   .chat-highlights {

@@ -1,0 +1,99 @@
+import Markdown, { MarkdownToJSX, RuleType } from "markdown-to-jsx";
+import React from "react";
+import { ErrorBoundary } from "react-error-boundary";
+
+// Model output shown to a student: every parsed element passes through a createElement that keeps
+// only text tags and drops all attributes but an <ol>'s start and a table cell's alignment class.
+const kTextTags = new Set([
+  "p", "strong", "em", "del", "mark", "sub", "sup", "code", "pre", "blockquote",
+  "ul", "ol", "li", "br", "hr", "thead", "tbody", "tr",
+]);
+const kCellAlignments = new Set(["left", "center", "right"]);
+
+const isEmpty = (children: React.ReactNode[]): boolean =>
+  children.every(child => Array.isArray(child) ? isEmpty(child) :
+    child == null || child === "" || typeof child === "boolean");
+
+// The live region gets no table scroll area: it is visually hidden, so a focusable one there would be
+// an invisible tab stop.
+const replyElementFactory = (announce: boolean): MarkdownToJSX.Options["createElement"] =>
+  function createReplyElement(tag, props, ...children) {
+    const { key, alt, type, checked, start, style } = (props ?? {}) as { key?: React.Key; alt?: string;
+      type?: string; checked?: boolean; start?: unknown; style?: { textAlign?: unknown } };
+    if (tag === "p" && isEmpty(children)) return null;
+    if (tag === "ol" && typeof start === "number" && start !== 1) {
+      return React.createElement(tag, { key, start }, ...children);
+    }
+    if (typeof tag === "string" && kTextTags.has(tag)) return React.createElement(tag, { key }, ...children);
+    if (tag === "th" || tag === "td") {
+      const align = style?.textAlign;
+      const className = typeof align === "string" && kCellAlignments.has(align) ? `align-${align}` : undefined;
+      return React.createElement(tag, { key, className }, ...children);
+    }
+    if (tag === "table") {
+      const table = React.createElement("table", announce ? { key } : null, ...children);
+      if (announce) return table;
+      // A wide table scrolls in its own area, which the keyboard can reach.
+      return <div key={key} className="reply-table" role="group" aria-label="Table" tabIndex={0}>{table}</div>;
+    }
+    if (typeof tag === "string" && /^h[1-6]$/.test(tag)) return <p key={key}><strong>{children}</strong></p>;
+    if (tag === "img") return alt ? <span key={key}>{alt}</span> : null;
+    // Each footnote definition is a div with an id taken from the text; it keeps its own line, not the id.
+    if (tag === "div" && (props as { id?: unknown } | null)?.id !== undefined) return <p key={key}>{children}</p>;
+    if (tag === "input") return type === "checkbox" ? <span key={key}>{checked ? "[x] " : "[ ] "}</span> : null;
+    // Links, footnote sections, the outer wrapper and anything else keep their text and lose the element.
+    return React.createElement(React.Fragment, { key }, ...children);
+  };
+
+const replyOptions = (announce: boolean): MarkdownToJSX.Options => ({
+  disableParsingRawHTML: true,
+  forceWrapper: true,
+  wrapper: React.Fragment,
+  createElement: replyElementFactory(announce),
+  // The parser builds a GitHub alert's ("> [!TIP]") title as raw HTML, which it cannot render with raw
+  // HTML parsing off, so the alert is rendered here as a quote headed by its name.
+  renderRule(next, node, renderChildren, state) {
+    if (node.type !== RuleType.blockQuote || !node.alert) return next();
+    const name = node.alert.charAt(0).toUpperCase() + node.alert.slice(1).toLowerCase();
+    return (
+      <blockquote key={state.key}><p><strong>{name}</strong></p>{renderChildren(node.children, state)}</blockquote>
+    );
+  },
+});
+const kReplyOptions = replyOptions(false);
+const kAnnounceOptions = replyOptions(true);
+
+// Inputs the parser's regexes can take seconds on, and an HTML comment it would delete, are shown plain.
+// A code fence's info string can hold markup that one of those regexes backtracks on.
+const kMaxParsedLength = 4000;
+const kMaxBrackets = 100;
+const kLongRun = /([`*_~[\]()>|\-\s])\1{199,}/;
+const kFenceInfoMarkup = /^[ \t>]*(?:`{3,}|~{3,})[^\n]*</m;
+const isParseable = (text: string) =>
+  text.length <= kMaxParsedLength && !kLongRun.test(text) && !text.includes("<!--") &&
+  !kFenceInfoMarkup.test(text) && (text.match(/[[<]/g)?.length ?? 0) <= kMaxBrackets;
+
+// The parser drops two things a reply can contain by accident. A leading "---" block reads as front
+// matter, which a leading newline prevents. A "[label]: text" line reads as a link definition, which an
+// invisible word joiner after the label prevents, unless its target is a real URL.
+const kLabelBeforeColon = /(\[(?!\^)[^\]\n]*\])(?=:(?!\s*<?(?:https?|mailto):))/g;
+const textForParser = (text: string) =>
+  (/^---[ \t]*\n/.test(text) ? `\n${text}` : text).replace(kLabelBeforeColon, "$1\u2060");
+
+interface IProps {
+  text: string;
+  // For the visually hidden live region, which needs the reply's text and no controls.
+  announce?: boolean;
+}
+
+// Memoized: the chat re-renders on every keystroke in its input, and each render would parse again.
+export const TutorReplyText = React.memo(({ text, announce = false }: IProps) => {
+  const fallback = <span className="reply-fallback">{text}</span>;
+  if (!isParseable(text)) return fallback;
+  return (
+    <ErrorBoundary fallback={fallback} resetKeys={[text]}>
+      <Markdown options={announce ? kAnnounceOptions : kReplyOptions}>{textForParser(text)}</Markdown>
+    </ErrorBoundary>
+  );
+});
+TutorReplyText.displayName = "TutorReplyText";
