@@ -63,8 +63,10 @@ The node filter takes both servo outputs. A Live Output stores its value in degr
 ```ts
 const isServo = (node.type === "Demo Output" && node.options?.outputType === "Servo") ||
   (node.type === "Live Output" && node.options?.liveOutputType === "Servo");
-if (!isServo) continue;
+if (!isServo || nodeTiles.get(node.id) !== 1) continue;
 ```
+
+`nodeTiles` counts each node id across the workspace's Dataflow tiles, so a servo in a copied tile gets no measurement (R8b).
 
 `learn-highlight-response.ts` keeps one pin and drops the v3 prose branch:
 
@@ -203,11 +205,12 @@ export async function learnNewSessionsEnabled(firestore: Firestore): Promise<boo
 In `fl-provider.ts`, `FlProviderArgs` gains `learnNewSessions?: () => Promise<boolean>` and the routing becomes:
 
 ```ts
-const useLearn = parent.flProtocol === "learn-v1" ||
-  (!parent.flSessionId && !!config.learn && await (args.learnNewSessions?.() ?? false));
+const learnTarget = parent.flProtocol === "learn-v1" ? parent.flLearnTarget :
+  !parent.flSessionId && config.learn && await (args.learnNewSessions?.() ?? false) ? config.learn :
+    undefined;
 ```
 
-The short-circuits mean a pinned or legacy conversation, or a project with no Learn target, never reads the document. A provider built without the argument (a test, a future caller) never opens Learn sessions. Once a turn is reserved its saved request decides the tutor (`prepared.request.learn`), so flipping the switch between a turn and its retry does not move that turn.
+This runs inside `prepare`, so the switch is read only while a new request is prepared; a replayed request never reads it. The short-circuits mean a pinned or legacy conversation, or a project with no Learn target, never reads the document. A provider built without the argument (a test, a future caller) never opens Learn sessions. Once a turn is reserved its saved request decides the tutor (`prepared.request.learn`), so flipping the switch between a turn and its retry does not move that turn.
 
 `chat-tutor.ts` drops the param rather than keeping it beside the document, so there is one switch; `deploy-env-files.test.ts` reads `declaredParams`, so the `.env` files in this commit carry the four Learn params and no switch.
 
@@ -217,9 +220,8 @@ The short-circuits mean a pinned or legacy conversation, or a project with no Le
 function retainedLearnTargets(raw: string) {
   try {
     return readRetainedLearnTargets(raw || "[]");
-  } catch (error) {
-    // readRetainedLearnTargets throws a fixed message, so the secret is never logged.
-    console.error("FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable", error);
+  } catch {
+    console.error("FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable");
     return [];
   }
 }

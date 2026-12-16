@@ -10,8 +10,7 @@ export function learnContext(source: ContextPacket) {
     throw new Error("CLUE reference is adapter-owned");
   }
   const measurements = [];
-  // A copied tile keeps its program's node ids, so a run value naming a node in two tiles belongs to
-  // neither with certainty.
+  // A copied tile keeps its node ids, so a run value naming a node in two tiles cannot be attributed.
   const nodeTiles = new Map<string, number>();
   for (const item of context.workspace_state?.tiles ?? []) {
     if (item.type !== "Dataflow") continue;

@@ -131,7 +131,7 @@ path reads:
 | Legacy | `.secret.local` | `FL_CONCORDCLUE_API_KEY` |
 | Legacy | `.env.local` (emulator), the per-project files (deployed) | `FL_BASE_URL`, `FL_SOLUTION_ID` |
 | Both | `.env.local` (emulator), the per-project files (deployed) | `FL_CATALOG_COMMIT`, `FL_PROTECTION_CLASSES`, `FL_PROTECTION_PATTERN_REFS` |
-| Learn | `.secret.local` | `FL_LEARN_API_KEY`, `FL_LEARN_RETAINED_CREDENTIALS` (`[]` when no earlier target has pinned conversations) |
+| Learn | `.secret.local` | `FL_LEARN_API_KEY`, `FL_LEARN_RETAINED_CREDENTIALS` (`[]` when no earlier target has pinned conversations or saved requests) |
 | Learn | `.env.local` (emulator), the per-project files (deployed) | `FL_LEARN_BASE_URL`, `FL_LEARN_ASSIGNMENT_ID`, `FL_LEARN_MODE`, `FL_LEARN_COMPOSITION_HASH` |
 
 A conversation that already has a legacy session stays on the legacy tutor, and new conversations
@@ -256,7 +256,7 @@ The rules:
   a default; a non-interactive deploy fails instead. The CLI then writes the answer into the
   project file. Pressing Enter accepts the default, which for the `FL_*` params is `""`: it breaks
   ForeverLearning turns, or for `FL_LEARN_ASSIGNMENT_ID` silently stops new Learn conversations and
-  strands pinned ones that have no retained key.
+  strands pinned conversations, and unanswered first questions, that have no retained key.
 - To change a deployed value, edit the project file, commit it, and deploy from that commit.
 - Secrets never go in these files. They use `defineSecret` and Secret Manager (`.secret.local` for
   the emulator).
