@@ -16,7 +16,15 @@ export function recoveryAction(state: DeliveryState): RecoveryAction | undefined
   if (state === "closed") return "new_session";
   return undefined;
 }
-export function deliveryMessage(state: DeliveryState): string {
+// Learn refusal codes with their own student line; Functions always records them as failed.
+export const kPolicyBlockedCode = "DEVELOPER_POLICY_BLOCKED";
+export const kMisusePauseCodes = ["DEVELOPER_MISUSE_COOLDOWN", "DEVELOPER_MISUSE_REVIEW_REQUIRED"] as const;
+export const kPolicyBlockedMessage = "I can't help with that message. Try asking another way.";
+export const kPausedMessage = "The tutor is paused for now. Tell your teacher.";
+
+export function deliveryMessage(state: DeliveryState, code?: string): string {
+  if (state === "failed" && code === kPolicyBlockedCode) return kPolicyBlockedMessage;
+  if (state === "failed" && (kMisusePauseCodes as readonly string[]).includes(code ?? "")) return kPausedMessage;
   switch (state) {
     case "failed":
       return "Ada could not complete this message. It is saved here. Continue when you are ready to move on.";

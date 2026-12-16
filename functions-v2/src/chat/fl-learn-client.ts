@@ -3,6 +3,7 @@ import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context"
 import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
 import {assertSupportedLearnRelease, parseNativeCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
+import {kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
 
@@ -22,8 +23,7 @@ export const LEARN_NETWORK_BUDGET_MS = 120000;
 // Learn refusals: a decision about the message or the student, not an outage. The saved request
 // is never replayed for these. The message ends as "failed" and the student continues.
 // REQUEST_FAILED is final too: Learn failed the request without a charge and answers this to every replay.
-const kLearnRefusals = ["DEVELOPER_POLICY_BLOCKED", "DEVELOPER_MISUSE_COOLDOWN", "DEVELOPER_MISUSE_REVIEW_REQUIRED",
-  "REQUEST_FAILED"];
+const kLearnRefusals: readonly string[] = [kPolicyBlockedCode, ...kMisusePauseCodes, "REQUEST_FAILED"];
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function operationKey(identity: string, operation: string) {
   const hex = createHash("sha256").update(JSON.stringify(["clue-learn-v1", identity, operation])).digest("hex");

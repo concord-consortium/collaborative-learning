@@ -414,11 +414,11 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
       {/* Mounted empty so a failure's text is announced when written into it; the action stays
           outside so its label is not read as part of the announcement. */}
       <div className="visually-hidden" role="status" data-testid="chat-delivery-live">
-        {showNotice && delivery ? deliveryMessage(delivery.state) : outcome}
+        {showNotice && delivery ? deliveryMessage(delivery.state, delivery.code) : outcome}
       </div>
       {showNotice && delivery &&
         <div className="chat-recovery" data-testid="chat-recovery">
-          <p id={noticeId}>{deliveryMessage(delivery.state)}</p>
+          <p id={noticeId}>{deliveryMessage(delivery.state, delivery.code)}</p>
           {action && recover &&
             <button type="button" disabled={recovering === recover} onClick={async () => {
               // This button is about to be disabled, then unmounted, which would drop focus to body.

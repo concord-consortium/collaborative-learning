@@ -10,7 +10,7 @@ import {FlClientConfig} from "../src/chat/fl-client";
 import {createFlProvider} from "../src/chat/fl-provider";
 import {processAndDrain} from "../src/chat/drain";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
-import {kNewSessionMessage} from "../../shared/chat-delivery";
+import {deliveryMessage, kNewSessionMessage, kPausedMessage, kPolicyBlockedMessage} from "../../shared/chat-delivery";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 
 jest.setTimeout(30000);
@@ -31,6 +31,7 @@ let sessions: Session[]; let setups: Map<string, Session>; let turns: Map<string
 let calls: {method: string; path: string; key: string; body: any; assignment: string}[];
 let generations: number; let legacyCalls: number;
 let statusDown: boolean; let refuseActive: boolean; let dropNextReply: boolean; let failNextTurn: boolean;
+let refuseNextTurn: string | undefined;
 const cleanup: string[] = [];
 
 beforeAll(async () => {
@@ -73,6 +74,10 @@ beforeAll(async () => {
     const id = path.endsWith("/end") ? path.split("/")[3] : body.session_id;
     const known = turns.get(key);
     if (known === "released") return refuse(409, "REQUEST_FAILED");
+    if (!known && refuseNextTurn && !path.endsWith("/end")) {
+      const code = refuseNextTurn; refuseNextTurn = undefined;
+      return refuse(code === "REQUEST_FAILED" ? 409 : code === "DEVELOPER_MISUSE_COOLDOWN" ? 429 : 403, code);
+    }
     if (!known) {
       const session = sessions.find((s) => s.id === id);
       if (!session || session.status === "closed" || refuseActive) return refuse(403, "DEVELOPER_OPERATION_REFUSED");
@@ -110,7 +115,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   sessions = []; setups = new Map(); turns = new Map(); calls = []; generations = 0; legacyCalls = 0;
-  statusDown = refuseActive = dropNextReply = failNextTurn = false;
+  statusDown = refuseActive = dropNextReply = failNextTurn = false; refuseNextTurn = undefined;
 });
 afterAll(async () => {
   server.closeAllConnections();
@@ -238,6 +243,25 @@ test("a turn Learn failed without charging ends on Retry, and Continue lets the 
   await first.ask("Asking again"); await processAndDrain(first.ctx());
   expect(await first.parent()).toMatchObject({status: "idle"});
   expect((await first.transcript()).slice(-1)[0]).toMatch(/^assistant: Reply/);
+});
+
+test.each([
+  ["DEVELOPER_POLICY_BLOCKED", kPolicyBlockedMessage], ["DEVELOPER_MISUSE_COOLDOWN", kPausedMessage],
+  ["DEVELOPER_MISUSE_REVIEW_REQUIRED", kPausedMessage], ["REQUEST_FAILED", deliveryMessage("failed")],
+])("a message refused with %s ends as failed with its line, and is never resent", async (code, line) => {
+  const conv = await conversation("unit/1/1");
+  refuseNextTurn = code;
+  await conv.ask("Help me"); await processAndDrain(conv.ctx()).catch(() => undefined);
+  expect((await conv.parent()).delivery).toMatchObject({state: "failed", code});
+  const notice = await conv.parentRef.collection("messages").where("kind", "==", "delivery").get();
+  expect(notice.docs.map((d) => d.get("text"))).toEqual([line]);
+  const [refused] = asked("Help me");
+  await conv.recover("continue");
+  await conv.ask("Asking again"); await processAndDrain(conv.ctx());
+  expect(calls.filter((call) => call.key === refused.key)).toHaveLength(1);
+  const [next] = asked("Asking again");
+  expect(next.key).not.toBe(refused.key);
+  expect((await conv.transcript()).slice(-1)[0]).toMatch(/^assistant: Reply/);
 });
 
 test("a new session starts on the current release, not on the closed session's", async () => {

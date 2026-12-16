@@ -71,7 +71,7 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   batch.set(parentRef, {delivery, status: "error", lockedAt: FieldValue.delete()}, {merge: true});
   if (reserved.exists) batch.update(pending.ref, {failure: delivery});
   batch.set(parentRef.collection("messages").doc(`delivery-${source.id}`), {
-    kind: "delivery", text: deliveryMessage(delivery.state), sourceMessageId: source.id,
+    kind: "delivery", text: deliveryMessage(delivery.state, delivery.code), sourceMessageId: source.id,
     uid: message.uid, context_id: message.context_id, problemPath: message.problemPath,
     code: delivery.code, state: delivery.state, resolved: false, createdAt: FieldValue.serverTimestamp(),
   });
