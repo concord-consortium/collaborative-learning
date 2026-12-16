@@ -1,0 +1,54 @@
+import {ContextPacket} from "./packet";
+import {TutorHighlight} from "../chat-tutor-highlight";
+import auditRelease from "./learn-audit-release.json";
+
+/** Throws unless the target is the one Learn release this code reads. */
+export function assertSupportedLearnRelease(target: {mode: string; compositionHash: string}) {
+  if (target.mode !== auditRelease.mode || target.compositionHash !== auditRelease.compositionHash) {
+    throw new Error("Unknown CLUE release pin");
+  }
+}
+
+type Row = Record<string, unknown>;
+function record(value: unknown, fields: string[]): value is Row {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.keys(value).length === fields.length && fields.every(f => Object.prototype.hasOwnProperty.call(value, f));
+}
+function text(value: unknown, cap: number): value is string {
+  return typeof value === "string" && !!value.trim() && Array.from(value).length <= cap;
+}
+const refuse = (): never => { throw new Error("Invalid native CLUE presentation"); };
+
+/** Decode only after native completion/identity receipts. Context is the reserved sent snapshot. */
+export function parseNativeCluePacket(source: string, sent: ContextPacket | null) {
+  if (new TextEncoder().encode(source).length > 34000) refuse();
+  const packet: unknown = JSON.parse(source);
+  if (!record(packet, ["schema_version", "learner_message", "directives", "in_reply_to"]) ||
+      packet.schema_version !== "clue.response_packet.v3" ||
+      !record(packet.learner_message, ["text"]) || !text(packet.learner_message.text, 24000) ||
+      !Array.isArray(packet.directives) || packet.directives.length > 16) return refuse();
+  const origin = packet.in_reply_to, workspace = sent?.workspace_state;
+  if (sent) {
+    if (!record(origin, ["client_request_id", "document_id", "revision"]) ||
+        origin.client_request_id !== sent.envelope.trace.request_id ||
+        origin.document_id !== (workspace?.document_id ?? null) ||
+        origin.revision !== (workspace?.revision ?? null)) refuse();
+  } else if (origin !== null || packet.directives.length) {refuse();}
+  const ids = new Set<string>(), highlights: TutorHighlight[] = [];
+  for (const directive of packet.directives) {
+    if (!record(directive, ["directive_id", "op", "target", "label"]) ||
+        !text(directive.directive_id, 128) || ids.has(directive.directive_id) || directive.op !== "highlight" ||
+        !text(directive.label, 300) || !record(directive.target, ["tile_id", "node_id"]) ||
+        !text(directive.target.tile_id, 256) || !text(directive.target.node_id, 256)) return refuse();
+    ids.add(directive.directive_id);
+    if (!sent?.envelope.client_capabilities?.directive_tiers.includes("observe")) refuse();
+    const target = directive.target as {tile_id: string; node_id: string};
+    const tiles = workspace?.tiles.filter(tile => tile.tile_id === target.tile_id && tile.type === "Dataflow");
+    if (tiles?.length !== 1) return refuse();
+    const nodes = (tiles[0].content as {nodes?: {id?: string}[]}).nodes;
+    if (!Array.isArray(nodes) || nodes.filter(node => node?.id === target.node_id).length !== 1) refuse();
+    highlights.push({tileId: target.tile_id, objectId: target.node_id, label: directive.label,
+      documentId: workspace!.document_id, basisRevision: workspace!.revision});
+  }
+  return {text: packet.learner_message.text, highlights};
+}
