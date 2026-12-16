@@ -35,7 +35,8 @@
 // Options:
 //   --root <path>         Firestore root that holds the `documents` collection, e.g. authed/learn_concord_org,
 //                         demo/<name> or qa/<uid>. Required.
-//   --doc <id>            Check only this document (repeatable).
+//   --doc <id>            Check only this document (repeatable), whatever its tile types:
+//                         --tile-type doesn't apply to these.
 //   --tile-type <type>    Check only documents whose `tools` include this tile type. Default: Dataflow.
 //                         `tools` lists the tile types in the current content, so this misses a
 //                         document whose DataFlow tile was deleted after the entries were stored.

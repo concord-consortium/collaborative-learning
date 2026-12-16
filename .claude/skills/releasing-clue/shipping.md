@@ -90,9 +90,11 @@ entries a minute in 7.9.0). Production's portal root took about 1.5 h for 4,657 
 demo document had a history of over 400,000 entries. For a split run, the first shuffled batch's
 time is a fair guide to the rest.
 
-**Long runs:** a script that takes `--doc` (repeatable) checks only those documents. To split a
-long dry run, list the root's document ids once, shuffle them so each batch mixes old and new, and
-write them to batch files in `scripts/output/`. Run each batch with
+**Long runs:** a script that takes `--doc` (repeatable) checks only those documents, and doesn't
+filter them further: `fix-out-of-order-history.ts` skips its tile-type filter for them. To split a
+long dry run, list the root's document ids once, the same ones the planned run would check (every
+id for `--any-tile-type`; for the default, only those whose `tools` include `Dataflow`), shuffle
+them so each batch mixes old and new, and write them to batch files in `scripts/output/`. Run each batch with
 `$(sed 's/^/--doc /' <batch file>)`; zsh splits the command substitution into arguments, and a
 batch of over 1,000 ids fits on the command line. Run them in the background, one at a time,
 swapping the key in for each run and back after it exits.
