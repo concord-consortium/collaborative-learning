@@ -195,7 +195,8 @@ Check each of these before calling the release finished, and report any that are
 - [ ] Each migration script in the release with a timing other than `none` has been run against
   production at its timing, and the usual service-account key is back in
   `scripts/serviceAccountKey.json`
-- [ ] Those scripts' logs are in S3 and their runs in `scripts/migrations/runs.md`
+- [ ] Each of those scripts' runs that wrote has its logs in S3 and a row in
+  `scripts/migrations/runs.md`; a script that wrote nothing is said so in the release record
 - [ ] Worktrees made for `before` deploys removed
 - [ ] Release story Done; Jira version (and the previous one) released
 - [ ] #clue: "now live" reply in the pre-announcement's thread
