@@ -427,3 +427,29 @@ it("recognizes a committed local batch after its acknowledgement is lost", async
   expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
   expect((await (await f.reservation()).ref.get()).exists).toBe(false);
 });
+
+it("hands the next message off after a reply whose acknowledgement is lost", async () => {
+  const f = await fixture(); let spy: jest.SpyInstance | undefined; let lost = false;
+  const next = f.messagesCol.doc("second");
+  await next.set({...owner, kind: "user", provider: "foreverlearning", text: "Next question",
+    activityContext: {task_prompt: "Original task"}, createdAt: Timestamp.fromMillis(Date.now() + 1000)});
+  cleanupPaths.push(createTurnPersistence(next, (await next.get()).data()!).ref.path);
+  try {
+    await processAndDrain({...f.ctx(async (config, args) => {
+      const result = await flChat(config, args);
+      if (lost) return result;
+      lost = true;
+      const batch = db.batch(); const commit = batch.commit.bind(batch);
+      jest.spyOn(batch, "commit").mockImplementationOnce(async () => {
+        await commit(); throw Error("Acknowledgement lost");
+      });
+      spy = jest.spyOn(db, "batch").mockReturnValueOnce(batch);
+      return result;
+    }), handOffLaterTurns: true});
+  } finally {
+    spy?.mockRestore();
+  }
+  expect(generations).toBe(1);
+  expect((await next.get()).get("drainHandedOffAt")).toBeInstanceOf(Timestamp);
+  expect((await f.parentRef.get()).get("status")).toBe("idle");
+});

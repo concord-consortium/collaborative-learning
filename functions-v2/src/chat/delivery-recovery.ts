@@ -11,7 +11,7 @@ const kNotDispatched = "FL_NOT_DISPATCHED";
 // A new session keeps nothing of the old one: no id, trace, turn count or pinned target.
 const droppedSession = () => ({flSessionId: FieldValue.delete(), flTraceId: FieldValue.delete(),
   flTurn: FieldValue.delete(), flProtocol: FieldValue.delete(), flLearnTarget: FieldValue.delete()});
-const newSessionNotice = (owner: DocumentData, createdAt: FieldValue | Timestamp) => ({
+const newSessionNotice = (owner: DocumentData, createdAt: FieldValue | Timestamp | number) => ({
   kind: "delivery", text: kNewSessionMessage, uid: owner.uid, context_id: owner.context_id,
   problemPath: owner.problemPath, createdAt, resolved: true,
 });
@@ -32,9 +32,12 @@ export async function reopenClosedSession(parentRef: DocumentReference, source: 
     const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
       state: "retryable", code: kNotDispatched};
     tx.set(parentRef, {...droppedSession(), delivery}, {merge: true});
-    // Placed just before the student's message: that is where the new conversation starts.
-    tx.set(parentRef.collection("messages").doc(`delivery-session-${source.id}`),
-      newSessionNotice(message, Timestamp.fromMillis(message.createdAt.toMillis() - 1)));
+    // Placed just before the student's message: that is where the new conversation starts. The rules
+    // also accept a numeric createdAt, and Firestore orders numbers before timestamps, so the notice
+    // keeps the message's type.
+    const createdAt: Timestamp | number = message.createdAt;
+    tx.set(parentRef.collection("messages").doc(`delivery-session-${source.id}`), newSessionNotice(message,
+      typeof createdAt === "number" ? createdAt - 1 : Timestamp.fromMillis(createdAt.toMillis() - 1)));
     return true;
   });
 }

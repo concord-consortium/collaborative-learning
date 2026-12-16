@@ -149,9 +149,9 @@ async function conversation(problemPath: string) {
     catalogCommit: "a".repeat(40),
     protection: {classes: ["protected_threshold_value"], patternRefs: ["protected:synthetic"]},
     readDocument, learnNewSessions: newSessions, resolveUserId: () => "clue:synthetic/users/42"})});
-  const ask = async (text: string) => {
+  const ask = async (text: string, createdAt: Timestamp | number = Timestamp.now()) => {
     const ref = messagesCol.doc();
-    await ref.set({...owner, kind: "user", text, createdAt: Timestamp.now(),
+    await ref.set({...owner, kind: "user", text, createdAt,
       activityContext: {task_prompt: `Task of ${problemPath}`}});
     cleanup.push(createTurnPersistence(ref, (await ref.get()).data()!).ref.path);
     return ref;
@@ -202,6 +202,17 @@ test("a student who returns to an earlier problem is answered in a new session, 
   await second.ask("Back here too"); await processAndDrain(second.ctx());
   expect((await second.parent()).flSessionId).toBe("session-4");
   expect(generations).toBe(5);
+});
+
+test("a numeric message time, which the rules allow, still reopens the session", async () => {
+  const first = await conversation("vibe/1/1"); const second = await conversation("vibe/1/2");
+  await first.ask("First question", 1000); await processAndDrain(first.ctx());
+  await second.ask("Question elsewhere"); await processAndDrain(second.ctx());
+  await first.ask("I am back", 2000); await processAndDrain(first.ctx());
+  expect(await first.parent()).toMatchObject({status: "idle", flSessionId: "session-3"});
+  const notice = (await first.parentRef.collection("messages").get()).docs
+    .find((d) => d.id.startsWith("delivery-session-"))!;
+  expect(notice.get("createdAt")).toBe(1999);
 });
 
 test("when the close cannot be confirmed the message waits for Retry, and Retry then answers it", async () => {

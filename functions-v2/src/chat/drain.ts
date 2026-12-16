@@ -294,6 +294,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       // A cursor already past this message means another invocation has taken over the drain.
       if (parent?.lastProcessedMessageId === next.id) {
         if (parent.delivery?.state === "closed") return;
+        answered++;
         continue;
       }
       if (cursorIsPast(parent, next)) return;
@@ -315,10 +316,13 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
 }
 
 // Releases the lock and touches the next message, whose own trigger then drains it with a fresh
-// budget. A message already reserved is not touched (its source hash would change), so the caller
-// keeps draining it here.
+// budget. A message already reserved is not touched (its source hash would change), and one whose
+// owner differs from the conversation's would be refused by that trigger's lock, so the caller keeps
+// draining (or rejecting) both here.
 async function handOff(parentRef: ParentRef, next: MsgSnap): Promise<boolean> {
   return getFirestore().runTransaction(async (tx) => {
+    const parent = (await tx.get(parentRef)).data() ?? {};
+    if (requiresChatOwner(parentRef, parent) && !sameChatOwner(parent, next.data())) return false;
     const reserved = await tx.get(createTurnPersistence(next.ref, next.data()).ref);
     if (reserved.exists) return false;
     tx.update(next.ref, {drainHandedOffAt: FieldValue.serverTimestamp()});

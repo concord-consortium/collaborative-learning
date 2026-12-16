@@ -147,6 +147,10 @@ describe("TutorReplyText", () => {
     ["an unclosed image with a long run of spaces", `![a](${" ".repeat(3900)}`],
     ["markup in a code fence's info string",
       `\`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\nlet x = 1;\n\`\`\``],
+    ["markup in the info string of a fence that opens a bulleted list item",
+      `- \`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\n  let x = 1;\n  \`\`\``],
+    ["markup in the info string of a fence that opens a numbered list item",
+      `1. \`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\n   let x = 1;\n   \`\`\``],
     ["a very long reply", "word ".repeat(1000)],
     ["repeated empty links", "[](".repeat(2000)],
     ["repeated link openers", "[a](".repeat(1000)],
@@ -167,6 +171,12 @@ describe("TutorReplyText", () => {
   ])("keeps all of %j", (reply, kept) => {
     renderReply(reply);
     expect(screen.getByTestId("reply").textContent!.replace(/\u2060/g, "")).toContain(kept);
+  });
+
+  it("shows a label followed by a colon in code exactly as written", () => {
+    renderReply("Try `{ [key]: 42 }` here.\n\n```js\nconst lookup = { [key]: 42 };\n```");
+    const code = [...screen.getByTestId("reply").querySelectorAll("code")].map(element => element.textContent);
+    expect(code).toEqual(["{ [key]: 42 }", "const lookup = { [key]: 42 };\n"]);
   });
 
   it("still formats a reply with an ordinary number of brackets", () => {

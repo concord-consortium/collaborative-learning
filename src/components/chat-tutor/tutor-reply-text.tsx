@@ -9,6 +9,9 @@ const kTextTags = new Set([
   "ul", "ol", "li", "br", "hr", "thead", "tbody", "tr",
 ]);
 const kCellAlignments = new Set(["left", "center", "right"]);
+// Added after a "[label]" by textForParser, and removed again from code, which shows what the reply wrote.
+const kLabelJoiner = "\u2060";
+const kJoinedLabelEnd = new RegExp(`\\]${kLabelJoiner}`, "g");
 
 const isEmpty = (children: React.ReactNode[]): boolean =>
   children.every(child => Array.isArray(child) ? isEmpty(child) :
@@ -23,6 +26,10 @@ const replyElementFactory = (announce: boolean): MarkdownToJSX.Options["createEl
     if (tag === "p" && isEmpty(children)) return null;
     if (tag === "ol" && typeof start === "number" && start !== 1) {
       return React.createElement(tag, { key, start }, ...children);
+    }
+    if (tag === "code") {
+      return React.createElement(tag, { key },
+        ...children.map(child => typeof child === "string" ? child.replace(kJoinedLabelEnd, "]") : child));
     }
     if (typeof tag === "string" && kTextTags.has(tag)) return React.createElement(tag, { key }, ...children);
     if (tag === "th" || tag === "td") {
@@ -64,11 +71,12 @@ const kReplyOptions = replyOptions(false);
 const kAnnounceOptions = replyOptions(true);
 
 // Inputs the parser's regexes can take seconds on, and an HTML comment it would delete, are shown plain.
-// A code fence's info string can hold markup that one of those regexes backtracks on.
+// A code fence's info string can hold markup that one of those regexes backtracks on, including a fence
+// that opens a list item or sits in a quote.
 const kMaxParsedLength = 4000;
 const kMaxBrackets = 100;
 const kLongRun = /([`*_~[\]()>|\-\s])\1{199,}/;
-const kFenceInfoMarkup = /^[ \t>]*(?:`{3,}|~{3,})[^\n]*</m;
+const kFenceInfoMarkup = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(?:`{3,}|~{3,})[^\n]*</m;
 const isParseable = (text: string) =>
   text.length <= kMaxParsedLength && !kLongRun.test(text) && !text.includes("<!--") &&
   !kFenceInfoMarkup.test(text) && (text.match(/[[<]/g)?.length ?? 0) <= kMaxBrackets;
@@ -78,7 +86,7 @@ const isParseable = (text: string) =>
 // invisible word joiner after the label prevents, unless its target is a real URL.
 const kLabelBeforeColon = /(\[(?!\^)[^\]\n]*\])(?=:(?!\s*<?(?:https?|mailto):))/g;
 const textForParser = (text: string) =>
-  (/^---[ \t]*\n/.test(text) ? `\n${text}` : text).replace(kLabelBeforeColon, "$1\u2060");
+  (/^---[ \t]*\n/.test(text) ? `\n${text}` : text).replace(kLabelBeforeColon, `$1${kLabelJoiner}`);
 
 interface IProps {
   text: string;

@@ -154,6 +154,18 @@ it("does not touch a queued message that is already reserved, and drains it in t
   expect((await parent().get()).get("delivery")).toMatchObject({messageId: "m2"});
 });
 
+it("rejects a queued message from another owner instead of handing it off, then hands off the next", async () => {
+  const foreign = {...userMessage("Not mine", 2), uid: "303"};
+  await parent().collection("messages").doc("m2").set(foreign);
+  await parent().collection("messages").doc("m3").set(userMessage("Third", 3));
+  await deliver("m1", userMessage("First", 1));
+  expect(calls).toEqual(["First"]);
+  const rejected = (await parent().collection("messages").doc("m2").get()).data()!;
+  expect(rejected).toMatchObject({rejectionCode: "CHAT_OWNER_MISMATCH"});
+  expect(rejected.drainHandedOffAt).toBeUndefined();
+  expect((await parent().collection("messages").doc("m3").get()).get("drainHandedOffAt")).toBeInstanceOf(Timestamp);
+});
+
 it("declares the Learn secrets, outlasts the Learn network budget and is outlasted by the stale lock", () => {
   expect(registered.secretEnvironmentVariables.map((secret) => secret.key))
     .toEqual(expect.arrayContaining(["FL_LEARN_API_KEY", "FL_LEARN_RETAINED_CREDENTIALS"]));

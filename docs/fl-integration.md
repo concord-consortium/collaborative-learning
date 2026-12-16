@@ -150,7 +150,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   adds CLUE and the Activity Player together.
 - **Order, per project, staging first.** Create the key and the two secrets; commit the Learn params
   to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); deploy as the
-  release sets out; then set `learnNewSessions` to `true`. To roll back, turn the switch off first
+  release sets out; then, once that project serves the client release that shows Learn replies (on
+  staging, `staging.html`), set `learnNewSessions` to `true`. To roll back, turn the switch off first
   (see "Deploying").
 - **Trying it on staging.** Open a ForeverLearning unit from a branch or staging build with
   `firebaseEnv=staging`; without it the client writes to production Firebase. No test can judge the
