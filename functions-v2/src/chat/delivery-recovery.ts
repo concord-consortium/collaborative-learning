@@ -2,7 +2,7 @@ import {DocumentData, DocumentReference, FieldValue, QueryDocumentSnapshot, Time
 import {ChatDelivery, deliveryMessage, kNewSessionMessage, readChatDelivery, recoveryAction}
   from "../../../shared/chat-delivery";
 import {FlDeliveryError} from "./fl-delivery-error";
-import {createTurnPersistence, readReservedSnapshot} from "./turn-persistence";
+import {createTurnPersistence, readReservedSnapshot, ReservationReceipt} from "./turn-persistence";
 import {FlChatArgs} from "./fl-client";
 
 // Errors reserve() itself raises are FlDeliveryErrors and keep their own state (blocked).
@@ -42,16 +42,18 @@ export async function reopenClosedSession(parentRef: DocumentReference, source: 
   });
 }
 
-export async function recordPendingDelivery(parentRef: DocumentReference, source: QueryDocumentSnapshot,
-  snapshot: object): Promise<void> {
-  const request = (snapshot as {request?: FlChatArgs}).request;
-  if (!request) return;
-  const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
-    state: "unknown", code: "FL_REQUEST_PENDING", requestId: request.context.envelope.trace.request_id};
-  const batch = parentRef.firestore.batch();
-  batch.set(parentRef, {delivery, status: "generating"}, {merge: true});
-  batch.update(createTurnPersistence(source.ref, source.data()).ref, {failure: delivery});
-  await batch.commit();
+// Marks a ForeverLearning request as pending on the parent and, through the returned receipt, on its
+// reservation, in the transaction that saves the request.
+export function pendingDeliveryReceipt(parentRef: DocumentReference, source: QueryDocumentSnapshot):
+    ReservationReceipt {
+  return (tx, snapshot) => {
+    const request = (snapshot as {request?: FlChatArgs}).request;
+    if (!request) return undefined;
+    const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
+      state: "unknown", code: "FL_REQUEST_PENDING", requestId: request.context.envelope.trace.request_id};
+    tx.set(parentRef, {delivery, status: "generating"}, {merge: true});
+    return delivery;
+  };
 }
 
 export async function recordDeliveryFailure(parentRef: DocumentReference, source: QueryDocumentSnapshot,

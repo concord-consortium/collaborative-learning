@@ -265,6 +265,38 @@ it("lets a failure before any reservation be retried, and the retry dispatches o
   expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
 });
 
+it("keeps a Retry working when the process dies the moment a retried request is saved", async () => {
+  const f = await fixture();
+  beforeNextRead = async () => {
+    throw Error("Transient read failure");
+  };
+  await expect(processAndDrain(f.ctx())).rejects.toThrow("Transient read failure");
+  // From the commit that saves the request, no later write lands.
+  const reservationRef = (await f.reservation()).ref;
+  const runTransaction = db.runTransaction.bind(db); const batch = db.batch.bind(db);
+  let dead = false;
+  const spies = [
+    jest.spyOn(db, "runTransaction").mockImplementation(async (update, options) => {
+      if (dead) throw Error("Process died");
+      const result = await runTransaction(update, options);
+      dead = (await reservationRef.get()).exists;
+      return result;
+    }),
+    jest.spyOn(db, "batch").mockImplementation(() => {
+      if (dead) throw Error("Process died");
+      return batch();
+    }),
+  ];
+  try {
+    await expect(processAndDrain(await f.retryCtx())).rejects.toThrow("Process died");
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+  await processAndDrain(await f.retryCtx());
+  expect(await f.assistants()).toHaveLength(1); expect(generations).toBe(1);
+  expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
+});
+
 it("does not record an FL delivery for a message stamped foreverlearning in an OpenAI conversation", async () => {
   const f = await fixture({provider: "openai"});
   await expect(processAndDrain(f.ctx())).rejects.toThrow("Wrong backend");

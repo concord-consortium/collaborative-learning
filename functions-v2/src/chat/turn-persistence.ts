@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {DocumentData, DocumentReference, FieldValue} from "firebase-admin/firestore";
+import {DocumentData, DocumentReference, FieldValue, Transaction} from "firebase-admin/firestore";
 import {FlDeliveryError} from "./fl-delivery-error";
 import {TurnPersistence} from "./provider";
 
@@ -29,11 +29,16 @@ export function readReservedSnapshot<T extends object>(data: DocumentData, sourc
   return JSON.parse(data.snapshotJson) as T;
 }
 
+// Runs inside the reservation's transaction with the request about to be sent. It adds its own writes
+// to that transaction and returns the receipt stored on the reservation, so a saved request never
+// exists without the receipt that lets a recovery find it.
+export type ReservationReceipt = (tx: Transaction, snapshot: object) => object | undefined;
+
 // A top-level private collection is deliberate: qa/dev roots allow client writes to arbitrary
 // descendants. No client rule grants access here, even for those modes. The drain deletes a
 // reservation in the same commit as its reply (drain.ts).
 export function createTurnPersistence(messageRef: DocumentReference, message: DocumentData,
-  onReserved?: (snapshot: object) => Promise<void>):
+  receipt?: ReservationReceipt):
     TurnPersistence & {ref: DocumentReference; reserved: boolean} {
   const db = messageRef.firestore;
   const ref = db.collection("chatTutorPendingRequests").doc(hash(messageRef.path));
@@ -55,7 +60,10 @@ export function createTurnPersistence(messageRef: DocumentReference, message: Do
         }
         if (existing.exists) {
           reserved = true;
-          return readReservedSnapshot<T>(existing.data()!, messageRef.path, message);
+          const replayed = readReservedSnapshot<T>(existing.data()!, messageRef.path, message);
+          const failure = receipt?.(tx, replayed);
+          if (failure) tx.update(ref, {failure});
+          return replayed;
         }
         // No external/model calls in this callback. A transaction retry may prepare again but
         // only one candidate is persisted, and dispatch happens after this promise resolves.
@@ -64,12 +72,13 @@ export function createTurnPersistence(messageRef: DocumentReference, message: Do
           throw new FlDeliveryError("blocked", "FL_RESERVATION_TOO_LARGE", undefined,
             "Tutor pending request exceeds the durable snapshot limit");
         }
-        tx.create(ref, {version: 1, sourcePath: messageRef.path, sourceHash,
-          snapshotJson, snapshotHash: hash(snapshotJson), createdAt: FieldValue.serverTimestamp()});
+        const prepared = JSON.parse(snapshotJson) as T;
+        const failure = receipt?.(tx, prepared);
+        tx.create(ref, {version: 1, sourcePath: messageRef.path, sourceHash, snapshotJson,
+          snapshotHash: hash(snapshotJson), createdAt: FieldValue.serverTimestamp(), ...(failure ? {failure} : {})});
         reserved = true;
-        return JSON.parse(snapshotJson) as T;
+        return prepared;
       });
-      await onReserved?.(snapshot);
       return snapshot;
     },
   };

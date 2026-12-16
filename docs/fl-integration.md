@@ -172,7 +172,9 @@ API key and no raw workspace: that is read again from the source message (or the
 once the reply arrives, so a workspace near the browser's attachment limit still fits. The source
 message and reservation are hashed; source mutation, corrupt storage, changed target or
 body/argument disagreement fails before dispatch. Transaction retries may prepare more than once,
-but only the committed reservation can be sent.
+but only the committed reservation can be sent. The same transaction records the request as pending
+on the parent and stores that receipt on the reservation, so a saved request always carries the
+receipt a Retry checks.
 
 The collection is outside client-writable QA/dev trees; the deny-by-default rules deny all
 client access. `snapshotJson` is exempt from indexing. The bounded reservation must fit before any

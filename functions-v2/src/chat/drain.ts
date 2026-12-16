@@ -13,7 +13,7 @@ import {
 
 import {TurnResult, TutorProvider} from "./provider";
 import {createTurnPersistence} from "./turn-persistence";
-import {prepareRecovery, recordDeliveryFailure, recordPendingDelivery, reopenClosedSession} from "./delivery-recovery";
+import {pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession} from "./delivery-recovery";
 import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
@@ -138,8 +138,7 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
   if (requiresChatOwner(parentRef, parent) && !sameChatOwner(parent, data)) {
     throw new ChatOwnershipError("CHAT_OWNER_MISMATCH");
   }
-  const persistence = createTurnPersistence(doc.ref, data,
-    (snapshot) => recordPendingDelivery(parentRef, doc, snapshot));
+  const persistence = createTurnPersistence(doc.ref, data, pendingDeliveryReceipt(parentRef, doc));
   const turnResult = await provider.processTurn(parent, data, persistence);
   const {parentUpdate} = turnResult;
   assertProviderOwnsFields(parentUpdate);
