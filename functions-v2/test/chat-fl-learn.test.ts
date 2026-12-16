@@ -1,0 +1,223 @@
+import {ContextPacket} from "../../shared/fl-packet/packet";
+import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
+import {readRetainedLearnTargets} from "../src/chat/fl-learn-config";
+import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import {flChat, FlChatArgs, serializeFlChatBody} from "../src/chat/fl-client";
+import {FlSessionClosedError} from "../src/chat/fl-delivery-error";
+import {LearnConfig, prepareLearnIntent} from "../src/chat/fl-learn-client";
+
+const target = {baseUrl: "https://learn.example.test", assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  mode: auditRelease.mode, compositionHash: auditRelease.compositionHash};
+const config = {baseUrl: "https://legacy.example.test", solutionId: "concordclue", apiKey: "legacy-key",
+  learnApiKey: "learn-key", learn: target};
+const context = {schema_version: "clue.context_packet.v2", envelope: {trace: {request_id: "trace-t1"}},
+  activity_context: {task_prompt: "Investigate the bulb."}} as unknown as ContextPacket;
+const args = (): FlChatArgs => ({userId: "clue:authed/portal/users/42", prompt: "Where is the bulb?", context});
+const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
+const learnerText = "You found it. Use the device dropdown.";
+// The native response packet, split across two display parts. A closeout replies to no turn.
+function packet(closing: boolean) {
+  return JSON.stringify({schema_version: "clue.response_packet.v3", learner_message: {text: learnerText},
+    directives: [], in_reply_to: closing ? null : {client_request_id: "trace-t1", document_id: null, revision: null}});
+}
+function stream(overrides: {hash?: string; ended?: boolean; omitReceipt?: boolean; incomplete?: boolean;
+  session?: string; level?: string; raise?: string} = {}) {
+  const session = overrides.session ?? "learn-session";
+  const text = packet(!!overrides.ended);
+  return event({type: "metadata", request_id: "request-1", sessionId: session}) +
+    event({type: "content", part: "display", text: text.slice(0, 20)}) +
+    event({type: "content", part: "display", text: text.slice(20)}) +
+    event({type: "safety_status", schema_version: 1, evaluated: true, level: overrides.level ?? "clear",
+      response_action: "none", source: "governed_turn"}) +
+    (overrides.raise ? event({type: "safety_update", schema_version: 1, evaluated: true, level: overrides.raise,
+      response_action: "escalate", source: "governed_turn"}) : "") +
+    (overrides.omitReceipt ? "" : event({type: "quest_receipt", receipt: {mode: target.mode, posture: "guided",
+      composition_hash: overrides.hash ?? target.compositionHash, turn_index: 1, team_dialog: false, repairs: [],
+      validation_failures: []}})) +
+    (overrides.ended ? event({type: "session_ended", sessionId: session}) : "") +
+    (overrides.incomplete ? "" : event({type: "done", sessionId: session, stopReason: "end_turn", commercial: {
+      request_id: "request-1", listing: "learn", band: "private", rate_version: "r1", billable_units: 1,
+      settlement: "settled", charge: {amount_micro_usd: 50000, currency: "USD"}}}));
+}
+function transport(text = stream()) {
+  return jest.fn(async (url: string, request: RequestInit) => {
+    void request;
+    return url.endsWith("/quest/sessions") ?
+      new Response(JSON.stringify({schema: "fl.quest.session.v1", session_id: "learn-session", status: "prepared",
+        content_release: target.mode}),
+      {headers: {"content-type": "application/json"}}) :
+      new Response(text, {headers: {"content-type": "text/event-stream"}});
+  });
+}
+function reserved(value = args()) {
+  const request = {...value, learn: prepareLearnIntent(target, value)};
+  return {...request, serializedBody: serializeFlChatBody(request)};
+}
+
+test("creates a prepared session, sends the learner's first question, and returns the learner message", async () => {
+  const fetcher = transport();
+  const result = await flChat({...config, fetchImpl: fetcher as typeof fetch}, reserved());
+  expect(result.conversation).toBe(learnerText);
+  expect(result.display).toBe("");
+  expect(result.sessionId).toBe("learn-session");
+  expect(fetcher.mock.calls).toHaveLength(2);
+  const setup = fetcher.mock.calls[0][1]; const turn = fetcher.mock.calls[1][1];
+  expect(JSON.parse(String(setup.body)).setup.posture).toBe("guided");
+  expect(JSON.parse(String(turn.body)))
+    .toMatchObject({prompt: "Where is the bulb?", session_id: "learn-session", quest: {operation: "turn"}});
+  expect(turn.headers).toMatchObject(
+    {"X-User-Id": args().userId, "X-Assignment-Id": target.assignmentId, "Authorization": "Bearer learn-key"});
+  expect(turn.headers).not.toHaveProperty("X-Solution-Id");
+});
+
+test("recovery repeats identical setup and turn identities and bodies after an uncertain first reply", async () => {
+  const request = reserved(); const failed = transport(stream({incomplete: true})); const recovered = transport();
+  await expect(flChat({...config, fetchImpl: failed as typeof fetch}, request))
+    .rejects.toMatchObject({state: "unknown"});
+  await flChat({...config, fetchImpl: recovered as typeof fetch}, JSON.parse(JSON.stringify(request)));
+  expect(recovered.mock.calls.map(([url, init]) => [url, init.body, init.headers]))
+    .toEqual(failed.mock.calls.map(([url, init]) => [url, init.body, init.headers]));
+});
+
+test.each([{omitReceipt: true}, {hash: "c".repeat(64)}, {session: "other-session"}, {incomplete: true}])(
+  "refuses unconfirmed or wrong serving receipts %j", async (defect) => {
+    await expect(flChat({...config, fetchImpl: transport(stream(defect)) as typeof fetch}, reserved()))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+  });
+
+test("continuation sends current context without replacing the fixed opening assignment", async () => {
+  const request = reserved({...args(), sessionId: "learn-session", context: {...context,
+    activity_context: {...context.activity_context!, task_prompt: "Now investigate the fan."}}});
+  const fetcher = transport();
+  await flChat({...config, fetchImpl: fetcher as typeof fetch}, request);
+  expect(fetcher.mock.calls).toHaveLength(1);
+  const body = JSON.parse(String(fetcher.mock.calls[0][1].body));
+  expect(body.context.activity_context.task_prompt).toBe("Now investigate the fan.");
+  expect(body.quest).toEqual({operation: "turn"});
+});
+
+test("closeout requires native end confirmation and cannot open a session", async () => {
+  const noSession = reserved({...args(), prompt: "/end"});
+  const unsent = transport();
+  await expect(flChat({...config, fetchImpl: unsent as typeof fetch}, noSession))
+    .rejects.toMatchObject({code: "FL_NO_CONFIRMED_SESSION_TO_CLOSE"});
+  expect(unsent).not.toHaveBeenCalled();
+  const request = reserved({...args(), sessionId: "learn-session", prompt: "/end"});
+  await expect(flChat({...config, fetchImpl: transport() as typeof fetch}, request))
+    .rejects.toMatchObject({state: "unknown"});
+  const fetcher = transport(stream({ended: true}));
+  expect((await flChat({...config, fetchImpl: fetcher as typeof fetch}, request)).sessionEnded).toBe(true);
+  expect(fetcher.mock.calls[0][0]).toBe(target.baseUrl + "/v1/sessions/learn-session/end");
+  const body = JSON.parse(String(fetcher.mock.calls[0][1].body));
+  expect(body).toEqual({operation_id: expect.stringMatching(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/)});
+  await flChat({...config, fetchImpl: fetcher as typeof fetch}, request);
+  expect(fetcher.mock.calls[1][1].body).toBe(fetcher.mock.calls[0][1].body);
+});
+
+test("a long valid task stays whole in current context and is omitted only from optional opening metadata", () => {
+  const current = {...context, activity_context: {task_prompt: "a".repeat(8000)}};
+  expect(learnSetup(current).task).not.toHaveProperty("assignment");
+  const intent = prepareLearnIntent(target, {...args(), context: current});
+  expect(JSON.parse(intent.turn.body).context.activity_context.task_prompt).toBe(current.activity_context.task_prompt);
+  expect(JSON.parse(intent.setup!.body).setup.task.kind).toBe("practice");
+});
+
+test("setup and chat share the invocation's aggregate deadline; exhausted budget makes no HTTP call", async () => {
+  const fetcher = transport();
+  await expect(flChat({...config, fetchImpl: fetcher as typeof fetch, deadlineAt: Date.now() + 1000}, reserved()))
+    .rejects.toMatchObject({code: "FL_INVOCATION_BUDGET_EXHAUSTED"});
+  expect(fetcher).not.toHaveBeenCalled();
+  await flChat({...config, fetchImpl: fetcher as typeof fetch, deadlineAt: Date.now() + 10000}, reserved());
+  expect(fetcher.mock.calls[0][1].signal).toBe(fetcher.mock.calls[1][1].signal);
+});
+
+test("retained assignment credentials recover exact pending requests after default changes or disables", async () => {
+  const request = reserved(); const fetcher = transport();
+  const retained = {baseUrl: target.baseUrl, assignmentId: target.assignmentId, apiKey: "retained-key"};
+  await flChat({...config, learn: undefined, learnApiKey: undefined, learnRetainedTargets: [retained],
+    fetchImpl: fetcher as typeof fetch}, request);
+  expect(fetcher.mock.calls[1][1].headers).toMatchObject({Authorization: "Bearer retained-key"});
+  await expect(flChat({...config, learn: undefined, learnApiKey: undefined}, request)).rejects.toThrow("pinned target");
+  expect(readRetainedLearnTargets(JSON.stringify([retained]))).toEqual([retained]);
+  expect(() => readRetainedLearnTargets(JSON.stringify([retained, retained]))).toThrow("Invalid retained");
+  expect(() => readRetainedLearnTargets("broken secret-value")).toThrow("Invalid retained Learn target configuration");
+});
+
+test("oversized context declares workspace and observation omission while retaining current task", () => {
+  const big = {...context, workspace_state: {document_id: "d", revision: "r", tiles: [
+    {tile_id: "t", type: "Text", content: {text: "x".repeat(24000)}}]},
+  run_state: {values: [{node_id: "n", value: 1}]}} as ContextPacket;
+  const bound = learnContext(big);
+  expect(bound.workspace_state?.tiles).toEqual([]);
+  expect(bound.workspace_state?.omitted).toContainEqual({kind: "workspace_over_cap", count: 1});
+  expect(bound.run_state).toBeUndefined();
+  expect(bound.activity_context).toEqual(big.activity_context);
+  expect(big.workspace_state?.tiles).toHaveLength(1);
+});
+
+test("the final safety level reaches the result, and a later safety_update only raises it", async () => {
+  const level = async (overrides: Parameters<typeof stream>[0]) =>
+    (await flChat({...config, fetchImpl: transport(stream(overrides)) as typeof fetch}, reserved())).safetyLevel;
+  expect(await level({})).toBe("clear");
+  expect(await level({level: "watch"})).toBe("watch");
+  expect(await level({level: "watch", raise: "critical"})).toBe("critical");
+  expect(await level({level: "warning", raise: "watch"})).toBe("warning");
+});
+
+const refusal = (status: number, code: string) => jest.fn(async () =>
+  new Response(JSON.stringify({error: true, code, message: "refused", request_id: "r1"}),
+    {status, headers: {"content-type": "application/json"}}));
+const continuing = () => reserved({...args(), sessionId: "learn-session"});
+
+test.each([
+  [403, "DEVELOPER_POLICY_BLOCKED"], [403, "DEVELOPER_MISUSE_REVIEW_REQUIRED"], [429, "DEVELOPER_MISUSE_COOLDOWN"],
+])("a %i %s refusal ends the message instead of offering a retry", async (status, code) => {
+  await expect(flChat({...config, fetchImpl: refusal(status, code) as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "failed", code, httpStatus: status});
+});
+
+test("any other 403 or 429 keeps the existing rule", async () => {
+  await expect(flChat({...config, fetchImpl: refusal(429, "DEVELOPER_CAPACITY_LIMIT") as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_429", httpStatus: 429});
+  const unreadable = jest.fn(async () => new Response("not json", {status: 403}));
+  await expect(flChat({...config, fetchImpl: unreadable as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_403", httpStatus: 403});
+});
+
+test("the reserved request carries no key, even from a target that has one", () => {
+  const keyed = {...target, apiKey: "retained-key"} as LearnConfig;
+  const request = {...args(), learn: prepareLearnIntent(keyed, args())};
+  const serialized = serializeFlChatBody(request);
+  expect(serialized).not.toContain("retained-key");
+  expect(serialized).not.toContain(config.learnApiKey);
+});
+
+// A 403 DEVELOPER_OPERATION_REFUSED on the turn, and the given answer from the session status call.
+function refusedSession(status: () => Response) {
+  return jest.fn(async (url: string) => url.includes("/v1/session/status") ? status() :
+    new Response(JSON.stringify({error: true, code: "DEVELOPER_OPERATION_REFUSED", message: "refused"}),
+      {status: 403, headers: {"content-type": "application/json"}}));
+}
+const sessionStatus = (sessionId: string, status: string) => () =>
+  new Response(JSON.stringify({session: {session_id: sessionId, status}}),
+    {headers: {"content-type": "application/json"}});
+
+test("a refused turn on a session whose status is closed throws FlSessionClosedError naming the turn", async () => {
+  const request = continuing();
+  const fetcher = refusedSession(sessionStatus("learn-session", "closed"));
+  const error = await flChat({...config, fetchImpl: fetcher as typeof fetch}, request).catch((e) => e);
+  expect(error).toBeInstanceOf(FlSessionClosedError);
+  expect(error.turnKey).toBe(request.learn.turn.key);
+  const [url, init] = fetcher.mock.calls[1] as unknown as [string, RequestInit];
+  expect(url).toBe(`${target.baseUrl}/v1/session/status?session_id=learn-session`);
+  expect(init.headers).toMatchObject({Authorization: "Bearer learn-key"});
+});
+
+test.each([
+  ["an unreadable status", () => new Response("not json", {status: 500})],
+  ["an open session", sessionStatus("learn-session", "active")],
+  ["another session's status", sessionStatus("other-session", "closed")],
+])("a refused turn with %s stays retryable", async (_name, status) => {
+  await expect(flChat({...config, fetchImpl: refusedSession(status) as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_403", httpStatus: 403});
+});

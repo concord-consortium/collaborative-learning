@@ -10,11 +10,19 @@
 import {CollectedStream, collectEvent, emptyStream, SseParser} from "../../../shared/fl-packet/sse";
 import {ContextPacket} from "../../../shared/fl-packet/packet";
 import {FlDeliveryError, flResponseFailure} from "./fl-delivery-error";
+import {flLearnChat, LearnConfig, LearnIntent} from "./fl-learn-client";
 
 export interface FlClientConfig {
   baseUrl: string;
   apiKey: string;
   solutionId: string;
+  /** Opt-in target for new conversations; existing legacy sessions retain their backend. */
+  learn?: LearnConfig;
+  learnApiKey?: string;
+  learnNewSessions?: boolean;
+  learnRetainedTargets?: {baseUrl: string; assignmentId: string; apiKey: string}[];
+  /** Per-invocation transport budget, never part of the reserved request or replay identity. */
+  deadlineAt?: number;
   /** Injected for tests; defaults to the runtime's own fetch. */
   fetchImpl?: typeof fetch;
 }
@@ -28,9 +36,12 @@ export interface FlChatArgs {
   sessionId?: string;
   /** Exact body durably reserved by the provider before dispatch. Never includes credentials. */
   serializedBody?: string;
+  /** Reserved native request templates, replayed unchanged. */
+  learn?: LearnIntent;
 }
 
 export function serializeFlChatBody(args: FlChatArgs): string {
+  if (args.learn) return JSON.stringify({userId: args.userId, sessionId: args.sessionId, learn: args.learn});
   const body: Record<string, unknown> = {prompt: args.prompt, context: args.context};
   // Absent rather than null: the field is what tells FL to continue an existing session, and
   // sending an empty one is a different statement from not sending it.
@@ -38,6 +49,14 @@ export function serializeFlChatBody(args: FlChatArgs): string {
     body.session_id = args.sessionId;
   }
   return JSON.stringify(body);
+}
+
+export function learnCredential(config: FlClientConfig, target: LearnConfig): string {
+  const key = config.learn?.baseUrl === target.baseUrl && config.learn.assignmentId === target.assignmentId ?
+    config.learnApiKey : config.learnRetainedTargets?.find((item) =>
+      item.baseUrl === target.baseUrl && item.assignmentId === target.assignmentId)?.apiKey;
+  if (!key) throw new Error("Learn pinned target or credential unavailable");
+  return key;
 }
 
 export async function flChat(
@@ -48,6 +67,9 @@ export async function flChat(
   if (args.serializedBody !== undefined && args.serializedBody !== currentBody) {
     throw new FlDeliveryError("blocked", "FL_RESERVED_BODY_MISMATCH", undefined,
       "ForeverLearning reserved request differs from its arguments; refusing dispatch");
+  }
+  if (args.learn) {
+    return flLearnChat(learnCredential(config, args.learn.target), args, args.learn, fetchImpl, config.deadlineAt);
   }
   const requestId = args.context.envelope.trace.request_id;
 
