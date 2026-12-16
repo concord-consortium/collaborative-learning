@@ -2,6 +2,8 @@ import * as fs from "fs";
 import * as path from "path";
 import {Expression, declaredParams} from "firebase-functions/params";
 
+import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+
 // The Firebase CLI reads every non-secret param from `.env.<projectId>` at deploy time. For a param
 // a file leaves out, an interactive deploy asks for a value and writes the answer into the file,
 // and a non-interactive deploy fails. These tests keep the committed files complete.
@@ -46,6 +48,12 @@ describe("the per-project deploy env files", () => {
 
   it.each(projectFiles)("%s leaves prompt-text logging off", (name) => {
     expect(readEnvFile(name).AI_PROMPT_TEXT_LOGGING).toBe("off");
+  });
+
+  it.each([...projectFiles, ".env.example"])("%s names the Learn release the client is pinned to", (name) => {
+    const env = readEnvFile(name);
+    expect([env.FL_LEARN_MODE, env.FL_LEARN_COMPOSITION_HASH])
+      .toEqual([auditRelease.mode, auditRelease.compositionHash]);
   });
 
   it(".env.example documents every declared non-secret param", () => {

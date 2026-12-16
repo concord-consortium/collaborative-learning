@@ -19,7 +19,6 @@ export interface FlClientConfig {
   /** Opt-in target for new conversations; existing legacy sessions retain their backend. */
   learn?: LearnConfig;
   learnApiKey?: string;
-  learnNewSessions?: boolean;
   learnRetainedTargets?: {baseUrl: string; assignmentId: string; apiKey: string}[];
   /** Per-invocation transport budget, never part of the reserved request or replay identity. */
   deadlineAt?: number;

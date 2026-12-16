@@ -1,10 +1,11 @@
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
-import {readRetainedLearnTargets} from "../src/chat/fl-learn-config";
+import {readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {flChat, FlChatArgs, serializeFlChatBody} from "../src/chat/fl-client";
 import {FlSessionClosedError} from "../src/chat/fl-delivery-error";
 import {LearnConfig, prepareLearnIntent} from "../src/chat/fl-learn-client";
+import {createFlProvider, FlProviderArgs} from "../src/chat/fl-provider";
 
 const target = {baseUrl: "https://learn.example.test", assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   mode: auditRelease.mode, compositionHash: auditRelease.compositionHash};
@@ -220,4 +221,98 @@ test.each([
 ])("a refused turn with %s stays retryable", async (_name, status) => {
   await expect(flChat({...config, fetchImpl: refusedSession(status) as typeof fetch}, continuing()))
     .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_403", httpStatus: 403});
+});
+
+const on = async () => true;
+const off = async () => false;
+const protection = {classes: ["protected_threshold_value" as const], patternRefs: ["protected:brain-1"]};
+function provider(chat: FlProviderArgs["chat"], overrides: Partial<FlProviderArgs> = {}) {
+  return createFlProvider({config, catalogCommit: "a".repeat(40), protection, readDocument: async () => undefined,
+    resolveUserId: () => args().userId, newTraceId: () => "trace", chat, ...overrides});
+}
+const replying = () => jest.fn(async (_config: unknown, request: FlChatArgs) => ({conversation: "Reply", display: "",
+  complete: true, displayComplete: true, sessionId: request.sessionId ?? "learn-session"}));
+
+test("provider pins new Learn conversations and leaves existing legacy sessions on legacy", async () => {
+  const chat = replying();
+  const fresh = await provider(chat, {learnNewSessions: on}).processTurn({}, {text: "help"});
+  expect(chat.mock.calls[0][1].learn?.target).toEqual(target);
+  expect(fresh.parentUpdate).toMatchObject({flProtocol: "learn-v1", flLearnTarget: target});
+  await provider(chat, {learnNewSessions: on}).processTurn({flSessionId: "old-session"}, {text: "continue"});
+  expect(chat.mock.calls[1][1].learn).toBeUndefined();
+  // Reload from committed parent state, with a different default for newly created conversations.
+  const changed = provider(chat, {config: {...config, learn: {...target, compositionHash: "c".repeat(64)}},
+    learnNewSessions: on});
+  await changed.processTurn(fresh.parentUpdate, {text: "continue"});
+  expect(chat.mock.calls[2][1].learn?.target.compositionHash).toBe(target.compositionHash);
+});
+
+test("provider forwards the safety level of a Learn turn into the turn result", async () => {
+  const chat = jest.fn(async () => ({conversation: "Reply", display: "", safetyLevel: "warning" as const,
+    complete: true, displayComplete: true, sessionId: "learn-session"}));
+  const result = await provider(chat, {learnNewSessions: on}).processTurn({}, {text: "help"});
+  expect((chat.mock.calls[0] as unknown as [unknown, FlChatArgs])[1].learn).toBeDefined();
+  expect(result.safetyLevel).toBe("warning");
+});
+
+describe("routing a turn", () => {
+  const keyed = {...config, learnRetainedTargets: [
+    {baseUrl: "https://old.example.test", assignmentId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", apiKey: "retained-key"}]};
+
+  test("switch on, no session: goes to Learn and pins it, with no key in the pin", async () => {
+    const chat = replying();
+    const result = await provider(chat, {config: keyed, learnNewSessions: on}).processTurn({}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn?.target).toEqual(target);
+    expect(result.parentUpdate).toMatchObject({flProtocol: "learn-v1", flLearnTarget: target});
+    expect(JSON.stringify(result.parentUpdate)).not.toContain(config.learnApiKey);
+    expect(JSON.stringify(result.parentUpdate)).not.toContain("retained-key");
+  });
+
+  test("switch off, no session: goes to the legacy tutor", async () => {
+    const chat = replying();
+    const result = await provider(chat, {learnNewSessions: off}).processTurn({}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn).toBeUndefined();
+    expect(result.parentUpdate.flProtocol).toBeUndefined();
+  });
+
+  test("switch on, legacy session: stays on the legacy tutor", async () => {
+    const chat = replying();
+    await provider(chat, {learnNewSessions: on}).processTurn({flSessionId: "old"}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn).toBeUndefined();
+  });
+
+  test("switch off, pinned to Learn: stays on its pinned target", async () => {
+    const chat = replying();
+    await provider(chat, {learnNewSessions: off})
+      .processTurn({flProtocol: "learn-v1", flLearnTarget: target, flSessionId: "learn-session"}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn?.target).toEqual(target);
+  });
+
+  test("switch on, no Learn target configured: goes to the legacy tutor", async () => {
+    const chat = replying();
+    await provider(chat, {config: {...config, learn: undefined}, learnNewSessions: on})
+      .processTurn({}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn).toBeUndefined();
+  });
+
+  test("no switch given: goes to the legacy tutor", async () => {
+    const chat = replying();
+    await provider(chat).processTurn({}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn).toBeUndefined();
+  });
+});
+
+test("a malformed retained-credentials secret reads as no retained targets", async () => {
+  const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  const targets = retainedLearnTargets("not json");
+  expect(targets).toEqual([]);
+  expect(JSON.stringify(error.mock.calls)).not.toContain("not json");
+  error.mockRestore();
+  expect(retainedLearnTargets("")).toEqual([]);
+  const keyedConfig = {...config, learnRetainedTargets: targets};
+  const legacy = replying(); const learn = replying();
+  await provider(legacy, {config: keyedConfig, learnNewSessions: off}).processTurn({}, {text: "help"});
+  expect(legacy.mock.calls[0][1].learn).toBeUndefined();
+  const result = await provider(learn, {config: keyedConfig, learnNewSessions: on}).processTurn({}, {text: "help"});
+  expect(result.parentUpdate).toMatchObject({flProtocol: "learn-v1"});
 });

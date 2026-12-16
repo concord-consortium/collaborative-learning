@@ -63,6 +63,18 @@ afterAll(async () => {
 });
 
 describe("processAndDrain", () => {
+  it("stores native highlight bindings with the reply and does not duplicate them on trigger replay", async () => {
+    await queueUserMessage("Where is the block?");
+    const highlights = [{tileId: "tile", objectId: "node", label: "Number",
+      documentId: "document", basisRevision: "r1"}];
+    const provider = fakeProvider([{assistantText: "Here is the Number block.", highlights, parentUpdate: {}}]);
+    await processAndDrain(makeCtx(provider));
+    await processAndDrain(makeCtx(provider));
+    const replies = (await readMessages()).filter((d) => d.get("kind") === "assistant");
+    expect(provider.calls).toHaveLength(1); expect(replies).toHaveLength(1);
+    expect(replies[0].get("userText")).toBe("Here is the Number block.");
+    expect(replies[0].get("highlights")).toEqual(highlights);
+  });
   it("commits the provider's reply, the parent state it earned, and the cursor together", async () => {
     await queueUserMessage("how do I start?");
     const provider = fakeProvider([

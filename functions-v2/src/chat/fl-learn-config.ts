@@ -23,3 +23,15 @@ export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfi
     throw new Error("Invalid retained Learn target configuration");
   }
 }
+
+// A malformed secret must not stop legacy turns or turns on the default target, so it reads as no
+// retained targets; a turn that needs one then fails for want of a credential.
+export function retainedLearnTargets(raw: string): NonNullable<FlClientConfig["learnRetainedTargets"]> {
+  try {
+    return readRetainedLearnTargets(raw || "[]");
+  } catch (error) {
+    // readRetainedLearnTargets throws a fixed message, so the secret is never logged.
+    console.error("FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable", error);
+    return [];
+  }
+}

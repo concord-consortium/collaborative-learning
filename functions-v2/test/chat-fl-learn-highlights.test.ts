@@ -2,6 +2,7 @@ import {ContextPacket} from "../../shared/fl-packet/packet";
 import {parseNativeCluePacket} from "../../shared/fl-packet/learn-highlight-response";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {flLearnChat, prepareLearnIntent} from "../src/chat/fl-learn-client";
+import {createFlProvider} from "../src/chat/fl-provider";
 const target = {baseUrl: "https://learn.example.test", assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   mode: auditRelease.mode, compositionHash: auditRelease.compositionHash};
 const context = {schema_version: "clue.context_packet.v2", envelope: {trace: {request_id: "trace-t1"},
@@ -110,4 +111,15 @@ test("closeout uses null current-turn binding and preserves the stable end opera
   const r = await flLearnChat("test", closing, intent, transport(stream(packet, true, true)));
   expect(r.sessionEnded).toBe(true); expect(r.nativeHighlights).toEqual([]);
   expect(prepareLearnIntent(target, closing).turn).toEqual(intent.turn);
+});
+test("provider forwards verified native highlights into the existing durable turn result", async () => {
+  const highlights = [{tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}];
+  const chat = jest.fn(async () => ({conversation: "Reply", display: "", nativeHighlights: highlights,
+    complete: true, displayComplete: true, sessionId: "learn-session"}));
+  const provider = createFlProvider({config: {baseUrl: "https://legacy.example.test", solutionId: "concordclue",
+    apiKey: "legacy", learnApiKey: "native", learn: target}, catalogCommit: "a".repeat(40),
+  protection: {classes: ["protected_threshold_value"], patternRefs: ["protected:brain-1"]},
+  readDocument: async () => undefined, resolveUserId: () => args.userId, newTraceId: () => "trace", chat,
+  learnNewSessions: async () => true});
+  expect((await provider.processTurn({}, {text: args.prompt})).highlights).toEqual(highlights);
 });

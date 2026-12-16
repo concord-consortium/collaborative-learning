@@ -13,8 +13,8 @@ import {
 
 import {TurnResult, TutorProvider} from "./provider";
 import {createTurnPersistence} from "./turn-persistence";
-import {prepareRecovery, recordDeliveryFailure, recordPendingDelivery} from "./delivery-recovery";
-import {RecordedDeliveryError} from "./fl-delivery-error";
+import {prepareRecovery, recordDeliveryFailure, recordPendingDelivery, reopenClosedSession} from "./delivery-recovery";
+import {FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
 class ChatOwnershipError extends Error {}
@@ -24,9 +24,9 @@ function requiresChatOwner(parentRef: DocumentReference, parent: DocumentData): 
 }
 
 // reclaim a lock whose owner crashed mid-drain, so a conversation can't wedge forever.
-// INVARIANT: STALE_LOCK_MS must exceed the function's configured timeout (default 60s, no
-// timeoutSeconds set), or a still-running slow drain could be reclaimed by a racing trigger →
-// two concurrent drains. If timeoutSeconds is ever raised, raise this above it.
+// INVARIANT: STALE_LOCK_MS must exceed the function's configured timeout (180s), or a still-running
+// slow drain could be reclaimed by a racing trigger → two concurrent drains. If timeoutSeconds is
+// ever raised, raise this above it.
 const STALE_LOCK_MS = 5 * 60 * 1000;
 // One drain query page. NOTE: function-written assistant docs (kind filtered out in JS) carry a
 // later serverTimestamp() than still-queued older messages, so during a deep backlog they
@@ -106,6 +106,7 @@ export function buildAssistantDoc(
     ...ownerFields,
   };
   if (result.highlights?.length) doc.highlights = result.highlights;
+  if (result.safetyLevel) doc.safetyLevel = result.safetyLevel;
   return doc;
 }
 
@@ -193,6 +194,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     if (cursorSnap.exists) lastSnap = cursorSnap as MsgSnap;
   }
 
+  let reopenedFor: string | undefined;
   for (let i = 0; i < MAX_DRAIN_TURNS; i++) {
     const batch = await afterCursorQuery(lastSnap).get();
     const pending = batch.docs.filter(isPending);
@@ -274,6 +276,12 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
         });
         lastSnap = next;
         continue;
+      }
+      // Once for each message: a second close in a row is recorded below like any other failure.
+      if (error instanceof FlSessionClosedError && reopenedFor !== next.id) {
+        reopenedFor = next.id;
+        if (!await reopenClosedSession(parentRef, next, error.turnKey)) return;
+        continue; // the same message, now the first of a new session
       }
       const parent = (await parentRef.get()).data();
       // A lost Firestore acknowledgement is not a failed turn if the atomic delivery batch landed.

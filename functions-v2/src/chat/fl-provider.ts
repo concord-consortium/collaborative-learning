@@ -17,9 +17,10 @@ import {readCapabilityContext} from "../../../shared/fl-packet/capability-contex
 import {readActivityContext} from "../../../shared/fl-packet/activity-context";
 import {utf8ByteLength} from "../../../shared/utf8-byte-length";
 import {parseResponsePacket, replyText, responseHighlights} from "../../../shared/fl-packet/response";
-import {flChat, FlChatArgs, FlClientConfig, serializeFlChatBody} from "./fl-client";
+import {flChat, FlChatArgs, FlClientConfig, serializeFlChatBody, learnCredential} from "./fl-client";
 import {TurnResult, TutorProvider, TurnPersistence} from "./provider";
 import {FlDeliveryError} from "./fl-delivery-error";
+import {prepareLearnIntent} from "./fl-learn-client";
 
 /** A document to describe, and the two things the packet must say about it. */
 export interface FlDocument {
@@ -54,6 +55,8 @@ export interface FlProviderArgs {
   newTraceId?: () => string;
   /** Injected in tests. */
   chat?: typeof flChat;
+  /** Whether a conversation with no session starts on Learn. Absent means never. */
+  learnNewSessions?: () => Promise<boolean>;
 }
 
 interface PreparedFlTurn {
@@ -72,6 +75,10 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
   return {
     async processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult> {
+      const useLearn = parent.flProtocol === "learn-v1" ||
+        (!parent.flSessionId && !!config.learn && await (args.learnNewSessions?.() ?? false));
+      const learnTarget = parent.flProtocol === "learn-v1" ? parent.flLearnTarget : config.learn;
+      if (parent.flProtocol === "learn-v1" && !learnTarget) throw new Error("Learn session pin missing");
       const prepare = async (): Promise<PreparedFlTurn> => {
         // trace_id identifies the conversation, request_id the turn within it, so a reader can put
         // one turn's packet beside the reply it produced.
@@ -153,6 +160,7 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
         const request: FlChatArgs = {userId, prompt: String(message.text ?? ""), context,
           ...(parent.flSessionId ? {sessionId: parent.flSessionId} : {})};
+        if (useLearn) request.learn = prepareLearnIntent(learnTarget!, request);
         const parentUpdate: Record<string, unknown> = {flTurn: turn, flTraceId: traceId};
         return {version: 1, endpoint: config.baseUrl, solutionId: config.solutionId, request,
           serializedBody: serializeFlChatBody(request), parentUpdate};
@@ -160,11 +168,16 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
       // Production drain supplies persistence. The optional seam also permits isolated provider
       // tests without Firestore; no trigger path dispatches without the durable reservation.
       const prepared = persistence ? await persistence.reserve(prepare) : await prepare();
-      if (prepared.version !== 1 || prepared.endpoint !== config.baseUrl ||
-          prepared.solutionId !== config.solutionId || prepared.request.userId !== args.resolveUserId(message)) {
+      if (prepared.version !== 1 || (!prepared.request.learn &&
+          (prepared.endpoint !== config.baseUrl || prepared.solutionId !== config.solutionId)) ||
+          prepared.request.userId !== args.resolveUserId(message)) {
         throw new FlDeliveryError("blocked", "FL_RESERVED_TARGET_CHANGED", undefined,
           "ForeverLearning pending request target changed; refusing dispatch");
       }
+      if (parent.flProtocol === "learn-v1" && !prepared.request.learn) {
+        throw new Error("Learn pending request target changed; refusing dispatch");
+      }
+      if (prepared.request.learn) learnCredential(config, prepared.request.learn.target);
       const {context} = prepared.request;
       if (prepared.request.prompt.trim() === "/end" && !prepared.request.sessionId) {
         throw new FlDeliveryError("failed", "FL_NO_CONFIRMED_SESSION_TO_CLOSE");
@@ -194,11 +207,17 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
         throw new FlDeliveryError("unknown", "FL_NO_REPLY", undefined,
           "ForeverLearning returned no reply for this turn");
       }
-      const highlights = response ? responseHighlights(response, context) : [];
+      const highlights = prepared.request.learn ? stream.nativeHighlights ?? [] :
+        response ? responseHighlights(response, context) : [];
 
       // Only now is any of this earned. status/lockedAt/error belong to the drain and a provider
       // that writes them corrupts the lock, so nothing here goes near them.
       const parentUpdate = {...prepared.parentUpdate};
+      if (prepared.request.learn) {
+        parentUpdate.flProtocol = "learn-v1";
+        parentUpdate.flLearnTarget = prepared.request.learn.target;
+      }
+
       if (parentUpdate.flTraceId === parent.flTraceId) delete parentUpdate.flTraceId;
       if (stream.sessionId && stream.sessionId !== parent.flSessionId) {
         parentUpdate.flSessionId = stream.sessionId;
@@ -215,6 +234,7 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
         // Optional, not an empty array: a backend with nothing to point at says nothing, and the
         // client reads an omitted field the same as an empty one.
         ...(highlights.length ? {highlights} : {}),
+        ...(stream.safetyLevel ? {safetyLevel: stream.safetyLevel} : {}),
         parentUpdate,
       };
     },
