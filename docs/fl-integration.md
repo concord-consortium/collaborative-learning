@@ -1,7 +1,8 @@
 # FL integration reference: context, ownership and durable delivery
 
 How CLUE's tutor conversations are owned, what each ForeverLearning (FL) turn carries beyond the
-workspace, how FL requests are made durable, and how a failed turn is recovered.
+workspace, which of ForeverLearning's two tutors answers, how FL requests are made durable, and how
+a failed turn is recovered.
 
 ## Conversation ownership from the first message
 
@@ -78,6 +79,52 @@ and backend validate element content. Full context remains within 24576 bytes. O
 omission preserves task, capabilities and protection declarations. These facts carry no policy
 override or teaching-action authority.
 
+## Two ForeverLearning tutors
+
+A ForeverLearning conversation is answered by one of two tutors: the legacy tutor
+(`FL_BASE_URL`, `FL_SOLUTION_ID`) or the Learn-based tutor of ForeverLearning's "Concord CLUE"
+product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per turn:
+
+- **The runtime switch.** A conversation with no session starts on Learn only when `learnNewSessions`
+  in the Firestore document `settings/chatTutor` is `true` and `FL_LEARN_ASSIGNMENT_ID` is set.
+  Any other value, a missing document, or a failed read starts it on the legacy tutor. The switch is
+  read for new conversations only, so it can be flipped in the Firestore console at any time, and
+  browser clients can neither read nor write it.
+- **The pin.** The first Learn reply commits `flProtocol: "learn-v1"` and `flLearnTarget` (base URL,
+  assignment id, mode and composition hash) on the parent. Every later turn of that conversation,
+  and every retry of a saved request, goes to that target whatever the switch or the current
+  `FL_LEARN_*` params now say, until Learn closes the session (see below). A conversation with a
+  legacy session (`flSessionId` and no `flProtocol`) stays on the legacy tutor.
+- **Retained credentials.** A pinned target is answered with `FL_LEARN_API_KEY` when it is the
+  current target, and otherwise with its entry in `FL_LEARN_RETAINED_CREDENTIALS`, a JSON array of
+  `{baseUrl, assignmentId, apiKey}`. Neither the parent nor the saved request ever holds a key.
+- **The release.** Learn turns use only the release pinned in
+  `shared/fl-packet/learn-audit-release.json`: a target whose mode or composition hash differs is
+  refused before anything is sent, and a receipt naming another one is not shown to the student
+  (the message waits for Check for reply).
+- **One open session per student.** Learn keeps one session open per student and product, so asking
+  in another document or problem closes the session of the first. When a question is refused with
+  `403 DEVELOPER_OPERATION_REFUSED` and `GET /v1/session/status` confirms the session `closed`,
+  the drain drops that session and its saved request and sends the same message once more as the
+  first of a new session, under the new-conversation notice (`kNewSessionMessage` in
+  `shared/chat-delivery.ts`); if that session is closed too, the message waits for Check for reply.
+  The new session is routed like any new conversation, so it goes to the current target, or to the
+  legacy tutor while the switch is off. If the status cannot be read or is not `closed`, the message
+  waits for Retry. An `/end` for a session Learn already closed ends as `failed`
+  (`FL_LEARN_SESSION_ALREADY_CLOSED`) and opens nothing.
+- **Refusals.** `DEVELOPER_POLICY_BLOCKED`, `DEVELOPER_MISUSE_COOLDOWN`,
+  `DEVELOPER_MISUSE_REVIEW_REQUIRED` and `REQUEST_FAILED` end the message as `failed` with that
+  code: the student gets Continue and the saved request is never resent. `DEVELOPER_POLICY_BLOCKED`
+  and the two `DEVELOPER_MISUSE_*` codes get their own student line (`deliveryMessage` in
+  `shared/chat-delivery.ts`).
+- **Safety level.** Each Learn reply stores its final level as `safetyLevel` on the assistant
+  message (`unknown`, `clear`, `watch`, `warning` or `critical`); a reply that was not evaluated
+  stores `unknown`. A message without the field came from the legacy tutor or OpenAI, which report
+  no level; it does not mean `clear`.
+- **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
+  the document it was asked about. The sidebar shows a button only while that document is the
+  conversation's and the highlighted Dataflow node still exists.
+
 ## Durable FL requests
 
 The drain supplies server-owned persistence tied to the exact source Firestore message path.
@@ -93,9 +140,11 @@ but only the committed reservation can be sent.
 The collection is outside client-writable QA/dev trees; the deny-by-default rules deny all
 client access. `snapshotJson` is exempt from indexing. The bounded reservation must fit before any
 external call. A failed attempt retains it. A retry uses the exact body and an `Idempotency-Key`
-matching `context.envelope.trace.request_id`, even for an opening that has not returned a session
-id. The FL service decides whether to replay, reject or fence that identity. CLUE does not
-create a replacement identity to bypass an error and does not interpret teaching semantics.
+matching `context.envelope.trace.request_id` (for Learn, the setup and turn keys in `request.learn`,
+derived from the assignment, the user and that request id), even for an opening that has not
+returned a session id. The FL service decides whether to replay, reject or fence that identity.
+CLUE does not create a replacement identity to bypass an error and does not interpret teaching
+semantics.
 
 The accepted assistant message records `sourceMessageId` and `providerRequestId`. The assistant,
 session/turn update, cursor and reservation deletion commit in one Firestore batch (see the commit
@@ -118,17 +167,22 @@ delivery, and if the invocation dies instead, the next check after the lock goes
 
 | Confirmed delivery state | Offered action | Backend transition |
 | --- | --- | --- |
-| 401, 403 or 429 rejection | Retry saved message | Reuse the exact reserved body and identity |
+| 401, 403 or 429 rejection (other than a Learn refusal code or a confirmed Learn session close) | Retry saved message | Reuse the exact reserved body and identity |
+| Learn `403 DEVELOPER_OPERATION_REFUSED` on a question, with the session confirmed `closed` | None (automatic) | Drop the session and its saved request, add the new-conversation notice, and send the same message once as the first turn of a new session |
 | `FL_NOT_DISPATCHED`: a failure before anything reached FL (no reservation) | Retry saved message | Build and reserve the request again; nothing was sent |
 | Network/stream loss, pending/uncertain or other unclassified failure | Check for reply | Same exact request; no skip or new session |
 | HTTP 422 with `CLUE_TURN_FAILED` | Continue conversation | Consume the failed sequence/cursor and drain queued genuine work |
 | Conflicting identity, damaged reservation or a request the reservation refuses | Support required | No client bypass; see below |
-| Completed response with `session_ended` | Start a new conversation | Clear session/trace/turn and resume queued work under a fresh identity |
+| Learn refusal (`DEVELOPER_POLICY_BLOCKED`, `DEVELOPER_MISUSE_*`) or `REQUEST_FAILED` | Continue conversation | Consume the failed message; the saved request is never resent |
+| Learn `/end` on a session confirmed `closed` (`FL_LEARN_SESSION_ALREADY_CLOSED`) | Continue conversation | Consume the message; no new session |
+| Completed response with `session_ended` | Start a new conversation | Clear session/trace/turn and the Learn pin, so the new conversation is routed by the switch, and resume queued work under a fresh identity |
 
-Only HTTP 422 with `CLUE_TURN_FAILED` proves terminal failure; an SSE error event, even followed by
-`done`, and a generic 422 or 503 do not, so those stay fenced until a check of the same key returns
-an outcome. CLUE does not infer closure from prose. `/end` without a confirmed session fails
-locally before HTTP rather than inventing a closeout. Continue can then move on from that explicit local failure.
+For the legacy tutor, only HTTP 422 with `CLUE_TURN_FAILED` proves terminal failure; for Learn, the
+refusal codes above, `REQUEST_FAILED` and `FL_LEARN_SESSION_ALREADY_CLOSED` do. An SSE error event,
+even followed by `done`, and a generic 422 or 503 do not, so those stay fenced until a check of the
+same key returns an outcome. CLUE does not infer closure from prose. `/end` without a confirmed
+session fails locally before HTTP rather than inventing a closeout. Continue can then move on from
+that explicit local failure.
 
 Recovery buttons write immutable `kind: recovery` controls with an action and server-issued
 recovery id. They are not learner prompts and never reach the model. Rules limit their shape;
@@ -158,10 +212,16 @@ in `prepareRecovery` (`functions-v2/src/chat/delivery-recovery.ts`), done by han
      change.
    - **If it exists**, take the request id from its `snapshotJson`
      (`request.context.envelope.trace.request_id`) or from the parent's `delivery.requestId`, ask
-     FL for that request's outcome, and note the reservation's `parentUpdate` if it parses. Go on only
-     if FL reports the request as answered, failed, or never received. If FL reports it pending or
-     cannot say, stop: leave the delivery blocked and the reservation in place, and ask again later.
-     An answered request's reply stays with FL; this procedure does not add it to the transcript.
+     FL for that request's outcome, and note the reservation's `parentUpdate` if it parses.
+   - **For a Learn reservation** (`request.learn` in `snapshotJson`), give ForeverLearning the
+     assignment id (`request.learn.target.assignmentId`), the `X-User-Id` (`request.userId`), the
+     session id when there is one (`request.sessionId`), and the setup and turn idempotency keys
+     (`request.learn.setup.key`, `request.learn.turn.key`). A Learn reservation whose dispatch
+     failed may have no provider receipt.
+   - Go on only if FL reports the request as answered, failed, or never received. If FL reports it
+     pending or cannot say, stop: leave the delivery blocked and the reservation in place, and ask
+     again later. An answered request's reply stays with FL; this procedure does not add it to the
+     transcript.
 2. Only while no drain holds the lock: in one admin transaction that re-reads the parent and the
    reservation and aborts if the parent's `status` is `"generating"`, its `delivery.id` changed, or
    the reservation's existence differs from step 1:
@@ -179,7 +239,7 @@ in `prepareRecovery` (`functions-v2/src/chat/delivery-recovery.ts`), done by han
    running alongside another drain.
 
 Advancing the turn after a dispatched request keeps the next request from reusing its
-`Idempotency-Key` (`<trace>-t<turn>`).
+idempotency keys (`<trace>-t<turn>`, and the Learn keys derived from it).
 
 One case is outside this procedure: a message with a reservation whose owner fields do not match
 its parent stops the drain with "Reserved message ownership mismatch" and records no delivery. It
@@ -190,6 +250,12 @@ needs an engineer, since the reservation may represent FL work billed to another
 Run focused browser/shared tests and backend tests serially (`--runInBand --watch=false`).
 `chat-fl-durability-emulator.test.ts` runs the real Firestore transactions, drain, provider and HTTP
 client against a loopback HTTP fixture (project `demo-clue-fl-durability`) and makes no model calls.
+`chat-fl-learn.test.ts` and `chat-fl-learn-highlights.test.ts` cover the Learn client, routing and
+the response packet. `chat-learn-durability-emulator.test.ts` and
+`chat-learn-session-reopen-emulator.test.ts` run the same real drain against a loopback stand-in for
+Learn, the second one enforcing Learn's one-open-session rule, and `tutor-settings-emulator.test.ts`
+covers the runtime switch. `firebase-test/src/chat-tutor-settings-rules.test.ts` checks that clients
+can neither read nor write `settings/chatTutor`.
 `chat-drain-emulator.test.ts` uses an isolated project and a path outside the deployed trigger
 pattern, so it is safe with the full local emulator stack. These are delivery tests, not proof of
 hosted FL reconciliation or teaching behavior.
@@ -198,8 +264,37 @@ hosted FL reconciliation or teaching behavior.
 
 - Deploy the functions while no tutor turn is generating: a turn the old code is part-way through
   would be resent by the new code under a new `Idempotency-Key`, so FL could answer it twice.
-- Do not change `FL_BASE_URL` or `FL_SOLUTION_ID` while failed reservations exist: a reservation
-  whose saved endpoint or solution differs from the current configuration is refused as `blocked`.
+- Do not change `FL_BASE_URL` or `FL_SOLUTION_ID` while failed legacy reservations exist: a legacy
+  reservation whose saved endpoint or solution differs from the current configuration is refused as
+  `blocked`. A Learn reservation carries its own target and is not affected.
+- Create `FL_LEARN_API_KEY` and `FL_LEARN_RETAINED_CREDENTIALS` (`[]` to start) in a project before
+  its first deploy that declares them, or the deploy fails. A new version of either takes effect
+  only after a Functions deploy.
+- A malformed `FL_LEARN_RETAINED_CREDENTIALS` is logged and read as no retained targets, so only
+  turns that need a retained key fail. Such a turn shows Check for reply and stays unresolved
+  (`FL_DELIVERY_UNCONFIRMED`) until the target's entry is restored and Functions are redeployed;
+  nothing was sent to Learn.
+- Rotating the key of an unchanged target replaces `FL_LEARN_API_KEY`; it does not add a retained
+  entry. Revoke the old key only after a Learn conversation started under it has continued under
+  the new one.
+- Moving to a later Learn release is a code change: the Functions Learn client accepts only the
+  release pinned in `shared/fl-packet/learn-audit-release.json`, also when it replays a pinned
+  conversation's turn or a saved request, so that change must make the client accept both the
+  earlier and the new release until no conversation or saved request is pinned to the earlier one.
+- When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
+  blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
+  it.
+- Keep `FL_BASE_URL`, `FL_SOLUTION_ID` and `FL_CONCORDCLUE_API_KEY` while any conversation on the
+  legacy tutor can continue. New conversations also fall back to the legacy tutor whenever the
+  switch is off or unreadable, so these stay while that fallback exists. `FL_CATALOG_COMMIT`,
+  `FL_PROTECTION_CLASSES` and `FL_PROTECTION_PATTERN_REFS` are read by Learn turns too and stay in
+  place.
+- To stop new Learn conversations, set `learnNewSessions` to anything but `true` rather than blanking
+  the assignment. Pinned conversations stay on Learn until Learn closes their session, then move to
+  the legacy tutor; keep the code, the Learn params and the keys in place until then, and remove a
+  target's credentials only once nothing is pinned to it.
+- Do not roll Functions back to a build without Learn routing while any conversation is pinned to
+  Learn or holds a Learn reservation.
 - Roll back only to a browser, rules and functions combination that still enforces ownership and
   handles recovery, never to a build without them and never with the rules alone. Old code cannot
   honor saved request identities or recovery fences, so reconcile outstanding reservations and keep new
