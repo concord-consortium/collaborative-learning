@@ -19,7 +19,7 @@ interface IProps {
   // Optional scope line prepended as a heading to the copied transcript so a pasted
   // conversation is self-describing. Purely for the copy output.
   transcriptTitle?: string;
-  // Optional persona intro pinned at the top of the message column. Render-only: it is never a
+  // Optional persona intro shown first in the message column. Render-only: it is never a
   // ChatTurn, so it never enters the AI context, the transport, or the copied transcript.
   introText?: string;
   // Highlight buttons. The component stays free of MST: it reports which button was acted on by
