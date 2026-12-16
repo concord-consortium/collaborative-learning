@@ -24,10 +24,9 @@ function requiresChatOwner(parentRef: DocumentReference, parent: DocumentData): 
 }
 
 // reclaim a lock whose owner crashed mid-drain, so a conversation can't wedge forever.
-// INVARIANT: STALE_LOCK_MS must exceed the function's configured timeout (180s), or a still-running
-// slow drain could be reclaimed by a racing trigger → two concurrent drains. If timeoutSeconds is
-// ever raised, raise this above it.
-const STALE_LOCK_MS = 5 * 60 * 1000;
+// INVARIANT: STALE_LOCK_MS must exceed the trigger's configured timeoutSeconds, or a still-running
+// slow drain could be reclaimed by a racing trigger → two concurrent drains. A test asserts it.
+export const STALE_LOCK_MS = 5 * 60 * 1000;
 // One drain query page. NOTE: function-written assistant docs (kind filtered out in JS) carry a
 // later serverTimestamp() than still-queued older messages, so during a deep backlog they
 // accumulate ahead of the cursor and can fill the whole limit(DRAIN_BATCH) window — an empty

@@ -12,6 +12,7 @@ import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {LEARN_NETWORK_BUDGET_MS} from "../src/chat/fl-learn-client";
 import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
+import {STALE_LOCK_MS} from "../src/chat/drain";
 import {initialize, projectConfig} from "./initialize";
 
 jest.mock("firebase-functions/logger");
@@ -153,10 +154,11 @@ it("does not touch a queued message that is already reserved, and drains it in t
   expect((await parent().get()).get("delivery")).toMatchObject({messageId: "m2"});
 });
 
-it("declares the Learn secrets and outlasts the Learn network budget", () => {
+it("declares the Learn secrets, outlasts the Learn network budget and is outlasted by the stale lock", () => {
   expect(registered.secretEnvironmentVariables.map((secret) => secret.key))
     .toEqual(expect.arrayContaining(["FL_LEARN_API_KEY", "FL_LEARN_RETAINED_CREDENTIALS"]));
   expect(registered.timeoutSeconds * 1000).toBeGreaterThan(LEARN_NETWORK_BUDGET_MS);
+  expect(STALE_LOCK_MS).toBeGreaterThan(registered.timeoutSeconds * 1000);
 });
 
 it("does not let a recovery control create a missing conversation", async () => {
