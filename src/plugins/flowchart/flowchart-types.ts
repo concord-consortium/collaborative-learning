@@ -13,7 +13,7 @@ export function isFlowchartPoint(value?: string | null): value is FlowchartPoint
 }
 
 // Which ends of a wire have an arrowhead.
-export const kFlowchartArrows = ["none", "start", "end", "both"] as const;
+export const kFlowchartArrows = ["none", "end", "both"] as const;
 export type FlowchartArrows = typeof kFlowchartArrows[number];
 
 /** One end of a wire: a shape and the point on it. */

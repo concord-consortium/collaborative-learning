@@ -70,14 +70,25 @@ export function wrapLabel(text: string, maxWidth: number, measure: MeasureText =
   return text.split("\n").flatMap(line => wrapLine(line, maxWidth, measure));
 }
 
+/** The widest a line of a shape's label can be before it wraps. */
+function maxLineWidth(shape: FlowchartShape) {
+  return kFlowchartMaxWrapWidth * kLabelBoxFraction[shape] - 2 * kFlowchartLabelPadding;
+}
+
+/** The lines of a wire's label and the width of the widest, wrapped like a rectangle's label. */
+export function layoutWireLabel(text: string, measure: MeasureText = measureText) {
+  const lines = wrapLabel(text, maxLineWidth("rectangle"), measure);
+  const width = lines.length ? Math.ceil(Math.max(...lines.map(line => measure(line)))) : 0;
+  return { lines, width };
+}
+
 /**
  * The lines of a shape's label, and the size the shape needs to hold them: never less than the
  * shape's minimum, and only wider than kFlowchartMaxWrapWidth when a single word won't fit.
  */
 export function layoutLabel(shape: FlowchartShape, text: string, measure: MeasureText = measureText) {
   const fraction = kLabelBoxFraction[shape];
-  const maxLineWidth = kFlowchartMaxWrapWidth * fraction - 2 * kFlowchartLabelPadding;
-  const lines = wrapLabel(text, maxLineWidth, measure);
+  const lines = wrapLabel(text, maxLineWidth(shape), measure);
   const minSize = kFlowchartMinSize[shape];
   if (!lines.length) return { lines, size: { ...minSize } };
 
