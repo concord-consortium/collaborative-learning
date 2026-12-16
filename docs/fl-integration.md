@@ -101,7 +101,10 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
 - **The release.** Learn turns use only the release pinned in
   `shared/fl-packet/learn-audit-release.json`: a target whose mode or composition hash differs is
   refused before anything is sent, and a receipt naming another one is not shown to the student
-  (the message waits for Check for reply).
+  (the message waits for Check for reply). ForeverLearning's contract names this release, whose name
+  contains "experiment", as the accepted production release. `shared/fl-packet/learn-response.ts` is
+  ForeverLearning's public stream verifier, pinned at the commit its header names: keep it
+  byte-identical, lint warnings included, so the next release's copy can replace it whole.
 - **One open session per student.** Learn keeps one session open per student and product, so asking
   in another document or problem closes the session of the first. When a question is refused with
   `403 DEVELOPER_OPERATION_REFUSED` and `GET /v1/session/status` confirms the session `closed`,
@@ -112,19 +115,50 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   The new session is routed like any new conversation, so it goes to the current target, or to the
   legacy tutor while the switch is off. If the status cannot be read or is not `closed`, the message
   waits for Retry. An `/end` for a session Learn already closed ends as `failed`
-  (`FL_LEARN_SESSION_ALREADY_CLOSED`) and opens nothing.
+  (`FL_LEARN_SESSION_ALREADY_CLOSED`) and opens nothing. Each reopen costs a closeout, charged like
+  a reply, and slows the first reply after it; the new session gets a short summary of the closed
+  ones, not their messages. A session Learn deleted rather than closed never reports `closed`, so
+  its message stays on Retry and "Start a new conversation" is refused while the saved request is
+  pending; clear it as "Clearing a delivery that needs support" describes.
 - **Refusals.** `DEVELOPER_POLICY_BLOCKED`, `DEVELOPER_MISUSE_COOLDOWN`,
   `DEVELOPER_MISUSE_REVIEW_REQUIRED` and `REQUEST_FAILED` end the message as `failed` with that
   code: the student gets Continue and the saved request is never resent. `DEVELOPER_POLICY_BLOCKED`
   and the two `DEVELOPER_MISUSE_*` codes get their own student line (`deliveryMessage` in
   `shared/chat-delivery.ts`).
+- **Other HTTP failures.** 401, 403 and 429 are retryable; any other status, 402 (balance or key
+  budget used up) included, is `unknown`. Both record `FL_LEARN_HTTP_<status>`. Check for reply
+  resends the saved request under its idempotency keys, so a 402 succeeds once the balance is
+  restored.
 - **Safety level.** Each Learn reply stores its final level as `safetyLevel` on the assistant
   message (`unknown`, `clear`, `watch`, `warning` or `critical`); a reply that was not evaluated
   stores `unknown`. A message without the field came from the legacy tutor or OpenAI, which report
-  no level; it does not mean `clear`.
+  no level; it does not mean `clear`. The chat panel does not show the level.
 - **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
   the document it was asked about. The sidebar shows a button only while that document is the
   conversation's and the highlighted Dataflow node still exists.
+
+## Setting up the Learn tutor in a project
+
+- **Keys.** In the ForeverLearning console (workspace "Concord — CLUE production"), each Firebase
+  project gets its own key on the "Concord CLUE" product, environment `live`, permissions `chat`
+  and `sessions:read`. `sessions:read` is what lets the client read a session's status when a
+  question is refused. Staging and production share the base URL and assignment id; Learn has no
+  separate staging host.
+- **Cost.** Every billable Learn turn and closeout costs 1 cent from the workspace credit, staging
+  included. The console report's Key dropdown shows one key's turns and charges; "All live keys"
+  adds CLUE and the Activity Player together.
+- **Order, per project, staging first.** Create the key and the two secrets; commit the Learn params
+  to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); deploy as the
+  release sets out; then set `learnNewSessions` to `true`. To roll back, turn the switch off first
+  (see "Deploying").
+- **Trying it on staging.** Open a ForeverLearning unit from a branch or staging build with
+  `firebaseEnv=staging`; without it the client writes to production Firebase. No test can judge the
+  tutor's answers, so a person checks them: it says its name is Ada; over several turns it brings a
+  student who changes the subject back to the lesson; on a percent-mode servo unit, a servo set to 50
+  is explained as a proportion, not degrees; asking in problem A, then B, then A again answers in A
+  under the new-conversation notice; deleting a highlighted node hides its button; with the switch
+  off, a pinned conversation still answers on Learn while a problem not yet used starts on the
+  legacy tutor. The parent's `flProtocol` and the key's report show which tutor answered.
 
 ## Durable FL requests
 
