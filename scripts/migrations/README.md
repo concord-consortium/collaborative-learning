@@ -52,6 +52,16 @@ while testing a script aren't recorded.
    public, so a row gives counts and roots, not document ids or demo space names; those are in the
    S3 folder.
 
+**Follow-up runs**, such as a retry of a document skipped because it was being edited, belong to
+the same migration:
+- Their files go in the same S3 folder, under `<project>/retry-YYYY-MM-DD/`, and the summary gets a
+  section for them.
+- A follow-up that writes gets its own row in `runs.md`, with its own date and commit, and its
+  result names the run it follows up. Add a short pointer to it in the earlier row's result
+  ("1 recently edited, repaired 2026-12-16").
+- A follow-up dry run that writes nothing gets no row. Add a dated note to the earlier row's result
+  instead ("retried 2026-12-16: nothing left to repair").
+
 The S3 folder holds the detail, and `runs.md` is how to find it: search `runs.md` for a script,
 date or project, then download that one folder. The bucket moves objects to Deep Archive after
 1,000 days, so a folder older than that needs a restore, which takes up to two days, before it
