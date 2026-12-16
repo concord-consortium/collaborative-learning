@@ -16,10 +16,9 @@ const newSessionNotice = (owner: DocumentData, createdAt: FieldValue | Timestamp
   problemPath: owner.problemPath, createdAt, resolved: true,
 });
 
-// Learn confirmed the session closed. Drop it together with the request it
-// refused, and the drain prepares the same message again as the first of a new session, on whatever
-// this deployment now starts new conversations with. False: another invocation has replaced or
-// finished that request, so this one has nothing left to do.
+// Learn confirmed the session closed: drop it and the request it refused, so the drain sends the same
+// message as the first of a new session. False when another invocation already replaced or finished
+// that request.
 export async function reopenClosedSession(parentRef: DocumentReference, source: QueryDocumentSnapshot,
   refusedTurnKey: string): Promise<boolean> {
   const message = source.data();

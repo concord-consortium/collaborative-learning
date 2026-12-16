@@ -5,10 +5,11 @@
 import {createServer, Server} from "node:http";
 import {AddressInfo} from "node:net";
 import {initializeApp, deleteApp} from "firebase-admin/app";
-import {getFirestore, Timestamp, FieldValue} from "firebase-admin/firestore";
+import {getFirestore, Timestamp, FieldValue, QueryDocumentSnapshot} from "firebase-admin/firestore";
 import {FlClientConfig} from "../src/chat/fl-client";
 import {createFlProvider} from "../src/chat/fl-provider";
 import {processAndDrain} from "../src/chat/drain";
+import {reopenClosedSession} from "../src/chat/delivery-recovery";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
 import {deliveryMessage, kNewSessionMessage, kPausedMessage, kPolicyBlockedMessage} from "../../shared/chat-delivery";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
@@ -284,6 +285,22 @@ test("a session closed again right after a reopen waits for Retry, which reopens
   expect(new Set(keys).size).toBe(3);
   expect(await conv.parent()).toMatchObject({status: "idle", flSessionId: "session-3"});
   expect((await conv.transcript()).slice(-1)[0]).toBe("assistant: Reply 1 in session-3.");
+});
+
+test("a reopen for a request another invocation has replaced leaves everything in place", async () => {
+  const conv = await conversation("unit/1/1");
+  const ref = await conv.ask("Question"); dropNextReply = true;
+  await expect(processAndDrain(conv.ctx())).rejects.toThrow();
+  const source = await ref.get() as QueryDocumentSnapshot;
+  const reservation = createTurnPersistence(ref, source.data()).ref;
+  const turnKey = JSON.parse((await reservation.get()).get("snapshotJson")).request.learn.turn.key;
+  const before = await conv.parent();
+  expect(await reopenClosedSession(conv.parentRef, source, `${turnKey}-other`)).toBe(false);
+  expect((await reservation.get()).exists).toBe(true);
+  expect(await conv.parent()).toEqual(before);
+  expect((await conv.parentRef.collection("messages").doc(`delivery-session-${ref.id}`).get()).exists).toBe(false);
+  expect(await reopenClosedSession(conv.parentRef, source, turnKey)).toBe(true);
+  expect((await reservation.get()).exists).toBe(false);
 });
 
 test("a new session starts on the current release, not on the closed session's", async () => {

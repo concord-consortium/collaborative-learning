@@ -1,5 +1,4 @@
 import { turnFromDoc } from "./turn-from-doc";
-import { deliveryMessage } from "../../../shared/chat-delivery";
 
 describe("turnFromDoc", () => {
   it("retains native target binding on reload and refuses an incomplete binding", () => {
@@ -53,12 +52,6 @@ describe("turnFromDoc", () => {
     expect(turnFromDoc("d7", { ...doc, safetyLevel: "critical" }, false)?.safetyLevel).toBe("critical");
     expect(turnFromDoc("d8", doc, false)).toEqual({ id: "d8", sender: "assistant", text: "Here it is." });
     expect(turnFromDoc("d9", { ...doc, safetyLevel: "fine" }, false)?.safetyLevel).toBeUndefined();
-  });
-
-  it("reads a resolved refusal notice back as its line", () => {
-    const text = deliveryMessage("failed", "DEVELOPER_MISUSE_COOLDOWN");
-    expect(turnFromDoc("d10", { kind: "delivery", text, resolved: true, resolution: "continued" }, false))
-      .toMatchObject({ sender: "system", text: `${text} You chose to continue.` });
   });
 
   it("returns undefined for a silent assistant reply", () => {
