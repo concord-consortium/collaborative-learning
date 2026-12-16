@@ -84,6 +84,33 @@
       }
     }
 
+    // Looks like the label it replaces; the selection marks the shape or wire being edited.
+    .flowchart-label-editor {
+      display: block;
+      margin: 0;
+      padding: 0;
+      border: none;
+      outline: none;
+      background: none;
+      resize: none;
+      overflow: hidden;
+      color: #000000;
+      text-align: center;
+      cursor: text;
+    }
+
+    // The background breaks the wire under its label. React Flow turns off pointer events for
+    // labels; they're turned back on so a click on a label selects its wire.
+    .flowchart-wire-label {
+      position: absolute;
+      pointer-events: all;
+      padding: 0 4px;
+      background: #ffffff;
+      white-space: pre;
+      text-align: center;
+      color: #000000;
+    }
+
     .flowchart-node {
       position: relative;
 
@@ -91,19 +118,8 @@
         display: block;
       }
 
-      // Looks like the label it replaces; the shape's selection border marks the shape being edited.
       .flowchart-label-editor {
         position: absolute;
-        margin: 0;
-        padding: 0;
-        border: none;
-        outline: none;
-        background: none;
-        resize: none;
-        overflow: hidden;
-        color: #000000;
-        text-align: center;
-        cursor: text;
       }
     }
   }

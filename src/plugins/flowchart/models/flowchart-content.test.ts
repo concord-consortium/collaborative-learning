@@ -268,6 +268,33 @@ describe("FlowchartContent", () => {
       expect(content.getWire("w")!.arrows).toBe("none");
     });
 
+    it("loads a wire saved before wires had labels with an empty label", () => {
+      const content = FlowchartContentModel.create({
+        nodes: { a: { id: "a", shape: "rectangle" } },
+        wires: { w: { id: "w", fromNode: "a", fromPoint: "top", toNode: "a", toPoint: "left" } }
+      });
+      expect(content.getWire("w")!.text).toBe("");
+    });
+
+    it("sets a wire's label, and saves and reloads it", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      content.setWireLabel(wire.id, "yes");
+      expect(wire.text).toBe("yes");
+      const reloaded = FlowchartContentModel.create(getSnapshot(content));
+      expect(reloaded.getWire(wire.id)!.text).toBe("yes");
+    });
+
+    it("ignores a label for an unknown wire, or one whose shapes are gone", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
+      expect(() => content.setWireLabel("missing", "x")).not.toThrow();
+      // Only the wire's target shape goes, as after undo or a remote change.
+      applySnapshot(content.nodes, { [a]: getSnapshot(content.nodes)[a] });
+      content.setWireLabel(wire.id, "x");
+      expect(content.wires.get(wire.id)!.text).toBe("");
+    });
+
     it("moves a wire's ends", () => {
       const { content, a, b, c } = setUp();
       const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "none");
