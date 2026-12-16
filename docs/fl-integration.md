@@ -186,6 +186,11 @@ The accepted assistant message records `sourceMessageId` and `providerRequestId`
 session/turn update, cursor and reservation deletion commit in one Firestore batch (see the commit
 in `drain.ts`). OpenAI does not reserve a request.
 
+Each trigger invocation answers at most one message. When more are queued, it releases the lock and
+writes `drainHandedOffAt` on the next one, whose own trigger drains it with a fresh Learn network
+budget instead of whatever the first invocation had left. A message that already has a reservation
+is not touched, since that would change its source hash; the same invocation drains it instead.
+
 `chatTutorPendingRequests` is one top-level collection for every root, so demo and qa failures leave
 records beside production ones, and `clean-firebase-roots` does not reach it. Reservations have no
 expiry, deliberately: an expiry would delete a request before its outcome is known. A failed

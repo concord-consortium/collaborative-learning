@@ -11,6 +11,7 @@ import {ownedConversationId} from "../../shared/chat-ownership";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {LEARN_NETWORK_BUDGET_MS} from "../src/chat/fl-learn-client";
 import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
+import {createTurnPersistence} from "../src/chat/turn-persistence";
 import {initialize, projectConfig} from "./initialize";
 
 jest.mock("firebase-functions/logger");
@@ -126,6 +127,30 @@ it("measures the Learn budget from when the trigger fired, so a late turn is not
   expect(learnCalls).toHaveLength(0);
   expect((await parent().get()).get("delivery")).toMatchObject({state: "retryable",
     code: "FL_INVOCATION_BUDGET_EXHAUSTED"});
+});
+
+it("answers one queued message per invocation and hands the next to that message's own trigger", async () => {
+  const second = userMessage("Second", 2);
+  await parent().collection("messages").doc("m2").set(second);
+  await deliver("m1", userMessage("First", 1));
+  expect(calls).toEqual(["First"]);
+  expect((await parent().get()).get("status")).toBe("idle");
+  const handedOff = (await parent().collection("messages").doc("m2").get()).data()!;
+  expect(handedOff.drainHandedOffAt).toBeInstanceOf(Timestamp);
+  await deliver("m2", handedOff, second);
+  expect(calls).toEqual(["First", "Second"]);
+  expect((await parent().get()).get("lastProcessedMessageId")).toBe("m2");
+});
+
+it("does not touch a queued message that is already reserved, and drains it in the same invocation", async () => {
+  const second = userMessage("Second", 2);
+  const secondRef = parent().collection("messages").doc("m2");
+  await secondRef.set(second);
+  await createTurnPersistence(secondRef, second).ref.set({version: 1, placeholder: true});
+  await expect(deliver("m1", userMessage("First", 1))).rejects.toThrow();
+  expect(calls).toEqual(["First"]);
+  expect((await secondRef.get()).get("drainHandedOffAt")).toBeUndefined();
+  expect((await parent().get()).get("delivery")).toMatchObject({messageId: "m2"});
 });
 
 it("declares the Learn secrets and outlasts the Learn network budget", () => {

@@ -106,6 +106,7 @@ export const chatTutorOnWrite = functionsV1
       parentRef,
       messagesCol,
       ...(doc.kind === "recovery" ? {recoveryRef: change.after.ref} : {}),
+      handOffLaterTurns: true,
       provider: createRoutingProvider({
         defaultProvider: kDefaultTutorProvider,
         providers: {

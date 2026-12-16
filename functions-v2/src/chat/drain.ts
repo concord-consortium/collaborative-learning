@@ -47,6 +47,9 @@ export interface DrainContext {
   // which tutor backend answers a turn; the drain itself is vendor-agnostic
   provider: TutorProvider;
   recoveryRef?: DocumentReference;
+  // Set by the trigger, whose network budget covers one turn: a later queued message is handed to a
+  // fresh invocation instead of starting with what is left of this one's.
+  handOffLaterTurns?: boolean;
 }
 
 // kChatOwnerFields (shared/chat-ownership.ts) feeds both pickOwnerFields and this guard, so a field
@@ -195,6 +198,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
   }
 
   let reopenedFor: string | undefined;
+  let answered = 0;
   for (let i = 0; i < MAX_DRAIN_TURNS; i++) {
     const batch = await afterCursorQuery(lastSnap).get();
     const pending = batch.docs.filter(isPending);
@@ -230,6 +234,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     }
 
     const next = pending[0];
+    if (ctx.handOffLaterTurns && answered > 0 && await handOff(parentRef, next)) return;
     try {
       const {assistant, parentUpdate, pendingRequestRef, sessionClosed} = await processUnit(ctx, next);
 
@@ -254,6 +259,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
         ...(sessionClosed ? {status: "idle", lockedAt: FieldValue.delete()} : {}),
       }, {merge: true});
       await writeBatch.commit();
+      answered++;
       if (sessionClosed) return;
     } catch (error) {
       if (error instanceof ChatOwnershipError) {
@@ -307,6 +313,19 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
   // continues in order. Self-healing assumes no recorded delivery; under ForeverLearning a recorded
   // delivery keeps the drain stopped until a recovery control.
   throw new Error("chat drain exceeded MAX_DRAIN_TURNS");
+}
+
+// Releases the lock and touches the next message, whose own trigger then drains it with a fresh
+// budget. A message already reserved is not touched (its source hash would change), so the caller
+// keeps draining it here.
+async function handOff(parentRef: ParentRef, next: MsgSnap): Promise<boolean> {
+  return getFirestore().runTransaction(async (tx) => {
+    const reserved = await tx.get(createTurnPersistence(next.ref, next.data()).ref);
+    if (reserved.exists) return false;
+    tx.update(next.ref, {drainHandedOffAt: FieldValue.serverTimestamp()});
+    tx.set(parentRef, {status: "idle", lockedAt: FieldValue.delete()}, {merge: true});
+    return true;
+  });
 }
 
 // acquire the per-conversation lock: compare-and-set idle→generating in a transaction,
