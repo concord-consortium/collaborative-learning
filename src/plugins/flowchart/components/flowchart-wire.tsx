@@ -22,14 +22,6 @@ const kEditorWidthSlack = 2;
 const kSelectionBandWidth = 10;
 const kSelectionBandOpacity = 0.8;
 
-// Lines up a loop's label just past the loop, on the side away from the shape.
-const kLoopLabelAlign: Record<Position, string> = {
-  [Position.Top]: "-50%, -100%",
-  [Position.Right]: "0, -50%",
-  [Position.Bottom]: "-50%, 0",
-  [Position.Left]: "-100%, -50%"
-};
-
 // The direction a wire leaves a shape from each side.
 const kOutward: Record<Position, { x: number, y: number }> = {
   [Position.Top]: { x: 0, y: -1 },
@@ -68,7 +60,9 @@ function FlowchartWire({
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   const { text = "", editor } = data ?? {};
-  const labelAlign = isLoop ? kLoopLabelAlign[sourcePosition] : "-50%, -50%";
+  // A loop's label is lined up just past the loop, on the side away from the shape.
+  const out = kOutward[sourcePosition];
+  const labelAlign = isLoop ? `${(out.x - 1) * 50}%, ${(out.y - 1) * 50}%` : "-50%, -50%";
 
   const editorLayout = (current: string) => {
     const { lines, width } = layoutWireLabel(current);
@@ -87,8 +81,7 @@ function FlowchartWire({
       <BaseEdge path={path} markerStart={markerStart} markerEnd={markerEnd}
         style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
       {(text || editor) &&
-        // Drawn as HTML above the canvas. Clicks on it still reach the wire's handlers, since React
-        // events bubble out of the portal to the wire.
+        // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
           <div className="flowchart-wire-label"
               style={{

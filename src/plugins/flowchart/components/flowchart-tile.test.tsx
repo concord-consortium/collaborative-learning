@@ -590,8 +590,22 @@ describe("FlowchartToolComponent", () => {
       expect(transforms).toEqual([
         ["yes", "translate(-50%, -50%) translate(305px, 170px)"],
         // 0.75 of the way out to the loop's tip (50px), and 4px more.
-        ["again", "translate(-50%, 0) translate(210px, 361.5px)"]
+        ["again", "translate(-50%, 0%) translate(210px, 361.5px)"]
       ]);
+    });
+
+    it.each([
+      ["top", "-50%, -100%"],
+      ["right", "0%, -50%"],
+      ["bottom", "-50%, 0%"],
+      ["left", "-100%, -50%"]
+    ] as const)("lines up a %s loop's label on the side away from the shape", (side, align) => {
+      mockLayout();
+      const loop = content.addWire({ node: rectId, point: side }, { node: rectId, point: side }, "none");
+      content.setWireLabel(loop.id, "again");
+      const { container } = renderTile();
+      const label = container.querySelector<HTMLElement>(".flowchart-wire-label");
+      expect(label?.style.transform).toMatch(new RegExp(`^translate\\(${align}\\) `));
     });
 
     it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
