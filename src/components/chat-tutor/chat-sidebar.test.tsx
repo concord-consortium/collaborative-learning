@@ -365,6 +365,15 @@ describe("ChatTutorSidebar as a highlight source", () => {
       expect(screen.getByText("Look here.")).toBeInTheDocument();
       expect(content.pinnedHighlightRef).toBeUndefined();
     });
+
+    it("hides an unpinned button once its node is deleted", () => {
+      const content = renderBound("legacy-conversation");
+      act(() => {
+        (content.getTile(bound.tileId)!.content as DataflowContentModelType).program.removeNode(bound.objectId);
+      });
+      expect(screen.queryByRole("button", { name: /the sensor block/ })).not.toBeInTheDocument();
+      expect(screen.getByText("Look here.")).toBeInTheDocument();
+    });
   });
 
   // FirestoreTransport is mocked, so the only way to see what conversation id the sidebar built is

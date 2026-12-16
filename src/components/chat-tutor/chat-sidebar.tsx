@@ -149,13 +149,15 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
   const hasNode = content ? dataflowNodeLookup(content) : undefined;
   // The transport's id, not the owned id built above: it may have resolved to a pre-ownership conversation.
   const highlightDocumentId = transport.documentId ? hashString(transport.documentId) : undefined;
-  const isHighlightAvailable = (highlight: TutorHighlight) =>
-    currentTutorHighlight(highlight, highlightDocumentId, hasNode);
+  // Every highlight is checked while rendering, so this observer re-renders when a target's node is
+  // removed; Chat is not an observer and only asks this set.
+  const availableHighlights = new Set(chat.turns.flatMap(turn => (turn.highlights ?? [])
+    .filter(highlight => currentTutorHighlight(highlight, highlightDocumentId, hasNode))));
+  const isHighlightAvailable = (highlight: TutorHighlight) => availableHighlights.has(highlight);
   const findHighlight = (turnId: string, index: number) => {
     const highlight = chat.turns.find(t => t.id === turnId)?.highlights?.[index];
     return highlight && isHighlightAvailable(highlight) ? highlight : undefined;
   };
-  // Checked while rendering, so the observer re-runs when the pinned target's node is removed.
   const pinnedPresent = !pinnedKey || chat.turns.some(turn => turn.highlights?.some((h, i) =>
     highlightKey(turn.id, i) === pinnedKey && isHighlightAvailable(h)));
   useEffect(() => {
