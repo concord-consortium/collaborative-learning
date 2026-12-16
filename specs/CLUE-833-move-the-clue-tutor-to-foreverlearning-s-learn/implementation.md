@@ -20,6 +20,8 @@ sha256sum "$ZIP" "$PATCH" "$DOCS_PATCH"              # must match the three hash
 
 Code files come from `$PATCH`; only the five docs and `.env` files come from `$DOCS_PATCH`.
 
+**As built**: the Dec 14 copy could not be saved as a file (the knowledge service serves it only inline), so `$DOCS_PATCH` was not used. The three `.env` files were written by hand in the routing step with the four values in the table under "Functions configuration" (requirements), and the docs by hand from this plan in the configuration and docs step.
+
 The whole patch passes `git apply --check` on master at `765bc4824` and `43c34c8b6`. Rebase the story branch onto master before the first step; `git apply --include` was checked to apply a subset of the Dec 11 patch cleanly, and none of the Dec 13 patch's 38 paths differ between the Dec 2 base and `765bc4824`.
 
 This plan follows the requirements' resolved decisions: the audit release pin only, the reopen, refusal mapping and safety-level storage, no rules tests, no `firebase-test` override, the reopened conversation routed afresh, the guide's student lines, and the safety display in a follow-up.
@@ -159,7 +161,8 @@ Test changes:
 - `functions-v2/test/tutor-settings-emulator.test.ts` (new): the switch's read rules and a flip between two conversations
 - `functions-v2/test/tutor-reply.test.ts` (from the patch, unchanged)
 - `functions-v2/test/chat-fl-learn.test.ts`, `chat-fl-learn-highlights.test.ts`: routing tests, and the three provider tests held back from the previous step, each provider built with `learnNewSessions: async () => true`; the safety-level one also asserts that its `chat` stub was called with `learn`, so it cannot pass on the legacy route
-- `functions-v2/.env.collaborative-learning-staging`, `functions-v2/.env.collaborative-learning-ec215`, `functions-v2/.env.example` (from `$DOCS_PATCH`, with every `FL_LEARN_NEW_SESSIONS` line removed): the four Learn params, in the same commit as the code that declares them, as `functions-v2/README.md` requires and `deploy-env-files.test.ts` checks
+- `functions-v2/.env.collaborative-learning-staging`, `functions-v2/.env.collaborative-learning-ec215`, `functions-v2/.env.example` (written by hand; see "Source of the package code"): the four Learn params, in the same commit as the code that declares them, as `functions-v2/README.md` requires and `deploy-env-files.test.ts` checks; `.env.example` also carries their explanations here rather than in the configuration and docs step
+- `functions-v2/test/deploy-env-files.test.ts`: both project files and `.env.example` name the mode and hash in `learn-audit-release.json`, so the pin and the params cannot drift
 - `firebase-test/src/chat-tutor-settings-rules.test.ts` (new): a signed-in client can neither read nor write `settings/chatTutor` (R6)
 
 **Estimated diff size**: ~780 lines, of which ~285 are the reopen suite as shipped, ~70 the runtime switch and ~40 the `.env` files and the rules test. If that is too large for one commit, the reopen (`delivery-recovery.ts`, the drain's `FlSessionClosedError` branch and the reopen suite) splits into its own commit after this one.
@@ -208,7 +211,7 @@ The short-circuits mean a pinned or legacy conversation, or a project with no Le
 
 `chat-tutor.ts` drops the param rather than keeping it beside the document, so there is one switch; `deploy-env-files.test.ts` reads `declaredParams`, so the `.env` files in this commit carry the four Learn params and no switch.
 
-`chat-tutor.ts` also stops a malformed retained-credentials secret from failing every ForeverLearning turn: it parses the secret through a helper that logs a fixed line and returns `[]` on error, so only a turn that needs a retained key fails (as unconfirmed, through `learnCredential`), and legacy turns and turns on the default target go on:
+`chat-tutor.ts` also stops a malformed retained-credentials secret from failing every ForeverLearning turn: it parses the secret through a helper (as built, `retainedLearnTargets` is exported from `fl-learn-config.ts`, beside the parser, so the routing test imports it) that logs a fixed line and returns `[]` on error, so only a turn that needs a retained key fails (as unconfirmed, through `learnCredential`), and legacy turns and turns on the default target go on:
 
 ```ts
 function retainedLearnTargets(raw: string) {
@@ -270,7 +273,7 @@ and `chat-sidebar.tsx` computes `highlightDocumentId` from `transport.documentId
 **Files affected**:
 - `src/components/chat-tutor/highlight-target.ts` (from the patch): reads `tileMap`, not `tiles`
 - `src/components/chat-tutor/chat-sidebar.tsx`, `chat.tsx`, `turn-from-doc.ts`, `transport.ts` (from the patch); the sidebar hashes `transport.documentId`
-- `src/components/chat-tutor/firestore-transport.ts`: the `documentId` getter
+- `src/components/chat-tutor/firestore-transport.ts`: the `documentId` getter; as built, `ChatTransport` declares it as an optional member, so the sidebar reads `transport.documentId` without a type check and its test's fake transport can supply one
 - `src/components/chat-tutor/highlight-target.test.ts` (rewritten against a real document), `chat-highlights.test.tsx`, `turn-from-doc.test.ts` (from the patch)
 
 **Estimated diff size**: ~200 lines
@@ -302,9 +305,9 @@ export function currentTutorHighlight(highlight: TutorHighlight, documentId: str
 }
 ```
 
-`chat-sidebar.tsx` computes `currentSnapshot` once per render and uses it in both `findHighlight` and the effect (the package calls `getSnapshot` a second time inside `findHighlight`).
+`chat-sidebar.tsx` computes `currentSnapshot` once per render and uses it in both `findHighlight` and the effect (the package calls `getSnapshot` a second time inside `findHighlight`). As built it reads the snapshot only when highlights are on and a turn carries a bound highlight, because reading it subscribes the sidebar to every document edit. `chat.tsx` also withdraws the hover or focus preview of a button hidden under the pointer (an unmounted button never fires its leave or blur), and renders no highlight row when every highlight in it is hidden.
 
-`highlight-target.test.ts` registers Dataflow (`registerTileTypes(["Dataflow"])`, as `dc-dataflow-copy.test.ts` does), builds a `DocumentContentModel` from `src/plugins/dataflow/test-docs/dataflow-1-three-node.json` (a whole document whose Dataflow tile `2cLNVyjzmhF5Mij-` holds three nodes), and asserts true for that node, false after removing it, false for another document id, and true for a legacy highlight without `documentId`. Because it reads `getSnapshot` of a real document, a `tiles`/`tileMap` mismatch fails it. `firestore-transport.test.ts` checks that `documentId` is the owned id before resolution and for a new conversation, and the legacy id once an owner-matched legacy parent is found; `chat-highlights.test.tsx` renders a highlight bound to the hash of a legacy id and shows its button.
+`highlight-target.test.ts` registers Dataflow (`registerTileTypes(["Dataflow"])`, as `dc-dataflow-copy.test.ts` does), builds a `DocumentContentModel` from `src/plugins/dataflow/test-docs/dataflow-1-three-node.json` (a whole document whose Dataflow tile `2cLNVyjzmhF5Mij-` holds three nodes), and asserts true for that node, false after removing it, false for another document id, and true for a legacy highlight without `documentId`. Because it reads `getSnapshot` of a real document, a `tiles`/`tileMap` mismatch fails it. `firestore-ownership.test.ts`, where the legacy-resolution harness lives, checks that `documentId` is the owned id before resolution and for a new conversation, and the legacy id once an owner-matched legacy parent is found. `chat-sidebar.test.tsx` (the `Chat` component alone never hashes an id) renders a highlight bound to the hash of a legacy id over the same Dataflow fixture: its button shows, hides for another conversation, and hides and releases its pin once its node is deleted. `chat-highlights.test.tsx` checks that a hovered button that is hidden withdraws its preview.
 
 ---
 
@@ -350,9 +353,9 @@ The lines apply only to `failed`, the state the client gives these codes, so a s
 **Files affected**:
 - `functions-v2/.env.example`: the explanations of the Learn params (the routing step brought in the names), with the two secrets named as belonging in `.secret.local`
 
-These changes start from the docs in `$DOCS_PATCH`, applied with `git apply --include` for `docs/fl-integration.md` and `functions-v2/README.md` (the `.env` files came in with the routing step). Every `FL_LEARN_NEW_SESSIONS` line and mention then becomes the runtime switch, and "the releases listed in `learn-*-release.json`" becomes the one audit pin.
+As built, these docs were written by hand from this plan (see "Source of the package code"); the `.env` files and the `.env.example` explanations came in with the routing step.
 - `functions-v2/README.md`: the ForeverLearning table gains the Learn params and secrets; the "one secret and five params" sentence is updated; "Runtime settings" gains a `settings/chatTutor` `learnNewSessions` row (only `true` turns Learn on for new conversations; anything else, a missing document or a failed read keeps them on legacy; pinned conversations are unaffected), and its closing sentence names `settings` beside `analysis` as denied to clients
-- `docs/fl-integration.md`: a "Two ForeverLearning tutors" section (the switch, the pin, retained credentials, one open session per student and product, the reopen and how it is routed, the refusal codes that end as failed, and `safetyLevel` on assistant messages, absent meaning not evaluated rather than clear) and Deploying and rollback lines for the Learn settings
+- `docs/fl-integration.md`: a "Two ForeverLearning tutors" section (the switch, the pin, retained credentials, one open session per student and product, the reopen and how it is routed, the refusal codes that end as failed, and `safetyLevel` on assistant messages: a Learn reply always stores one, `unknown` when not evaluated, so an absent field means the legacy tutor or OpenAI and never `clear`) and Deploying and rollback lines for the Learn settings
 - `docs/fl-integration.md` "Clearing a delivery that needs support": for a Learn reservation (`request.learn` in the saved snapshot), what to give ForeverLearning: the assignment id, the `X-User-Id`, the session id when there is one, and the setup and turn idempotency keys from the saved intent; and that a Learn reservation can have no provider receipt when dispatch failed. The reconcile-before-clearing rule is unchanged.
 - `docs/unit-configuration.md`: `chatTutorHighlights` says Learn chooses highlights itself and buttons show only while the node exists; `chatTutorProvider` says `foreverlearning` may be answered by either tutor, chosen by the runtime switch
 
