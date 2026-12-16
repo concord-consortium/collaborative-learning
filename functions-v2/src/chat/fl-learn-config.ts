@@ -29,9 +29,8 @@ export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfi
 export function retainedLearnTargets(raw: string): NonNullable<FlClientConfig["learnRetainedTargets"]> {
   try {
     return readRetainedLearnTargets(raw || "[]");
-  } catch (error) {
-    // readRetainedLearnTargets throws a fixed message, so the secret is never logged.
-    console.error("FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable", error);
+  } catch {
+    console.error("FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable");
     return [];
   }
 }

@@ -138,6 +138,9 @@ test("retained assignment credentials recover exact pending requests after defau
   await flChat({...config, learn: undefined, learnApiKey: undefined, learnRetainedTargets: [retained],
     fetchImpl: fetcher as typeof fetch}, request);
   expect(fetcher.mock.calls[1][1].headers).toMatchObject({Authorization: "Bearer retained-key"});
+  const both = transport();
+  await flChat({...config, learnRetainedTargets: [retained], fetchImpl: both as typeof fetch}, request);
+  expect(both.mock.calls[1][1].headers).toMatchObject({Authorization: "Bearer learn-key"});
   await expect(flChat({...config, learn: undefined, learnApiKey: undefined}, request)).rejects.toThrow("pinned target");
   expect(readRetainedLearnTargets(JSON.stringify([retained]))).toEqual([retained]);
   expect(() => readRetainedLearnTargets(JSON.stringify([retained, retained]))).toThrow("Invalid retained");
@@ -201,6 +204,13 @@ const sessionStatus = (sessionId: string, status: string) => () =>
   new Response(JSON.stringify({session: {session_id: sessionId, status}}),
     {headers: {"content-type": "application/json"}});
 
+test("an oversized error reply is read as having no code, so the status decides", async () => {
+  const fetcher = jest.fn(async () => new Response(JSON.stringify({code: "DEVELOPER_POLICY_BLOCKED",
+    padding: "x".repeat(70 * 1024)}), {status: 403, headers: {"content-type": "application/json"}}));
+  await expect(flChat({...config, fetchImpl: fetcher as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_403"});
+});
+
 test("a refused turn on a session whose status is closed throws FlSessionClosedError naming the turn", async () => {
   const request = continuing();
   const fetcher = refusedSession(sessionStatus("learn-session", "closed"));
@@ -216,6 +226,8 @@ test.each([
   ["an unreadable status", () => new Response("not json", {status: 500})],
   ["an open session", sessionStatus("learn-session", "active")],
   ["another session's status", sessionStatus("other-session", "closed")],
+  ["an oversized status reply", () => new Response(JSON.stringify({session: {session_id: "learn-session",
+    status: "closed"}, padding: "x".repeat(70 * 1024)}), {headers: {"content-type": "application/json"}})],
 ])("a refused turn with %s stays retryable", async (_name, status) => {
   await expect(flChat({...config, fetchImpl: refusedSession(status) as typeof fetch}, continuing()))
     .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_403", httpStatus: 403});
@@ -245,18 +257,41 @@ test("provider pins new Learn conversations and leaves existing legacy sessions 
   expect(chat.mock.calls[2][1].learn?.target.compositionHash).toBe(target.compositionHash);
 });
 
-test("what the provider reserves holds neither the current nor a retained key", async () => {
+function capturing() {
   const reserved: object[] = [];
-  const persistence = {reserve: async <T extends object>(prepare: () => Promise<T>) => {
+  return {reserved, reserve: async <T extends object>(prepare: () => Promise<T>) => {
     const value = await prepare(); reserved.push(value); return value;
   }};
-  const retained = {...config, learnRetainedTargets: [
-    {baseUrl: "https://old.example.test", assignmentId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", apiKey: "retained-key"}]};
-  await provider(replying(), {config: retained, learnNewSessions: on}).processTurn({}, {text: "help"}, persistence);
-  expect(reserved).toHaveLength(1);
-  expect(JSON.stringify(reserved)).toContain(target.assignmentId);
-  expect(JSON.stringify(reserved)).not.toContain(config.learnApiKey);
-  expect(JSON.stringify(reserved)).not.toContain("retained-key");
+}
+const oldTarget = {...target, baseUrl: "https://old.example.test", assignmentId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"};
+const withRetained = {...config, learnRetainedTargets: [
+  {baseUrl: oldTarget.baseUrl, assignmentId: oldTarget.assignmentId, apiKey: "retained-key"}]};
+
+test.each([
+  ["a new conversation on the default target", {}, target],
+  ["a conversation pinned to a retained target",
+    {flProtocol: "learn-v1", flLearnTarget: oldTarget, flSessionId: "learn-session"}, oldTarget],
+])("what the provider reserves and commits for %s holds no key", async (_name, parent, expected) => {
+  const persistence = capturing(); const chat = replying();
+  const result = await provider(chat, {config: withRetained, learnNewSessions: on})
+    .processTurn(parent, {text: "help"}, persistence);
+  expect(persistence.reserved).toHaveLength(1);
+  expect(chat.mock.calls[0][1].learn?.target).toEqual(expected);
+  for (const value of [persistence.reserved, chat.mock.calls[0][1], result.parentUpdate]) {
+    expect(JSON.stringify(value)).not.toContain(config.learnApiKey);
+    expect(JSON.stringify(value)).not.toContain("retained-key");
+  }
+});
+
+test("a saved request is sent on its own route without reading the switch", async () => {
+  const first = capturing();
+  await provider(replying(), {learnNewSessions: on}).processTurn({}, {text: "help"}, first);
+  const saved = first.reserved[0];
+  const chat = replying(); const switchRead = jest.fn(async () => false);
+  await provider(chat, {learnNewSessions: switchRead})
+    .processTurn({}, {text: "help"}, {reserve: async <T extends object>() => saved as T});
+  expect(switchRead).not.toHaveBeenCalled();
+  expect(chat.mock.calls[0][1].learn?.target).toEqual(target);
 });
 
 test("provider forwards the safety level of a Learn turn into the turn result", async () => {
@@ -318,7 +353,8 @@ test("a malformed retained-credentials secret reads as no retained targets", asy
   const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
   const targets = retainedLearnTargets("not json");
   expect(targets).toEqual([]);
-  expect(JSON.stringify(error.mock.calls)).not.toContain("not json");
+  expect(error.mock.calls)
+    .toEqual([["FL_LEARN_RETAINED_CREDENTIALS is invalid; retained Learn targets are unavailable"]]);
   error.mockRestore();
   expect(retainedLearnTargets("")).toEqual([]);
   const keyedConfig = {...config, learnRetainedTargets: targets};

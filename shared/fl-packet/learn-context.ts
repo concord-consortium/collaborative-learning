@@ -10,6 +10,15 @@ export function learnContext(source: ContextPacket) {
     throw new Error("CLUE reference is adapter-owned");
   }
   const measurements = [];
+  // A copied tile keeps its program's node ids, so a run value naming a node in two tiles belongs to
+  // neither with certainty.
+  const nodeTiles = new Map<string, number>();
+  for (const item of context.workspace_state?.tiles ?? []) {
+    if (item.type !== "Dataflow") continue;
+    for (const node of (item as ProjectedDataflowTile).content.nodes ?? []) {
+      nodeTiles.set(node.id, (nodeTiles.get(node.id) ?? 0) + 1);
+    }
+  }
   const capabilityMode = context.capability_context?.dataflow.outputConfig?.servoInputMode;
   for (const item of context.workspace_state?.tiles ?? []) {
     if (item.type !== "Dataflow") continue;
@@ -20,7 +29,7 @@ export function learnContext(source: ContextPacket) {
     for (const node of tile.content.nodes ?? []) {
       const isServo = (node.type === "Demo Output" && node.options?.outputType === "Servo") ||
         (node.type === "Live Output" && node.options?.liveOutputType === "Servo");
-      if (!isServo) continue;
+      if (!isServo || nodeTiles.get(node.id) !== 1) continue;
       const values = (context.run_state?.values ?? []).filter(value => value.node_id === node.id);
       if (values.length !== 1) continue;
       const raw = values[0].value;

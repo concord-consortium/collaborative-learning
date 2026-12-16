@@ -80,6 +80,14 @@ describe("learnContext", () => {
     ]);
   });
 
+  it("leaves out a servo whose node id appears in two tiles, as in a copied tile", () => {
+    const source = packet("degrees");
+    const copied = { type: "Dataflow", program: { ...program, recentTicks: [] } };
+    source.workspace_state!.tiles.push(projectDataflowTile(copied, "tile-2"));
+    expect(dataflowRunValues(copied)).toEqual([]);
+    expect(displayed(source)).toEqual([]);
+  });
+
   it("replaces an over-cap workspace with a declared omission and leaves its input alone", () => {
     const source = packet("proportion");
     source.workspace_state!.tiles[0].title = "t".repeat(8000);

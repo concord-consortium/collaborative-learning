@@ -1,6 +1,6 @@
 // chatTutorOnWrite against the Firestore emulator and a loopback ForeverLearning endpoint: which
-// writes start a turn or a recovery, which may create a conversation, and how a recorded failure
-// leaves the parent. No model calls.
+// writes start a turn or a recovery, which may create a conversation, which tutor a new one starts
+// on, and how a recorded failure leaves the parent. No model calls.
 import {createServer, Server} from "node:http";
 import {AddressInfo} from "node:net";
 import {DocumentSnapshot, Timestamp} from "firebase-admin/firestore";
@@ -8,6 +8,9 @@ import {Change} from "firebase-functions/v1";
 import * as admin from "firebase-admin";
 import {clearFirestoreData} from "firebase-functions-test/lib/providers/firestore";
 import {ownedConversationId} from "../../shared/chat-ownership";
+import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import {LEARN_NETWORK_BUDGET_MS} from "../src/chat/fl-learn-client";
+import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
 import {initialize, projectConfig} from "./initialize";
 
 jest.mock("firebase-functions/logger");
@@ -20,6 +23,10 @@ const parentPath = `authed/test/chatTutor/${conversationId}`;
 let server: Server;
 let calls: string[];
 let failStatus: number;
+// Learn calls are answered here with a 500: only which endpoint a turn reaches, and with what key.
+const learnBase = "https://learn.example.test";
+let learnCalls: {url: string; authorization: string | null}[];
+let registered: {timeoutSeconds: number; secretEnvironmentVariables: {key: string}[]};
 let wrapped: (change: Change<DocumentSnapshot>, context: {params: Record<string, string>}) => Promise<unknown>;
 
 beforeAll(async () => {
@@ -42,12 +49,23 @@ beforeAll(async () => {
     FL_SOLUTION_ID: "concordclue", FL_CATALOG_COMMIT: "a".repeat(40), FL_CONCORDCLUE_API_KEY: "synthetic",
     FL_PROTECTION_CLASSES: "protected_threshold_value", FL_PROTECTION_PATTERN_REFS: "protected:synthetic",
     OPENAI_TUTOR_API_KEY: "unused", OPENAI_MODEL: "unused",
+    FL_LEARN_BASE_URL: learnBase, FL_LEARN_ASSIGNMENT_ID: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+    FL_LEARN_MODE: auditRelease.mode, FL_LEARN_COMPOSITION_HASH: auditRelease.compositionHash,
+    FL_LEARN_API_KEY: "synthetic-learn", FL_LEARN_RETAINED_CREDENTIALS: "[]",
+  });
+  const realFetch = globalThis.fetch;
+  jest.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith(learnBase)) return realFetch(input, init);
+    learnCalls.push({url, authorization: new Headers(init?.headers).get("authorization")});
+    return new Response("", {status: 500});
   });
   const {chatTutorOnWrite} = await import("../src/chat-tutor");
+  registered = (chatTutorOnWrite as unknown as {__endpoint: typeof registered}).__endpoint;
   wrapped = fft.wrap(chatTutorOnWrite) as typeof wrapped;
 });
 beforeEach(async () => {
-  calls = []; failStatus = 0;
+  calls = []; failStatus = 0; learnCalls = [];
   await clearFirestoreData(projectConfig);
 });
 afterAll(async () => {
@@ -83,6 +101,24 @@ it("lets a learner's first message create the conversation and answers it", asyn
   await deliver("m1", userMessage());
   expect((await parent().get()).get("uid")).toBe("202");
   expect(calls).toEqual(["Help"]);
+});
+
+it("starts a new conversation on Learn only while settings/chatTutor turns it on", async () => {
+  await db().doc(chatTutorSettingsPath).set({learnNewSessions: true});
+  await expect(deliver("m1", userMessage())).rejects.toThrow();
+  expect(learnCalls).toEqual([{url: `${learnBase}/v1/quest/sessions`, authorization: "Bearer synthetic-learn"}]);
+  expect(calls).toHaveLength(0);
+  await clearFirestoreData(projectConfig);
+  await db().doc(chatTutorSettingsPath).set({learnNewSessions: false});
+  await deliver("m1", userMessage());
+  expect(calls).toEqual(["Help"]);
+  expect(learnCalls).toHaveLength(1);
+});
+
+it("declares the Learn secrets and outlasts the Learn network budget", () => {
+  expect(registered.secretEnvironmentVariables.map((secret) => secret.key))
+    .toEqual(expect.arrayContaining(["FL_LEARN_API_KEY", "FL_LEARN_RETAINED_CREDENTIALS"]));
+  expect(registered.timeoutSeconds * 1000).toBeGreaterThan(LEARN_NETWORK_BUDGET_MS);
 });
 
 it("does not let a recovery control create a missing conversation", async () => {

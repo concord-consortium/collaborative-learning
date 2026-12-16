@@ -54,6 +54,28 @@ export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): Learn
       body: JSON.stringify(body), key: operationKey(identity, closing ? "end" : "turn")}};
 }
 
+// Learn's error and status replies are a few hundred bytes: anything past the cap is read as unreadable.
+const kSmallBodyBytes = 64 * 1024;
+async function smallBody(response: Response): Promise<string | undefined> {
+  if (!response.body) return undefined;
+  const reader = response.body.getReader(); const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > kSmallBodyBytes) {
+        await reader.cancel(); return undefined;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: LearnIntent,
   fetchImpl: typeof fetch = fetch, deadlineAt?: number): Promise<CollectedStream> {
   assertSupportedLearnRelease(intent.target);
@@ -77,7 +99,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
       const response = await fetchImpl(url, {method: "GET", redirect: "error", signal,
         headers: {"Accept": "application/json", ...identity}});
       if (!response.ok) return false;
-      const {session} = JSON.parse(await response.text());
+      const {session} = JSON.parse(await smallBody(response) ?? "");
       return session?.session_id === id && session.status === "closed";
     } catch {
       return false;
@@ -96,7 +118,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     if (!response.ok) {
       let code: unknown;
       try {
-        code = JSON.parse(await response.text()).code;
+        code = JSON.parse(await smallBody(response) ?? "").code;
       } catch {/* No readable code: the status rule below decides. */}
       if (typeof code === "string" && kLearnRefusals.includes(code)) {
         throw new FlDeliveryError("failed", code, response.status);

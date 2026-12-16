@@ -75,10 +75,7 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
   return {
     async processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult> {
-      const useLearn = parent.flProtocol === "learn-v1" ||
-        (!parent.flSessionId && !!config.learn && await (args.learnNewSessions?.() ?? false));
-      const learnTarget = parent.flProtocol === "learn-v1" ? parent.flLearnTarget : config.learn;
-      if (parent.flProtocol === "learn-v1" && !learnTarget) throw new Error("Learn session pin missing");
+      if (parent.flProtocol === "learn-v1" && !parent.flLearnTarget) throw new Error("Learn session pin missing");
       const prepare = async (): Promise<PreparedFlTurn> => {
         // trace_id identifies the conversation, request_id the turn within it, so a reader can put
         // one turn's packet beside the reply it produced.
@@ -160,7 +157,11 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
         const request: FlChatArgs = {userId, prompt: String(message.text ?? ""), context,
           ...(parent.flSessionId ? {sessionId: parent.flSessionId} : {})};
-        if (useLearn) request.learn = prepareLearnIntent(learnTarget!, request);
+        // A saved request already holds its route, so only a new one reads the switch.
+        const learnTarget = parent.flProtocol === "learn-v1" ? parent.flLearnTarget :
+          !parent.flSessionId && config.learn && await (args.learnNewSessions?.() ?? false) ? config.learn :
+            undefined;
+        if (learnTarget) request.learn = prepareLearnIntent(learnTarget, request);
         const parentUpdate: Record<string, unknown> = {flTurn: turn, flTraceId: traceId};
         return {version: 1, endpoint: config.baseUrl, solutionId: config.solutionId, request,
           serializedBody: serializeFlChatBody(request), parentUpdate};

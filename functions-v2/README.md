@@ -141,10 +141,11 @@ good. See `.env.example` for what each one means and a working set of values. An
 `FL_CATALOG_COMMIT` or the protection params unset fails the turn rather than sending an unprotected
 packet (`buildEnvelope` refuses an empty answer-protection policy), so the failure is loud rather
 than silent. With `FL_LEARN_ASSIGNMENT_ID` blank, new conversations stay on the legacy tutor, and
-conversations already pinned to a Learn target cannot continue unless that target's key is in
-`FL_LEARN_RETAINED_CREDENTIALS`; use `learnNewSessions` to stop new Learn conversations instead. An
-OpenAI conversation is unaffected either way: the backends are built as factories, so only the one a
-conversation is routed to is constructed, and a missing FL key cannot break an OpenAI turn.
+conversations already pinned to a Learn target, or with an unanswered request saved for one, cannot
+continue unless that target's key is in `FL_LEARN_RETAINED_CREDENTIALS`; use `learnNewSessions` to
+stop new Learn conversations instead. An OpenAI conversation is unaffected either way: the backends
+are built as factories, so only the one a conversation is routed to is constructed, and a missing FL
+key cannot break an OpenAI turn.
 
 Every secret the tutor reads is declared in the trigger's `runWith({secrets: [...]})`, so each must
 exist in a project before a deploy to it, or the deploy fails.

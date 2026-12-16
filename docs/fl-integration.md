@@ -284,7 +284,9 @@ hosted FL reconciliation or teaching behavior.
   earlier and the new release until no conversation or saved request is pinned to the earlier one.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
   blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
-  it.
+  it and no saved request in `chatTutorPendingRequests` names it. A conversation's first question
+  saves its target before the first reply writes the pin, so an unanswered first question needs the
+  key too.
 - Keep `FL_BASE_URL`, `FL_SOLUTION_ID` and `FL_CONCORDCLUE_API_KEY` while any conversation on the
   legacy tutor can continue. New conversations also fall back to the legacy tutor whenever the
   switch is off or unreadable, so these stay while that fallback exists. `FL_CATALOG_COMMIT`,
@@ -293,7 +295,7 @@ hosted FL reconciliation or teaching behavior.
 - To stop new Learn conversations, set `learnNewSessions` to anything but `true` rather than blanking
   the assignment. Pinned conversations stay on Learn until Learn closes their session, then move to
   the legacy tutor; keep the code, the Learn params and the keys in place until then, and remove a
-  target's credentials only once nothing is pinned to it.
+  target's credentials only once nothing is pinned to it and no saved request names it.
 - Do not roll Functions back to a build without Learn routing while any conversation is pinned to
   Learn or holds a Learn reservation.
 - Roll back only to a browser, rules and functions combination that still enforces ownership and
