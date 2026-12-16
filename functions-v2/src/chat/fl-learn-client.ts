@@ -24,7 +24,8 @@ export const LEARN_NETWORK_BUDGET_MS = 120000;
 // is never replayed for these. The message ends as "failed" and the student continues.
 // REQUEST_FAILED is final too: Learn failed the request without a charge and answers this to every replay.
 const kLearnRefusals: readonly string[] = [kPolicyBlockedCode, ...kMisusePauseCodes, "REQUEST_FAILED"];
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+export const kLearnAssignmentIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const kLearnSessionIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 function operationKey(identity: string, operation: string) {
   const hex = createHash("sha256").update(JSON.stringify(["clue-learn-v1", identity, operation])).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
@@ -34,15 +35,16 @@ function operationKey(identity: string, operation: string) {
 export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): LearnIntent {
   assertSupportedLearnRelease(target);
   const url = new URL(target.baseUrl);
-  if (url.protocol !== "https:" || url.origin !== target.baseUrl || !uuid.test(target.assignmentId) ||
-      !/^[a-z0-9][a-z0-9-]{0,99}$/.test(target.mode) || !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
+  if (url.protocol !== "https:" || url.origin !== target.baseUrl ||
+      !kLearnAssignmentIdPattern.test(target.assignmentId) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(target.mode) ||
+      !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
     throw new Error("Invalid Learn target");
   }
   const requestId = args.context.envelope.trace.request_id;
   if (!requestId) throw new Error("Missing durable turn identity");
   const identity = JSON.stringify([target.assignmentId, args.userId, requestId]);
   const closing = args.prompt.trim() === "/end";
-  if (args.sessionId && !/^[A-Za-z0-9_-]{1,128}$/.test(args.sessionId)) throw new Error("Invalid Learn session");
+  if (args.sessionId && !kLearnSessionIdPattern.test(args.sessionId)) throw new Error("Invalid Learn session");
   const body = closing ? {operation_id: operationKey(identity, "end")} :
     {prompt: args.prompt, context: learnContext(args.context), posture: "guided",
       quest: {operation: "turn"}, ...(args.sessionId ? {session_id: args.sessionId} : {})};
@@ -178,7 +180,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
       throw new FlDeliveryError("unknown", "FL_LEARN_SETUP_UNCONFIRMED");
     }
     if (response.type !== "application/json" || saved.schema !== "fl.quest.session.v1" ||
-        !/^[A-Za-z0-9_-]{1,128}$/.test(saved.session_id ?? "") ||
+        !kLearnSessionIdPattern.test(saved.session_id ?? "") ||
         // "closed" answers a replay whose session has since closed. The turn still goes out, and its
         // saved reply comes back.
         saved.content_release !== intent.target.mode || !["prepared", "active", "closed"].includes(saved.status)) {

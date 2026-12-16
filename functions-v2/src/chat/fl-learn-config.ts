@@ -1,4 +1,5 @@
 import type {FlClientConfig} from "./fl-client";
+import {kLearnAssignmentIdPattern} from "./fl-learn-client";
 
 // Operator-owned secret allowlist. Never accept a destination or credential from a learner message.
 export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfig["learnRetainedTargets"]> {
@@ -14,7 +15,7 @@ export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfi
       }
       const url = new URL(item.baseUrl); const identity = JSON.stringify([item.baseUrl, item.assignmentId]);
       if (url.protocol !== "https:" || url.origin !== item.baseUrl ||
-          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(item.assignmentId) ||
+          !kLearnAssignmentIdPattern.test(item.assignmentId) ||
           !/^[\x21-\x7e]{1,512}$/.test(item.apiKey) || seen.has(identity)) throw new Error();
       seen.add(identity);
     }
