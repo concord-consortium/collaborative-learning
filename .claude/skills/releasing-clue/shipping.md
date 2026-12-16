@@ -58,6 +58,11 @@ an approval that names it and its project; one approval can name a set of batche
 flags. For each one, give the commands from the script's header. Record what each run changed or
 skipped in the release record.
 
+Run with the flags the plan recorded: the PR's callout, its review, and the migrations check in the
+release record. A script's default can check less than the plan asked for (in 7.9.0 the default
+filter skipped documents an `--any-tile-type` run would have checked). Using different flags is
+the developer's decision, so ask before the first run.
+
 **The key.** Scripts read `scripts/serviceAccountKey.json`, with no way to name another file:
 - Before the first swap, list the `serviceAccountKey*.json` files and print each one's
   `project_id` (SKILL.md, "Never"). Keep every project's key in its own named file
