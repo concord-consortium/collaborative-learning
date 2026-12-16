@@ -14,16 +14,18 @@ export interface IRunSource {
 }
 
 function git(args: string[], cwd: string) {
-  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  return execFileSync("git", args, { cwd, encoding: "utf8" });
 }
 
 /** Reads the commit, uncommitted changes and push state of the checkout `scriptsDir` is in. */
 export function getRunSource(scriptsDir: string): IRunSource {
+  // Each status line is two status columns, a space and the path. The first column is a space for
+  // an unstaged change, so the output mustn't be trimmed before the path is sliced off.
   const status = git(["status", "--porcelain", "--", "."], scriptsDir);
   return {
-    sha: git(["rev-parse", "HEAD"], scriptsDir),
-    uncommitted: status ? status.split("\n").map(line => line.slice(3)) : [],
-    onRemote: git(["branch", "-r", "--contains", "HEAD"], scriptsDir) !== ""
+    sha: git(["rev-parse", "HEAD"], scriptsDir).trim(),
+    uncommitted: status.split("\n").filter(Boolean).map(line => line.slice(3)),
+    onRemote: git(["branch", "-r", "--contains", "HEAD"], scriptsDir).trim() !== ""
   };
 }
 

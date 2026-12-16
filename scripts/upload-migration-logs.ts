@@ -1,6 +1,7 @@
 // Uploads one migration's logs to the private S3 folder that keeps them, as "Recording a run" in
-// scripts/migrations/README.md describes. It never overwrites a file already uploaded, so it can
-// add a later run's files to the same folder.
+// scripts/migrations/README.md describes. It never replaces an uploaded file other than the
+// README.md summary, so it can add a later run's files to the same folder, or finish an upload
+// that stopped partway: files already uploaded with the same contents are skipped.
 //
 // Usage (from the repository root; lists what it would upload unless --upload is given):
 //
@@ -13,6 +14,7 @@
 import { execFileSync } from "child_process";
 import fs from "fs";
 import path from "path";
+import { isMigrationFolderName, kSummaryFile, listLocalFiles, planUpload } from "./lib/migration-logs.js";
 
 const bucket = "cc-alldata";
 const prefix = "clue/migrations";
@@ -21,11 +23,12 @@ function aws(args: string[]) {
   return execFileSync("aws", args, { encoding: "utf8" });
 }
 
-function localFiles(dir: string, base = dir): string[] {
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
-    const full = path.join(dir, entry.name);
-    return entry.isDirectory() ? localFiles(full, base) : [path.relative(base, full)];
-  });
+/** The ETag of each file already under `keyPrefix`, by its path below the prefix. */
+function listUploaded(keyPrefix: string) {
+  const objects: { Key: string, ETag: string }[] | null = JSON.parse(aws(["s3api", "list-objects-v2",
+    "--bucket", bucket, "--prefix", keyPrefix, "--query", "Contents[].{Key: Key, ETag: ETag}", "--output", "json"])
+    || "null");
+  return new Map((objects ?? []).map(object => [object.Key.slice(keyPrefix.length), object.ETag]));
 }
 
 function main() {
@@ -36,36 +39,37 @@ function main() {
     throw new Error("Usage: upload-migration-logs.ts <folder> [--upload]");
   }
   const name = path.basename(path.resolve(folder));
-  if (!/^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/.test(name)) {
+  if (!isMigrationFolderName(name)) {
     throw new Error(`The folder name must be YYYY-MM-DD-<migration>, in lower case, not "${name}"`);
   }
-  const files = localFiles(folder).sort();
-  if (!files.includes("README.md")) throw new Error(`${folder} needs a README.md summary`);
+  const files = listLocalFiles(folder);
+  if (!files.some(file => file.path === kSummaryFile)) throw new Error(`${folder} needs a ${kSummaryFile} summary`);
 
   const keyPrefix = `${prefix}/${name}/`;
-  const existing = new Set<string>(JSON.parse(aws(["s3api", "list-objects-v2", "--bucket", bucket,
-    "--prefix", keyPrefix, "--query", "Contents[].Key", "--output", "json"]) || "null") ?? []);
-  const clashes = files.filter(file => existing.has(keyPrefix + file));
-  // The summary is rewritten when a later run is added, so it alone may replace the uploaded copy.
-  const blocked = clashes.filter(file => file !== "README.md");
-  if (blocked.length) throw new Error(`Already uploaded, not replacing: ${blocked.join(", ")}`);
+  const uploaded = listUploaded(keyPrefix);
+  const plan = planUpload(files, uploaded);
+  if (plan.conflicts.length) {
+    throw new Error(`Already uploaded with different contents, not replacing: ${plan.conflicts.join(", ")}`);
+  }
 
+  const toUpload = [...plan.add, ...plan.replace].sort();
   const destination = `s3://${bucket}/${keyPrefix}`;
-  console.log(`${upload ? "Uploading" : "Would upload"} ${files.length} files to ${destination}` +
-    (existing.size ? ` (${existing.size} already there)` : ""));
-  for (const file of files) console.log(`  ${file}${clashes.includes(file) ? " (replaces)" : ""}`);
+  console.log(`${upload ? "Uploading" : "Would upload"} ${toUpload.length} files to ${destination}` +
+    (plan.same.length ? ` (${plan.same.length} already there with the same contents)` : ""));
+  for (const file of toUpload) console.log(`  ${file}${plan.replace.includes(file) ? " (replaces)" : ""}`);
   if (!upload) {
-    console.log("Run again with --upload to upload them.");
+    if (toUpload.length) console.log("Run again with --upload to upload them.");
     return;
   }
-  for (const file of files) {
-    aws(["s3", "cp", "--only-show-errors", path.join(folder, file), destination + file]);
+  for (const file of toUpload) {
+    // put-object uploads in one part, so the ETag is the file's MD5 and a later run can compare it.
+    aws(["s3api", "put-object", "--bucket", bucket, "--key", keyPrefix + file,
+      "--body", path.join(folder, file), "--output", "json"]);
   }
-  const uploaded = JSON.parse(aws(["s3api", "list-objects-v2", "--bucket", bucket, "--prefix", keyPrefix,
-    "--query", "Contents[].Key", "--output", "json"]));
-  const missing = files.filter(file => !uploaded.includes(keyPrefix + file));
-  if (missing.length) throw new Error(`Not found after upload: ${missing.join(", ")}`);
-  console.log(`Uploaded; ${uploaded.length} files in ${destination}`);
+  const check = planUpload(files, listUploaded(keyPrefix));
+  const notUploaded = [...check.add, ...check.replace, ...check.conflicts];
+  if (notUploaded.length) throw new Error(`Not uploaded as they are here: ${notUploaded.join(", ")}`);
+  console.log(`Uploaded; all ${files.length} files are in ${destination}`);
 }
 
 main();
