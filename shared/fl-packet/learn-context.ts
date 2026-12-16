@@ -2,7 +2,8 @@ import {ContextPacket, kMaxPacketBytes} from "./packet";
 import {ProjectedDataflowTile} from "./dataflow-tile";
 import reference from "./learn-reference.json";
 
-// Same factual projection as the CLUE lane's qualified context v2. No teaching classification.
+// The legacy tutor's clue.context_packet.v2 plus a clue_reference block (the Dataflow reference and
+// servo measurements); facts only, no teaching classification.
 export function learnContext(source: ContextPacket) {
   const context = structuredClone(source);
   if (Object.prototype.hasOwnProperty.call(context, "clue_reference")) {

@@ -107,7 +107,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   `403 DEVELOPER_OPERATION_REFUSED` and `GET /v1/session/status` confirms the session `closed`,
   the drain drops that session and its saved request and sends the same message once more as the
   first of a new session, under the new-conversation notice (`kNewSessionMessage` in
-  `shared/chat-delivery.ts`); if that session is closed too, the message waits for Check for reply.
+  `shared/chat-delivery.ts`); if that session is closed too, the message waits for Retry
+  (`FL_LEARN_SESSION_CLOSED`), and each Retry can reopen once more.
   The new session is routed like any new conversation, so it goes to the current target, or to the
   legacy tutor while the switch is off. If the status cannot be read or is not `closed`, the message
   waits for Retry. An `/end` for a session Learn already closed ends as `failed`

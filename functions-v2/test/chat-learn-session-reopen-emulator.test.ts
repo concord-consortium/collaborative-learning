@@ -31,7 +31,7 @@ let sessions: Session[]; let setups: Map<string, Session>; let turns: Map<string
 let calls: {method: string; path: string; key: string; body: any; assignment: string}[];
 let generations: number; let legacyCalls: number;
 let statusDown: boolean; let refuseActive: boolean; let dropNextReply: boolean; let failNextTurn: boolean;
-let refuseNextTurn: string | undefined;
+let refuseNextTurn: string | undefined; let closeTurns: number;
 const cleanup: string[] = [];
 
 beforeAll(async () => {
@@ -74,6 +74,12 @@ beforeAll(async () => {
     const id = path.endsWith("/end") ? path.split("/")[3] : body.session_id;
     const known = turns.get(key);
     if (known === "released") return refuse(409, "REQUEST_FAILED");
+    if (!known && closeTurns > 0 && !path.endsWith("/end")) {
+      closeTurns--;
+      const session = sessions.find((s) => s.id === id);
+      if (session) session.status = "closed";
+      return refuse(403, "DEVELOPER_OPERATION_REFUSED");
+    }
     if (!known && refuseNextTurn && !path.endsWith("/end")) {
       const code = refuseNextTurn; refuseNextTurn = undefined;
       return refuse(code === "REQUEST_FAILED" ? 409 : code === "DEVELOPER_MISUSE_COOLDOWN" ? 429 : 403, code);
@@ -115,7 +121,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   sessions = []; setups = new Map(); turns = new Map(); calls = []; generations = 0; legacyCalls = 0;
-  statusDown = refuseActive = dropNextReply = failNextTurn = false; refuseNextTurn = undefined;
+  statusDown = refuseActive = dropNextReply = failNextTurn = false; refuseNextTurn = undefined; closeTurns = 0;
 });
 afterAll(async () => {
   server.closeAllConnections();
@@ -262,6 +268,22 @@ test.each([
   const [next] = asked("Asking again");
   expect(next.key).not.toBe(refused.key);
   expect((await conv.transcript()).slice(-1)[0]).toMatch(/^assistant: Reply/);
+});
+
+test("a session closed again right after a reopen waits for Retry, which reopens once more", async () => {
+  const conv = await conversation("unit/1/1");
+  closeTurns = 2;
+  await conv.ask("Hello"); await processAndDrain(conv.ctx()).catch(() => undefined);
+  expect(setupCalls()).toHaveLength(2);
+  expect((await conv.parent()).delivery).toMatchObject({state: "retryable", code: "FL_LEARN_SESSION_CLOSED"});
+  await conv.recover("retry");
+  // Retry replays the saved request exactly, setup included, before reopening under a new key.
+  const keys = setupCalls().map((call) => call.key);
+  expect(keys).toHaveLength(4);
+  expect(keys[2]).toBe(keys[1]);
+  expect(new Set(keys).size).toBe(3);
+  expect(await conv.parent()).toMatchObject({status: "idle", flSessionId: "session-3"});
+  expect((await conv.transcript()).slice(-1)[0]).toBe("assistant: Reply 1 in session-3.");
 });
 
 test("a new session starts on the current release, not on the closed session's", async () => {

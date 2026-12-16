@@ -14,7 +14,7 @@ import {
 import {TurnResult, TutorProvider} from "./provider";
 import {createTurnPersistence} from "./turn-persistence";
 import {prepareRecovery, recordDeliveryFailure, recordPendingDelivery, reopenClosedSession} from "./delivery-recovery";
-import {FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
+import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
 class ChatOwnershipError extends Error {}
@@ -277,7 +277,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
         lastSnap = next;
         continue;
       }
-      // Once for each message: a second close in a row is recorded below like any other failure.
+      // Once for each message: a second close in a row is recorded below as retryable, and each Retry
+      // can reopen once more.
       if (error instanceof FlSessionClosedError && reopenedFor !== next.id) {
         reopenedFor = next.id;
         if (!await reopenClosedSession(parentRef, next, error.turnKey)) return;
@@ -292,7 +293,9 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       }
       if (cursorIsPast(parent, next)) return;
       if ((parent?.provider ?? next.get("provider")) === "foreverlearning") {
-        await recordDeliveryFailure(parentRef, next, error);
+        const recorded = error instanceof FlSessionClosedError ?
+          new FlDeliveryError("retryable", "FL_LEARN_SESSION_CLOSED", 403) : error;
+        await recordDeliveryFailure(parentRef, next, recorded);
         throw new RecordedDeliveryError(error);
       }
       throw error;

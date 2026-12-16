@@ -188,9 +188,7 @@ test("any other 403 or 429 keeps the existing rule", async () => {
 test("the reserved request carries no key, even from a target that has one", () => {
   const keyed = {...target, apiKey: "retained-key"} as LearnConfig;
   const request = {...args(), learn: prepareLearnIntent(keyed, args())};
-  const serialized = serializeFlChatBody(request);
-  expect(serialized).not.toContain("retained-key");
-  expect(serialized).not.toContain(config.learnApiKey);
+  expect(serializeFlChatBody(request)).not.toContain("retained-key");
 });
 
 // A 403 DEVELOPER_OPERATION_REFUSED on the turn, and the given answer from the session status call.
@@ -245,6 +243,20 @@ test("provider pins new Learn conversations and leaves existing legacy sessions 
     learnNewSessions: on});
   await changed.processTurn(fresh.parentUpdate, {text: "continue"});
   expect(chat.mock.calls[2][1].learn?.target.compositionHash).toBe(target.compositionHash);
+});
+
+test("what the provider reserves holds neither the current nor a retained key", async () => {
+  const reserved: object[] = [];
+  const persistence = {reserve: async <T extends object>(prepare: () => Promise<T>) => {
+    const value = await prepare(); reserved.push(value); return value;
+  }};
+  const retained = {...config, learnRetainedTargets: [
+    {baseUrl: "https://old.example.test", assignmentId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", apiKey: "retained-key"}]};
+  await provider(replying(), {config: retained, learnNewSessions: on}).processTurn({}, {text: "help"}, persistence);
+  expect(reserved).toHaveLength(1);
+  expect(JSON.stringify(reserved)).toContain(target.assignmentId);
+  expect(JSON.stringify(reserved)).not.toContain(config.learnApiKey);
+  expect(JSON.stringify(reserved)).not.toContain("retained-key");
 });
 
 test("provider forwards the safety level of a Learn turn into the turn result", async () => {

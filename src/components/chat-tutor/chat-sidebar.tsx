@@ -159,7 +159,6 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
     const highlight = chat.turns.find(t => t.id === turnId)?.highlights?.[index];
     return highlight && isHighlightAvailable(highlight) ? highlight : undefined;
   };
-  // Unpin when the pinned button's target is no longer available.
   useEffect(() => {
     if (!pinnedKey) return;
     const present = chat.turns.some(turn => turn.highlights?.some((h, i) =>
