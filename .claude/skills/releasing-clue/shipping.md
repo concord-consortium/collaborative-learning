@@ -102,8 +102,9 @@ swapping the key in for each run and back after it exits.
 **Write runs:** for every root, pass only the documents its dry run found to repair, plus those it
 skipped as recently edited. That's a fraction of what the dry run read: in 7.9.0, 211 of the
 portal root's 4,657. Afterward, dry run the repaired documents again by `--doc` to confirm nothing
-is left to repair. A script given no `--doc` checks the whole root, so a root with nothing to
-repair gets no write run and no confirming dry run; say so in the record. Before a run from a batch
+is left to repair. A script given no `--doc` checks the whole root, so a root whose dry run found
+nothing to repair and nothing skipped as recently edited gets no write run and no confirming dry
+run; say so in the record. Before a run from a batch
 file, check that the file has ids.
 
 **Skips:** a document skipped because it changed recently (still being edited) needs a second run
