@@ -182,7 +182,8 @@ npx --prefix scripts tsx scripts/release-deploy-report.ts --unlinked-prs <scratc
 
 Run it from a checkout of the commit being released (master before the cut, the release worktree
 after): which `shared/` files count as functions code comes from the current checkout. It gives
-the strictest timing per part (`before`, `with` or `after` the client), flags a part whose PRs
+the strictest timing per part (`before`, `with` or `after` the client, or `none` for a migration
+that needn't run), flags a part whose PRs
 disagree, and gives a "to ask" list of PR authors missing a usable callout. When a part is mixed,
 read each PR's reason before planning. Ask the authors **[approve]** for Slack or PR comments;
 never fill in a timing yourself.

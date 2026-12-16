@@ -18,9 +18,16 @@
 import { execFileSync } from "child_process";
 import fs from "fs";
 import {
-  cannotTouchFunctions, checkDeployTiming, deployablesTouched, deployTimingPasses, parseDeployTiming
+  cannotTouchFunctions, checkDeployTiming, Deployable, deployablesTouched, deployTimingPasses,
+  parseDeployTiming, Timing, timingAllowed
 } from "./lib/deploy-timing.js";
 import { listFunctionsSources } from "./lib/functions-sources.js";
+
+/** The timings a part can take, most usual first, for the example callout. */
+function timingChoices(deployable: Deployable) {
+  const usual: Timing[] = ["before", "with", "after", "none"];
+  return usual.filter(timing => timingAllowed(deployable, timing)).join("|");
+}
 
 const kDocsUrl =
   "https://github.com/concord-consortium/collaborative-learning/blob/master/docs/deploy.md#deploy-timing";
@@ -88,12 +95,14 @@ Add this to the PR description, with one entry per part and a reason for each:
 
 > [!IMPORTANT]
 > **Deploy timing**
-${touched.map(deployable => `> - **${deployable}: <before|with|after>** — <why>`).join("\n")}
+${touched.map(deployable => `> - **${deployable}: <${timingChoices(deployable)}>** — <why>`).join("\n")}
 
   before  (preferred) safe to deploy (or run, for migrations) any time from merge until the
           client release; the released client keeps working with it
   with    deploy or run just before or just after the client release
   after   needs the new client released first
+  none    migrations only: the change doesn't need the script run, e.g. it changes only what
+          the script reports
 Think about both directions: the new client against the currently deployed part, and the
 currently released client against the new part. See ${kDocsUrl}`);
   }

@@ -42,6 +42,9 @@ deployed or run, and why, in a callout like this:
   client keeps working with it.
 - **with**: deploy just before or just after the client release, but not long before it.
 - **after**: needs the new client released first.
+- **none**: migrations only. The change doesn't need the script run, for example because it
+  changes only what the script reports. Functions, rules and indexes always go out with their next
+  deploy, so they don't take it.
 
 For a migration script, the timing says when to run it. A script that repairs data the released
 client keeps producing is `after`: run before the release, it would miss whatever the released

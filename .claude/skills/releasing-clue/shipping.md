@@ -46,6 +46,8 @@ Release Production:
   release right after.
 - **`after`:** run it once Release Production has succeeded and `deployed-version.ts` shows
   production serving the tag, from the tag's checkout.
+- **`none`:** the PR changed the script without needing it run, for example only what it
+  reports. Nothing to run for it, unless another PR in the release gives the script a timing.
 
 The service-account keys are git-ignored, so they're only in the developer's main checkout. Run
 from there when `git diff <ref> -- scripts/` is empty, `<ref>` being the commit the timing names

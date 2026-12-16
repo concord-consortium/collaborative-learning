@@ -157,6 +157,14 @@ describe("parseDeployTiming", () => {
     expect(timing.entries).toEqual([{ deployable: "rules", timing: "before", rationale: "why" }]);
     expect(timing.invalid).toEqual(["a second Deploy timing callout: > **Deploy timing**"]);
   });
+  it("reads none for migrations and rejects it for the other parts", () => {
+    const body = "> [!IMPORTANT]\n> **Deploy timing**\n> - **migrations: none** — only the report changes\n" +
+      "> - **functions: none** — no behavior change";
+    expect(parseDeployTiming(body)).toMatchObject({
+      entries: [{ deployable: "migrations", timing: "none", rationale: "only the report changes" }],
+      invalid: ["> - **functions: none** — no behavior change"]
+    });
+  });
   it("records an entry with no rationale", () => {
     const body = "> [!IMPORTANT]\n> **Deploy timing**\n> - **rules: before**";
     expect(parseDeployTiming(body).entries).toEqual([{ deployable: "rules", timing: "before", rationale: "" }]);
@@ -264,6 +272,14 @@ describe("rollupDeployTiming", () => {
       { number: 8, author: "h", title: "eight", touched: ["functions"], timing: callout("**functions: before** — c") }
     ]);
     expect(rollup[0]).toMatchObject({ deployable: "functions", timing: "after", mixed: true });
+  });
+  it("settles on none only when every PR gives none", () => {
+    const none = (number: number) => ({ number, author: "j", title: `#${number}`, touched: ["migrations" as const],
+      timing: callout("**migrations: none** — only the report changes") });
+    expect(rollupDeployTiming([none(10), none(11)])[0]).toMatchObject({ timing: "none", mixed: false });
+    const withAfter = rollupDeployTiming([none(10), { number: 12, author: "k", title: "twelve",
+      touched: ["migrations"], timing: callout("**migrations: after** — repairs what the old client wrote") }]);
+    expect(withAfter[0]).toMatchObject({ timing: "after", mixed: true });
   });
   it("doesn't count a PR whose callout also has an unreadable entry", () => {
     const rollup = rollupDeployTiming([

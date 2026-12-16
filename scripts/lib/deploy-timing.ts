@@ -8,8 +8,18 @@
 export const kDeployables = ["functions", "rules", "indexes", "migrations"] as const;
 export type Deployable = typeof kDeployables[number];
 
-export const kTimings = ["before", "with", "after"] as const;
+/**
+ * From least to most strict. `none` means there is nothing to run: a change to a migration script
+ * that doesn't need the script run again, such as a change to what its report records. Only
+ * migrations take it; a change to the functions, rules or indexes ships with their next deploy.
+ */
+export const kTimings = ["none", "before", "with", "after"] as const;
 export type Timing = typeof kTimings[number];
+
+/** Whether a part can take a timing: `none` is for migrations only. */
+export function timingAllowed(deployable: Deployable, timing: Timing) {
+  return timing !== "none" || deployable === "migrations";
+}
 
 /** The Firebase functions codebases (firebase.json) and the tsconfig their deploy build uses. */
 export const kFunctionsCodebases = [
@@ -113,7 +123,7 @@ export function parseDeployTiming(body: string): IDeployTiming {
       if (entry) {
         const deployable = entry[1].trim().toLowerCase() as Deployable;
         const timing = entry[2].trim().toLowerCase() as Timing;
-        if (kDeployables.includes(deployable) && kTimings.includes(timing)) {
+        if (kDeployables.includes(deployable) && kTimings.includes(timing) && timingAllowed(deployable, timing)) {
           current = { deployable, timing, rationale: entry[3].trim() };
           result.entries.push(current);
         } else {

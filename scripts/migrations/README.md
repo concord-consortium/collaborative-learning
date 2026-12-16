@@ -2,8 +2,8 @@
 
 Scripts that change data in Firestore or the Realtime Database go in this folder. They are run by
 hand around a release, so a PR that adds or changes one needs a Deploy timing entry saying whether
-to run it before, with or after the client release, and the `Deploy Timing` check enforces that.
-See "Deploy timing" in [docs/deploy.md](../../docs/deploy.md).
+to run it before, with or after the client release, or that it needn't run (`none`), and the
+`Deploy Timing` check enforces that. See "Deploy timing" in [docs/deploy.md](../../docs/deploy.md).
 
 Scripts that only read or report stay in `scripts/`, and so do older scripts that change data, such
 as `backfill-group-document-axes.ts` and those in `metadata-repair/`.
