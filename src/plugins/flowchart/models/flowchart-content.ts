@@ -241,7 +241,7 @@ export const FlowchartContentModel = TileContentModel
       const wires = Array.from(self.wires.values())
         .filter(wire => ids.includes(wire.id) || nodes.includes(wire.fromNode) || nodes.includes(wire.toNode))
         .map(wire => wire.id);
-      // Each ignores the other's ids.
+      // deleteWires deletes only the wire ids, and deleteNodes only the shape ids.
       self.deleteWires(ids);
       self.deleteNodes(ids);
       logFlowchartEvent(self, "deleteSelection", { nodes, wires });

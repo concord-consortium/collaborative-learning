@@ -388,7 +388,7 @@ describe("FlowchartContent", () => {
       expect(mockLog).toHaveBeenCalledWith(content, "addNode", { id: node.id, shape: "diamond", x: 5, y: 6 });
     });
 
-    it("logs the position a shape added without one is given", () => {
+    it("logs the default position of a shape added without one", () => {
       const content = FlowchartContentModel.create();
       mockLog.mockClear();
       const node = content.addNode("rectangle");
