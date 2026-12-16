@@ -80,9 +80,6 @@ test.each([
     m.in_reply_to.revision = "different";
   },
   (m: ReturnType<typeof model>) => {
-    m.directives[0].target.node_id = "unknown";
-  },
-  (m: ReturnType<typeof model>) => {
     m.directives[0].op = "construct";
   },
   (m: ReturnType<typeof model>) => {
@@ -100,10 +97,21 @@ test("incomplete native stream cannot produce a reply/highlight commit", async (
   await expect(flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(model(), false))))
     .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
 });
-test("empty directives are valid; missing declared capability is not", () => {
+test("empty directives are valid; without the declared capability the reply keeps no highlights", () => {
   expect(parseNativeCluePacket(JSON.stringify({...model(), directives: []}), context).highlights).toEqual([]);
   const disabled = structuredClone(context); disabled.envelope.client_capabilities.directive_tiers = [];
-  expect(() => parseNativeCluePacket(JSON.stringify(model()), disabled)).toThrow();
+  expect(parseNativeCluePacket(JSON.stringify(model()), disabled))
+    .toEqual({text: model().learner_message.text, highlights: []});
+});
+test.each([
+  {tile_id: "tile", node_id: "unknown"}, {tile_id: "missing", node_id: "node"},
+])("a highlight the sent snapshot cannot back (%j) is dropped and the reply kept", async (unbacked) => {
+  const m = model();
+  m.directives.unshift({directive_id: "h0", op: "highlight", target: unbacked, label: "Elsewhere"});
+  const r = await flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(m)));
+  expect(r.conversation).toBe(model().learner_message.text);
+  expect(r.nativeHighlights).toEqual([
+    {tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}]);
 });
 test("closeout uses null current-turn binding and preserves the stable end operation", async () => {
   const closing = {...args, prompt: "/end"}; const intent = prepareLearnIntent(target, closing);

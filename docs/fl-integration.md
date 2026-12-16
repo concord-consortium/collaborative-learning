@@ -134,7 +134,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   stores `unknown`. A message without the field came from the legacy tutor or OpenAI, which report
   no level; it does not mean `clear`. The chat panel does not show the level.
 - **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
-  the document it was asked about. The sidebar shows a button only while that document is the
+  the document it was asked about. A highlight whose tile or node the sent snapshot does not hold
+  is dropped and the reply kept. The sidebar shows a button only while that document is the
   conversation's and the highlighted Dataflow node still exists.
 
 ## Setting up the Learn tutor in a project

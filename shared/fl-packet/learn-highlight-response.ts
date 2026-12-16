@@ -41,12 +41,14 @@ export function parseNativeCluePacket(source: string, sent: ContextPacket | null
         !text(directive.label, 300) || !record(directive.target, ["tile_id", "node_id"]) ||
         !text(directive.target.tile_id, 256) || !text(directive.target.node_id, 256)) return refuse();
     ids.add(directive.directive_id);
-    if (!sent?.envelope.client_capabilities?.directive_tiers.includes("observe")) refuse();
+    // A pointer the sent snapshot cannot back is dropped, not the reply: a refused packet would
+    // fail the same way on every replay of the saved request and leave the student stuck.
+    if (!sent?.envelope.client_capabilities?.directive_tiers.includes("observe")) continue;
     const target = directive.target as {tile_id: string; node_id: string};
     const tiles = workspace?.tiles.filter(tile => tile.tile_id === target.tile_id && tile.type === "Dataflow");
-    if (tiles?.length !== 1) return refuse();
+    if (tiles?.length !== 1) continue;
     const nodes = (tiles[0].content as {nodes?: {id?: string}[]}).nodes;
-    if (!Array.isArray(nodes) || nodes.filter(node => node?.id === target.node_id).length !== 1) refuse();
+    if (!Array.isArray(nodes) || nodes.filter(node => node?.id === target.node_id).length !== 1) continue;
     highlights.push({tileId: target.tile_id, objectId: target.node_id, label: directive.label,
       documentId: workspace!.document_id, basisRevision: workspace!.revision});
   }
