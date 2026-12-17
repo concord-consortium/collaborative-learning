@@ -26,7 +26,7 @@ export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfi
 }
 
 // A malformed secret must not stop legacy turns or turns on the default target, so it reads as no
-// retained targets; a turn that needs one then fails for want of a credential.
+// retained targets; a turn that needs one then waits on Retry for want of a credential.
 export function retainedLearnTargets(raw: string): NonNullable<FlClientConfig["learnRetainedTargets"]> {
   try {
     return readRetainedLearnTargets(raw || "[]");

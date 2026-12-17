@@ -1,3 +1,4 @@
+import {ReadableStream} from "node:stream/web";
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
 import {readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
@@ -16,7 +17,7 @@ const context = {schema_version: "clue.context_packet.v2", envelope: {trace: {re
 const args = (): FlChatArgs => ({userId: "clue:authed/portal/users/42", prompt: "Where is the bulb?", context});
 const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 const learnerText = "You found it. Use the device dropdown.";
-// The native response packet, split across two display parts. A closeout replies to no turn.
+// The Learn response packet, split across two display parts. A closeout replies to no turn.
 function packet(closing: boolean) {
   return JSON.stringify({schema_version: "clue.response_packet.v3", learner_message: {text: learnerText},
     directives: [], in_reply_to: closing ? null : {client_request_id: "trace-t1", document_id: null, revision: null}});
@@ -97,7 +98,7 @@ test("continuation sends current context without replacing the fixed opening ass
   expect(body.quest).toEqual({operation: "turn"});
 });
 
-test("closeout requires native end confirmation and cannot open a session", async () => {
+test("closeout requires Learn's end confirmation and cannot open a session", async () => {
   const noSession = reserved({...args(), prompt: "/end"});
   const unsent = transport();
   await expect(flChat({...config, fetchImpl: unsent as typeof fetch}, noSession))
@@ -180,7 +181,7 @@ test.each([
     .rejects.toMatchObject({state: "failed", code, httpStatus: status});
 });
 
-test("any other 403 or 429 keeps the existing rule", async () => {
+test("any other 403 or 429 is retryable under its HTTP status code", async () => {
   await expect(flChat({...config, fetchImpl: refusal(429, "DEVELOPER_CAPACITY_LIMIT") as typeof fetch}, continuing()))
     .rejects.toMatchObject({state: "retryable", code: "FL_LEARN_HTTP_429", httpStatus: 429});
   const unreadable = jest.fn(async () => new Response("not json", {status: 403}));
@@ -363,4 +364,133 @@ test("a malformed retained-credentials secret reads as no retained targets", asy
   expect(legacy.mock.calls[0][1].learn).toBeUndefined();
   const result = await provider(learn, {config: keyedConfig, learnNewSessions: on}).processTurn({}, {text: "help"});
   expect(result.parentUpdate).toMatchObject({flProtocol: "learn-v1"});
+});
+
+describe("confirming a new Learn session", () => {
+  const savedSession = {schema: "fl.quest.session.v1", session_id: "learn-session", status: "prepared",
+    content_release: target.mode};
+  const answeringSetup = (body: string, type = "application/json") =>
+    jest.fn(async (url: string) => url.endsWith("/quest/sessions") ?
+      new Response(body, {headers: {"content-type": type}}) :
+      new Response(stream(), {headers: {"content-type": "text/event-stream"}}));
+  const setup = (change: object) => JSON.stringify({...savedSession, ...change});
+
+  test.each([
+    ["a reply that is not JSON", answeringSetup("not json")],
+    ["a reply that is not served as JSON", answeringSetup(setup({}), "text/plain")],
+    ["a reply that is JSON null", answeringSetup("null")],
+    ["a numeric session id", answeringSetup(setup({session_id: 123}))],
+    ["another schema", answeringSetup(setup({schema: "fl.quest.session.v2"}))],
+    ["no session id", answeringSetup(setup({session_id: undefined}))],
+    ["a session id with characters Learn never issues", answeringSetup(setup({session_id: "learn/session"}))],
+    ["a session id over 128 characters", answeringSetup(setup({session_id: "s".repeat(129)}))],
+    ["another content release", answeringSetup(setup({content_release: "clue-learn-other-20261201"}))],
+    ["a status other than prepared, active or closed", answeringSetup(setup({status: "expired"}))],
+  ])("%s leaves the setup unconfirmed and sends no turn", async (_name, fetcher) => {
+    await expect(flChat({...config, fetchImpl: fetcher as typeof fetch}, reserved()))
+      .rejects.toMatchObject({state: "unknown", code: "FL_LEARN_SETUP_UNCONFIRMED"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["active", "closed"])("a setup reply with status %s is confirmed and the turn goes to its session",
+    async (status) => {
+      const fetcher = answeringSetup(setup({status}));
+      expect((await flChat({...config, fetchImpl: fetcher as typeof fetch}, reserved())).sessionId)
+        .toBe("learn-session");
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    });
+});
+
+test.each([
+  ["opening a session", args()],
+  ["continuing one", {...args(), sessionId: "learn-session"}],
+])("a request that fails before Learn answers while %s is unconfirmed", async (_name, value) => {
+  const fetcher = jest.fn(async () => {
+    throw new TypeError("fetch failed");
+  });
+  await expect(flChat({...config, fetchImpl: fetcher as typeof fetch}, reserved(value)))
+    .rejects.toMatchObject({state: "unknown", code: "FL_LEARN_TRANSPORT_UNCONFIRMED"});
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ["breaks off partway", () => new ReadableStream<Uint8Array>({start(controller) {
+    controller.enqueue(new TextEncoder().encode(stream().slice(0, 40)));
+    controller.error(new Error("connection reset"));
+  }})],
+  ["is not valid UTF-8", () => new Uint8Array([0x64, 0x61, 0x74, 0x61, 0x3a, 0xff, 0xfe])],
+  ["runs past 8 MiB", () => "x".repeat(8 * 1024 * 1024 + 1)],
+])("a reply body that %s is unconfirmed", async (_name, body) => {
+  const fetcher = jest.fn(async () =>
+    new Response(body() as ConstructorParameters<typeof Response>[0],
+      {headers: {"content-type": "text/event-stream"}}));
+  await expect(flChat({...config, fetchImpl: fetcher as typeof fetch}, continuing()))
+    .rejects.toMatchObject({state: "unknown", code: "FL_LEARN_STREAM_UNCONFIRMED"});
+});
+
+describe("preparing a Learn request", () => {
+  test.each([
+    ["a base URL that is not https", {baseUrl: "http://learn.example.test"}],
+    ["a base URL with a path", {baseUrl: "https://learn.example.test/v1"}],
+    ["a base URL with a trailing slash", {baseUrl: "https://learn.example.test/"}],
+    ["an assignment id that is not a UUID", {assignmentId: "assignment-1"}],
+  ])("refuses a target with %s", (_name, change) => {
+    expect(() => prepareLearnIntent({...target, ...change}, args())).toThrow("Invalid Learn target");
+  });
+
+  test("refuses a turn with no request id to derive its idempotency keys from", () => {
+    const anonymous = {...context, envelope: {trace: {}}} as unknown as ContextPacket;
+    expect(() => prepareLearnIntent(target, {...args(), context: anonymous})).toThrow("Missing durable turn identity");
+  });
+
+  test.each([
+    ["characters Learn never issues", "learn/session"], ["over 128 characters", "s".repeat(129)],
+  ])("refuses a session id with %s", (_name, sessionId) => {
+    expect(() => prepareLearnIntent(target, {...args(), sessionId})).toThrow("Invalid Learn session");
+  });
+});
+
+describe("dispatching a saved Learn request", () => {
+  const savedFor = async (parent: object, overrides: Partial<FlProviderArgs> = {}) => {
+    const persistence = capturing();
+    await provider(replying(), overrides).processTurn(parent, {text: "help"}, persistence);
+    expect(persistence.reserved).toHaveLength(1);
+    return persistence.reserved[0] as {version: number; endpoint: string; solutionId: string;
+      request: FlChatArgs};
+  };
+  const replaying = (saved: object) => ({reserve: async <T extends object>() => saved as T});
+
+  test("refuses a Learn conversation whose pinned target is missing, before reserving anything", async () => {
+    const chat = replying(); const persistence = capturing();
+    await expect(provider(chat, {learnNewSessions: on})
+      .processTurn({flProtocol: "learn-v1", flSessionId: "learn-session"}, {text: "help"}, persistence))
+      .rejects.toThrow("Learn session pin missing");
+    expect(persistence.reserved).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["a saved format it does not know", {learnNewSessions: off}, {version: 2}],
+    ["a legacy request saved for another endpoint", {learnNewSessions: off}, {endpoint: "https://other.example.test"}],
+    ["a legacy request saved for another solution", {learnNewSessions: off}, {solutionId: "othersolution"}],
+    ["a Learn request saved for another student", {learnNewSessions: on},
+      {request: {userId: "clue:authed/portal/users/43"}}],
+  ])("blocks %s instead of sending it", async (_name, overrides, change) => {
+    const saved = await savedFor({}, overrides);
+    const changed = {...saved, ...change, request: {...saved.request, ...(change as {request?: object}).request}};
+    const chat = replying();
+    await expect(provider(chat, overrides).processTurn({}, {text: "help"}, replaying(changed)))
+      .rejects.toMatchObject({state: "blocked", code: "FL_RESERVED_TARGET_CHANGED"});
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  test("refuses to send a conversation pinned to Learn a saved request that is not a Learn one", async () => {
+    const legacy = await savedFor({}, {learnNewSessions: off});
+    expect(legacy.request.learn).toBeUndefined();
+    const chat = replying();
+    await expect(provider(chat, {learnNewSessions: off}).processTurn(
+      {flProtocol: "learn-v1", flLearnTarget: target, flSessionId: "learn-session"}, {text: "help"},
+      replaying(legacy))).rejects.toThrow("Learn pending request target changed");
+    expect(chat).not.toHaveBeenCalled();
+  });
 });

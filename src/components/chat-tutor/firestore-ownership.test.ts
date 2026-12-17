@@ -121,7 +121,7 @@ describe("documentId", () => {
     await f.transport.sendUserMessage("First");
     expect(f.transport.documentId).toBe(canonical);
   });
-  it("is the legacy id once an owner-matched legacy parent is found", async () => {
+  it("is the pre-ownership id once an owner-matched parent is found under it", async () => {
     const f = setup({network_doc: owner});
     await f.transport.sendUserMessage("Continue");
     expect(f.transport.documentId).toBe("network_doc");

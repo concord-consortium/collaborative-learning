@@ -50,7 +50,7 @@ describe("the per-project deploy env files", () => {
     expect(readEnvFile(name).AI_PROMPT_TEXT_LOGGING).toBe("off");
   });
 
-  it.each([...projectFiles, ".env.example"])("%s names the Learn release the client is pinned to", (name) => {
+  it.each([...projectFiles, ".env.example"])("%s names the release the Functions Learn client accepts", (name) => {
     const env = readEnvFile(name);
     expect([env.FL_LEARN_MODE, env.FL_LEARN_COMPOSITION_HASH])
       .toEqual([auditRelease.mode, auditRelease.compositionHash]);

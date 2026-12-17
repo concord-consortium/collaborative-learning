@@ -63,7 +63,7 @@ afterAll(async () => {
 });
 
 describe("processAndDrain", () => {
-  it("stores native highlight bindings with the reply and does not duplicate them on trigger replay", async () => {
+  it("stores Learn highlight bindings with the reply and does not duplicate them on trigger replay", async () => {
     await queueUserMessage("Where is the block?");
     const highlights = [{tileId: "tile", objectId: "node", label: "Number",
       documentId: "document", basisRevision: "r1"}];

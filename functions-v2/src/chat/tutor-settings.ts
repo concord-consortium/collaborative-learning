@@ -1,8 +1,6 @@
 import {Firestore} from "firebase-admin/firestore";
 
-// Read on every new conversation rather than from a param, so it flips in the Firestore console with
-// no deploy. The default-deny rule keeps clients out of it. Only `true` turns Learn on: a missing
-// field or document, any other value, or a failed read leaves new conversations on the legacy tutor.
+// The `learnNewSessions` switch; its semantics are under "Runtime settings" in functions-v2/README.md.
 export const chatTutorSettingsPath = "settings/chatTutor";
 
 export async function learnNewSessionsEnabled(firestore: Firestore): Promise<boolean> {

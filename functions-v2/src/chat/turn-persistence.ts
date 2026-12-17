@@ -29,9 +29,8 @@ export function readReservedSnapshot<T extends object>(data: DocumentData, sourc
   return JSON.parse(data.snapshotJson) as T;
 }
 
-// Runs inside the reservation's transaction with the request about to be sent. It adds its own writes
-// to that transaction and returns the receipt stored on the reservation, so a saved request never
-// exists without the receipt that lets a recovery find it.
+// Runs inside the transaction that saves the request, adding its own writes and returning the receipt
+// stored with it (see "Durable FL requests" in docs/fl-integration.md).
 export type ReservationReceipt = (tx: Transaction, snapshot: object) => object | undefined;
 
 // A top-level private collection is deliberate: qa/dev roots allow client writes to arbitrary

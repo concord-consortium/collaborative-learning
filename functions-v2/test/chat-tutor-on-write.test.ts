@@ -9,7 +9,7 @@ import * as admin from "firebase-admin";
 import {clearFirestoreData} from "firebase-functions-test/lib/providers/firestore";
 import {ownedConversationId} from "../../shared/chat-ownership";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
-import {LEARN_NETWORK_BUDGET_MS} from "../src/chat/fl-learn-client";
+import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
 import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
 import {STALE_LOCK_MS} from "../src/chat/drain";
@@ -122,7 +122,7 @@ it("measures the Learn budget from when the trigger fired, so a late turn is not
   const path = `${parentPath}/messages/m1`;
   await db().doc(path).set(userMessage());
   // The trigger reads the clock first, so this is when it fired: 116 s of the 120 s budget are gone.
-  jest.spyOn(Date, "now").mockReturnValueOnce(Date.now() - (LEARN_NETWORK_BUDGET_MS - 4000));
+  jest.spyOn(Date, "now").mockReturnValueOnce(Date.now() - (kLearnNetworkBudgetMs - 4000));
   await expect(wrapped(fft.makeChange(snapshot(path, {}), snapshot(path, userMessage())),
     {params: {root: "authed", rootId: "test", conversationId, messageId: "m1"}})).rejects.toThrow();
   expect(learnCalls).toHaveLength(0);
@@ -169,7 +169,7 @@ it("rejects a queued message from another owner instead of handing it off, then 
 it("declares the Learn secrets, outlasts the Learn network budget and is outlasted by the stale lock", () => {
   expect(registered.secretEnvironmentVariables.map((secret) => secret.key))
     .toEqual(expect.arrayContaining(["FL_LEARN_API_KEY", "FL_LEARN_RETAINED_CREDENTIALS"]));
-  expect(registered.timeoutSeconds * 1000).toBeGreaterThan(LEARN_NETWORK_BUDGET_MS);
+  expect(registered.timeoutSeconds * 1000).toBeGreaterThan(kLearnNetworkBudgetMs);
   expect(STALE_LOCK_MS).toBeGreaterThan(registered.timeoutSeconds * 1000);
 });
 

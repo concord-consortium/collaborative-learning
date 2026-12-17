@@ -20,7 +20,7 @@ export interface TurnResult {
   // the client reads the same as an empty one. The shape is shared/ rather than a backend's own
   // type because it is a wire contract the client reads back off the message.
   highlights?: TutorHighlight[];
-  // The turn's final safety level, from a backend that reports one. Omitted otherwise; absent is not "clear".
+  // The turn's final safety level, from a backend that reports one (see shared/chat-tutor-safety.ts).
   safetyLevel?: SafetyLevel;
   // Parent-doc fields this turn earned (conversation/session ids, install flags, seq). The
   // drain commits them in the same batch as the cursor, so they land atomically or not at all.

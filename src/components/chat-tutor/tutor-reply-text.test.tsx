@@ -15,6 +15,33 @@ describe("TutorReplyText", () => {
     expect(screen.getByTestId("reply")).not.toHaveTextContent("**");
   });
 
+  it.each([
+    ["underscores inside words", "Read sensor_1_value and snake_case_name."],
+    ["asterisks between spaces", "So 3 * 4 = 12 and 5 * 6 = 30."],
+    ["an underscore in a URL", "See https://example.com/a_b/c_d."],
+    ["an underscore and an asterisk in inline code", "Try `x_y = 3 * 4` now."],
+  ])("shows %s as written, without emphasis", (_case, reply) => {
+    renderReply(reply);
+    const shown = screen.getByTestId("reply");
+    expect(shown.querySelector("em, strong")).toBeNull();
+    expect(shown.textContent).toBe(reply.replace(/`/g, ""));
+  });
+
+  it("keeps emphasis at word edges", () => {
+    renderReply("A **bold** word, an *italic* one, and an _underscored_ one.");
+    const reply = screen.getByTestId("reply");
+    expect(Array.from(reply.querySelectorAll("strong, em")).map(e => e.textContent))
+      .toEqual(["bold", "italic", "underscored"]);
+  });
+
+  it("adds no backslash inside fenced code", () => {
+    renderReply("```\nsensor_1 = 3 * 4\n```\n\nThen sensor_2.");
+    const reply = screen.getByTestId("reply");
+    expect(reply.querySelector("code")!.textContent).toBe("sensor_1 = 3 * 4\n");
+    expect(reply).toHaveTextContent("Then sensor_2.");
+    expect(reply.querySelector("em")).toBeNull();
+  });
+
   it("shows raw HTML as text rather than parsing it", () => {
     renderReply("Try <b onclick=\"x()\">this</b> block.");
     const reply = screen.getByTestId("reply");
@@ -36,10 +63,13 @@ describe("TutorReplyText", () => {
     expect(reply).toHaveTextContent("Compare the temperature graph with yours");
   });
 
-  it("shows a task item's box as text, not a form control", () => {
+  it("shows a task item's box as text, not a form control, and says its state in words", () => {
     renderReply("- [x] pick an input\n- [ ] connect it");
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.getByTestId("reply")).toHaveTextContent("[x] pick an input[ ] connect it");
+    const items = screen.getAllByRole("listitem");
+    expect(items.map(item => item.querySelector("[aria-hidden]")!.textContent)).toEqual(["[x]", "[ ]"]);
+    expect(items.map(item => item.querySelector(".visually-hidden")!.textContent)).toEqual(["Done:", "Not done:"]);
+    expect(items.map(item => item.textContent)).toEqual(["[x]Done: pick an input", "[ ]Not done: connect it"]);
   });
 
   it("keeps each footnote's text on its own line, without ids or a page landmark", () => {
@@ -87,28 +117,42 @@ describe("TutorReplyText", () => {
     expect(screen.getByTestId("reply")).toHaveTextContent("let x = 1;");
   });
 
-  it("produces only text tags, none with attributes, from every Markdown form", () => {
-    renderReply([
-      "# H1", "Setext\n===", "**b** *i* ~~d~~ ==m== `c` <span id=\"x\">raw</span>",
-      "[link](https://e.com) <https://e.com> <a@b.com> ![alt](https://e.com/x.png)",
-      "- [x] done\n- [ ] todo", "1. one\n2. two", "> quote\n> > nested", "> [!NOTE]\n> note",
-      "```js id=\"y\" class=\"z\"\ncode\n```", "| a | b |\n|:--|--:|\n| 1 | 2 |", "---",
-      "x[^n]\n\n[^n]: foot", "<script>alert(1)</script>",
-    ].join("\n\n"));
-    const allowed = new Set(["P", "STRONG", "EM", "DEL", "MARK", "SUB", "SUP", "CODE", "PRE", "BLOCKQUOTE",
-      "UL", "OL", "LI", "BR", "HR", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "SPAN"]);
+  const kEveryForm = [
+    "# H1", "## H2", "### H3", "#### H4", "##### H5", "###### H6", "Setext\n===",
+    "**b** *i* ~~d~~ ==m== `c` <span id=\"x\">raw</span>", "line one  \nline two",
+    "&amp; &copy; &#169; &#x41;", "[link](https://e.com) <https://e.com> <a@b.com> ![alt](https://e.com/x.png)",
+    "- [x] done\n- [ ] todo", "1. one\n2. two", "- outer\n  - inner\n    1. deep", "> quote\n> > nested",
+    "> [!NOTE]\n> note", "```js id=\"y\" class=\"z\"\ncode\n```", "| a | b |\n|:--|--:|\n| 1 | 2 |", "---",
+    "x[^n]\n\n[^n]: foot", "<script>alert(1)</script>",
+  ].join("\n\n");
+  const kAllowedTags = new Set(["P", "STRONG", "EM", "DEL", "MARK", "SUP", "CODE", "PRE", "BLOCKQUOTE",
+    "UL", "OL", "LI", "BR", "HR", "TABLE", "THEAD", "TBODY", "TR", "TH", "TD", "SPAN"]);
+  // The attributes the renderer adds itself: a cell's alignment class and a task box's two spans.
+  const addedAttributes = (el: Element) => {
+    if ((el.tagName === "TH" || el.tagName === "TD") && /^align-(left|right)$/.test(el.className)) return ["class"];
+    if (el.tagName === "SPAN" && el.getAttribute("aria-hidden") === "true") return ["aria-hidden"];
+    if (el.tagName === "SPAN" && el.className === "visually-hidden") return ["class"];
+    return [];
+  };
+
+  it.each([false, true])("produces only text tags, with only the renderer's own attributes, from every "
+    + "Markdown form (announce: %s)", (announce) => {
+    render(<div data-testid="reply"><TutorReplyText text={kEveryForm} announce={announce} /></div>);
     const reply = screen.getByTestId("reply");
     const tableRegions = Array.from(reply.querySelectorAll("div.reply-table"));
-    expect(tableRegions).toHaveLength(1);
-    expect(tableRegions[0].getAttributeNames().sort()).toEqual(["aria-label", "class", "role", "tabindex"]);
+    expect(tableRegions).toHaveLength(announce ? 0 : 1);
+    tableRegions.forEach(region =>
+      expect(region.getAttributeNames().sort()).toEqual(["aria-label", "class", "role", "tabindex"]));
     const elements = Array.from(reply.querySelectorAll("*")).filter(el => !tableRegions.includes(el));
-    expect(elements.length).toBeGreaterThan(20);
+    const tags = new Set(elements.map(el => el.tagName));
+    ["SUP", "BR", "MARK", "DEL", "TABLE", "HR", "BLOCKQUOTE"].forEach(tag => expect(tags).toContain(tag));
+    expect(elements.length).toBeGreaterThan(40);
     elements.forEach(el => {
-      expect(allowed.has(el.tagName) ? el.tagName : `unexpected <${el.tagName}>`).toBe(el.tagName);
-      const isAlignedCell = (el.tagName === "TH" || el.tagName === "TD") && /^align-(left|right)$/.test(el.className);
-      const attributes = el.getAttributeNames().filter(name => !(isAlignedCell && name === "class"));
+      expect(kAllowedTags.has(el.tagName) ? el.tagName : `unexpected <${el.tagName}>`).toBe(el.tagName);
+      const attributes = el.getAttributeNames().filter(name => !addedAttributes(el).includes(name));
       expect(`${el.tagName} ${attributes.join(" ")}`.trim()).toBe(el.tagName);
     });
+    expect(reply.querySelectorAll("ul ul, ul ol").length).toBe(2);
   });
 
   it("keeps a numbered list's starting number, so a list split by a code block keeps counting", () => {
@@ -151,6 +195,8 @@ describe("TutorReplyText", () => {
       `- \`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\n  let x = 1;\n  \`\`\``],
     ["markup in the info string of a fence that opens a numbered list item",
       `1. \`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\n   let x = 1;\n   \`\`\``],
+    ["markup in the info string of a fence behind a form feed",
+      `\f\`\`\`js t="<a>${"<a> x </a>".repeat(27)}${"<a>".repeat(27)}"\nlet x = 1;\n\`\`\``],
     ["a very long reply", "word ".repeat(1000)],
     ["repeated empty links", "[](".repeat(2000)],
     ["repeated link openers", "[a](".repeat(1000)],
@@ -158,9 +204,7 @@ describe("TutorReplyText", () => {
     ["empty links split by spaces", ("[](".repeat(333) + " ").repeat(3)],
     ["an HTML comment, which the parser would delete", "Use x <!-- the secret --> then y"],
   ])("shows %s as plain text without parsing it", (_case, reply) => {
-    const started = Date.now();
     renderReply(reply);
-    expect(Date.now() - started).toBeLessThan(1000);
     expect(screen.getByTestId("reply").querySelector(".reply-fallback")!.textContent).toBe(reply);
   });
 

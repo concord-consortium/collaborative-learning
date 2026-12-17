@@ -16,11 +16,14 @@ export interface FlClientConfig {
   baseUrl: string;
   apiKey: string;
   solutionId: string;
-  /** Opt-in target for new conversations; existing legacy sessions retain their backend. */
+  /**
+   * The current Learn target: where new conversations open while the switch is on, and, with learnApiKey,
+   * the credential for pinned conversations on the same target. Legacy sessions never use it.
+   */
   learn?: LearnConfig;
   learnApiKey?: string;
   learnRetainedTargets?: {baseUrl: string; assignmentId: string; apiKey: string}[];
-  /** Per-invocation transport budget, never part of the reserved request or replay identity. */
+  /** Absolute time (epoch ms) the Learn transport must finish by; never part of the saved request or its replay. */
   deadlineAt?: number;
   /** Injected for tests; defaults to the runtime's own fetch. */
   fetchImpl?: typeof fetch;
@@ -35,7 +38,7 @@ export interface FlChatArgs {
   sessionId?: string;
   /** Exact body durably reserved by the provider before dispatch. Never includes credentials. */
   serializedBody?: string;
-  /** Reserved native request templates, replayed unchanged. */
+  /** The saved Learn request templates; a turn after setup adds the session id setup returned. */
   learn?: LearnIntent;
 }
 

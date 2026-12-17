@@ -134,18 +134,14 @@ path reads:
 | Learn | `.secret.local` | `FL_LEARN_API_KEY`, `FL_LEARN_RETAINED_CREDENTIALS` (`[]` when no earlier target has pinned conversations or saved requests) |
 | Learn | `.env.local` (emulator), the per-project files (deployed) | `FL_LEARN_BASE_URL`, `FL_LEARN_ASSIGNMENT_ID`, `FL_LEARN_MODE`, `FL_LEARN_COMPOSITION_HASH` |
 
-A conversation that already has a legacy session stays on the legacy tutor, and new conversations
-fall back to it whenever the switch is off or unreadable, so its settings stay in place. Both tutors
-build their context from the same packet, so the catalog and protection params stay in place for
-good. See `.env.example` for what each one means and a working set of values. An FL turn with
+See `.env.example` for what each one means and a working set of values. Which of them must stay in
+place, and what blanking `FL_LEARN_ASSIGNMENT_ID` does to conversations already on Learn, is under
+"Deploying" in [docs/fl-integration.md](../docs/fl-integration.md#deploying). An FL turn with
 `FL_CATALOG_COMMIT` or the protection params unset fails the turn rather than sending an unprotected
 packet (`buildEnvelope` refuses an empty answer-protection policy), so the failure is loud rather
-than silent. With `FL_LEARN_ASSIGNMENT_ID` blank, new conversations stay on the legacy tutor, and
-conversations already pinned to a Learn target, or with an unanswered request saved for one, cannot
-continue unless that target's key is in `FL_LEARN_RETAINED_CREDENTIALS`; use `learnNewSessions` to
-stop new Learn conversations instead. An OpenAI conversation is unaffected either way: the backends
-are built as factories, so only the one a conversation is routed to is constructed, and a missing FL
-key cannot break an OpenAI turn.
+than silent. An OpenAI conversation is unaffected by any of them: the backends are built as
+factories, so only the one a conversation is routed to is constructed, and a missing FL key cannot
+break an OpenAI turn.
 
 Every secret the tutor reads is declared in the trigger's `runWith({secrets: [...]})`, so each must
 exist in a project before a deploy to it, or the deploy fails.
@@ -255,8 +251,8 @@ The rules:
   leaves a param out, the Firebase CLI asks for a value during the deploy, even when the param has
   a default; a non-interactive deploy fails instead. The CLI then writes the answer into the
   project file. Pressing Enter accepts the default, which for the `FL_*` params is `""`: it breaks
-  ForeverLearning turns, or for `FL_LEARN_ASSIGNMENT_ID` silently stops new Learn conversations and
-  strands pinned conversations, and unanswered first questions, that have no retained key.
+  ForeverLearning turns, or for `FL_LEARN_ASSIGNMENT_ID` blanks the Learn target, with the effects
+  "Deploying" in [docs/fl-integration.md](../docs/fl-integration.md#deploying) describes.
 - To change a deployed value, edit the project file, commit it, and deploy from that commit.
 - Secrets never go in these files. They use `defineSecret` and Secret Manager (`.secret.local` for
   the emulator).

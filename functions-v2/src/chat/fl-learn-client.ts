@@ -1,9 +1,9 @@
 import {createHash} from "node:crypto";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
 import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
-import {assertSupportedLearnRelease, parseNativeCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
+import {assertSupportedLearnRelease, parseLearnCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
-import {kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
+import {kLearnNetworkBudgetMs, kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
 
@@ -19,7 +19,6 @@ export interface LearnIntent {
   setup?: {body: string; key: string};
   turn: {path: string; body: string; key: string};
 }
-export const LEARN_NETWORK_BUDGET_MS = 120000;
 // Learn refusals: a decision about the message or the student, not an outage. The saved request
 // is never replayed for these. The message ends as "failed" and the student continues.
 // REQUEST_FAILED is final too: Learn failed the request without a charge and answers this to every replay.
@@ -84,17 +83,17 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
   if (args.prompt.trim() === "/end" && !args.sessionId) {
     throw new FlDeliveryError("failed", "FL_NO_CONFIRMED_SESSION_TO_CLOSE");
   }
-  const remaining = Math.min(LEARN_NETWORK_BUDGET_MS,
-    (deadlineAt ?? Date.now() + LEARN_NETWORK_BUDGET_MS) - Date.now());
+  const remaining = Math.min(kLearnNetworkBudgetMs,
+    (deadlineAt ?? Date.now() + kLearnNetworkBudgetMs) - Date.now());
   if (remaining < 5000) throw new FlDeliveryError("retryable", "FL_INVOCATION_BUDGET_EXHAUSTED");
   // One aggregate deadline covers setup, generation and their response bodies.
   const signal = AbortSignal.timeout(remaining);
   const identity = {"Authorization": `Bearer ${apiKey}`, "X-Assignment-Id": intent.target.assignmentId,
     "X-User-Id": args.userId, "FL-API-Version": "2026-12-01"};
   let sessionId = args.sessionId;
-  // Learn keeps one session open for each student: a question in another document or problem closes
-  // this one. A closed session, an unknown one and another student's all answer the same 403, so only
-  // the session's own status decides. Anything but a clear "closed" leaves the refusal as it is.
+  // A refused turn may mean another document closed this session (Learn's one open session per student).
+  // A closed session, an unknown one and another student's all answer the same 403, so only the
+  // session's own status decides. Anything but a clear "closed" leaves the refusal as it is.
   const sessionClosed = async (id: string) => {
     try {
       const url = `${intent.target.baseUrl}/v1/session/status?session_id=${encodeURIComponent(id)}`;
@@ -179,8 +178,9 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     } catch {
       throw new FlDeliveryError("unknown", "FL_LEARN_SETUP_UNCONFIRMED");
     }
-    if (response.type !== "application/json" || saved.schema !== "fl.quest.session.v1" ||
-        !kLearnSessionIdPattern.test(saved.session_id ?? "") ||
+    if (response.type !== "application/json" || typeof saved !== "object" || saved === null ||
+        saved.schema !== "fl.quest.session.v1" ||
+        typeof saved.session_id !== "string" || !kLearnSessionIdPattern.test(saved.session_id) ||
         // "closed" answers a replay whose session has since closed. The turn still goes out, and its
         // saved reply comes back.
         saved.content_release !== intent.target.mode || !["prepared", "active", "closed"].includes(saved.status)) {
@@ -199,9 +199,9 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     const result = parseQuestStream(response.text, ending, sessionId, true);
     if (result.quest.mode !== intent.target.mode || result.quest.composition_hash !== intent.target.compositionHash ||
         result.quest.posture !== "guided" || result.quest.team_dialog) throw new Error("Wrong composition");
-    const presentation = parseNativeCluePacket(result.parts.map((part) => part.text).join(""),
+    const presentation = parseLearnCluePacket(result.parts.map((part) => part.text).join(""),
       ending ? null : JSON.parse(intent.turn.body).context);
-    return {conversation: presentation.text, display: "", nativeHighlights: presentation.highlights,
+    return {conversation: presentation.text, display: "", learnHighlights: presentation.highlights,
       complete: true, displayComplete: true, sessionId, sessionEnded: result.session_ended,
       stopReason: result.stop_reason, safetyLevel: result.safety_status.level};
   } catch {

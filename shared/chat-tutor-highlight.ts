@@ -4,13 +4,14 @@ export interface TutorHighlight {
   tileId: string;
   objectId: string;
   label: string;
-  /** Native packet binding; absent on retained legacy highlights. */
+  /** The document and revision a Learn highlight was asked about; absent on legacy-tutor and OpenAI highlights. */
   documentId?: string;
   basisRevision?: string;
 }
 
 /**
- * Whether a value is a fully formed highlight: three fields, each a non-empty string.
+ * Whether a value is a fully formed highlight: tileId, objectId and label, each a non-empty string,
+ * plus either both of documentId and basisRevision as non-empty strings or neither.
  *
  * Both sides of the wire apply this — the server before writing an assistant message, the client
  * before building a turn from one — so it lives beside the interface it validates. Two copies would

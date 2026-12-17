@@ -37,7 +37,7 @@ export interface ChatTurn {
   // Objects this reply offered buttons for. Absent on user turns and on replies that pointed at
   // nothing, which is most of them.
   highlights?: TutorHighlight[];
-  // The reply's final safety level. Present on replies from the Learn-based tutor; absent is not "clear".
+  // The reply's final safety level (see shared/chat-tutor-safety.ts).
   safetyLevel?: SafetyLevel;
 }
 

@@ -1,12 +1,12 @@
 import { turnFromDoc } from "./turn-from-doc";
 
 describe("turnFromDoc", () => {
-  it("retains native target binding on reload and refuses an incomplete binding", () => {
+  it("retains Learn target binding on reload and refuses an incomplete binding", () => {
     const highlight = { tileId: "t1", objectId: "n1", label: "Number", documentId: "doc", basisRevision: "r1" };
     const doc = { kind: "assistant", userText: "Here it is.", highlights: [highlight] };
-    expect(turnFromDoc("native", doc, false)?.highlights).toEqual([highlight]);
+    expect(turnFromDoc("learn", doc, false)?.highlights).toEqual([highlight]);
     const unbound = { ...doc, highlights: [{ ...highlight, basisRevision: undefined }] };
-    expect(turnFromDoc("native", unbound, false)?.highlights).toBeUndefined();
+    expect(turnFromDoc("learn", unbound, false)?.highlights).toBeUndefined();
   });
   it("maps a user message", () => {
     expect(turnFromDoc("d1", { kind: "user", text: "hello" }, true))

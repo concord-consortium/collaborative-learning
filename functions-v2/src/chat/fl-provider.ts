@@ -161,7 +161,12 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
         const learnTarget = parent.flProtocol === "learn-v1" ? parent.flLearnTarget :
           !parent.flSessionId && config.learn && await (args.learnNewSessions?.() ?? false) ? config.learn :
             undefined;
-        if (learnTarget) request.learn = prepareLearnIntent(learnTarget, request);
+        if (learnTarget) {
+          // Checked before anything is saved, so a missing credential is recorded as not dispatched,
+          // which Retry can send once the credential is set.
+          learnCredential(config, learnTarget);
+          request.learn = prepareLearnIntent(learnTarget, request);
+        }
         const parentUpdate: Record<string, unknown> = {flTurn: turn, flTraceId: traceId};
         return {version: 1, endpoint: config.baseUrl, solutionId: config.solutionId, request,
           serializedBody: serializeFlChatBody(request), parentUpdate};
@@ -178,6 +183,7 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
       if (parent.flProtocol === "learn-v1" && !prepared.request.learn) {
         throw new Error("Learn pending request target changed; refusing dispatch");
       }
+      // A replayed request may have been dispatched by an earlier attempt, so this stays unconfirmed.
       if (prepared.request.learn) learnCredential(config, prepared.request.learn.target);
       const {context} = prepared.request;
       if (prepared.request.prompt.trim() === "/end" && !prepared.request.sessionId) {
@@ -208,7 +214,7 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
         throw new FlDeliveryError("unknown", "FL_NO_REPLY", undefined,
           "ForeverLearning returned no reply for this turn");
       }
-      const highlights = prepared.request.learn ? stream.nativeHighlights ?? [] :
+      const highlights = prepared.request.learn ? stream.learnHighlights ?? [] :
         response ? responseHighlights(response, context) : [];
 
       // Only now is any of this earned. status/lockedAt/error belong to the drain and a provider

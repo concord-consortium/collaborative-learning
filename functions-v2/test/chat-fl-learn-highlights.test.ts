@@ -1,5 +1,5 @@
 import {ContextPacket} from "../../shared/fl-packet/packet";
-import {parseNativeCluePacket} from "../../shared/fl-packet/learn-highlight-response";
+import {parseLearnCluePacket} from "../../shared/fl-packet/learn-highlight-response";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {flLearnChat, prepareLearnIntent} from "../src/chat/fl-learn-client";
 import {createFlProvider} from "../src/chat/fl-provider";
@@ -17,7 +17,7 @@ const args = {userId: "clue:learner-1", prompt: "Where is the servo?", context, 
 const event = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 function stream(packet = model(), complete = true, ended = false) {
   const text = JSON.stringify(packet);
-  return event({type: "metadata", request_id: "native-request", sessionId: "learn-session"}) +
+  return event({type: "metadata", request_id: "learn-request", sessionId: "learn-session"}) +
     event({type: "content", part: "display", text: text.slice(0, 25)}) +
     event({type: "content", part: "display", text: text.slice(25)}) +
     event({type: "safety_status", schema_version: 1, evaluated: true, level: "clear", response_action: "none",
@@ -27,15 +27,15 @@ function stream(packet = model(), complete = true, ended = false) {
       turn_index: 1, team_dialog: false, repairs: [], validation_failures: []}}) +
     (ended ? event({type: "session_ended", sessionId: "learn-session"}) : "") +
     (complete ? event({type: "done", sessionId: "learn-session", stopReason: "end_turn", commercial: {
-      request_id: "native-request", listing: "learn", band: "private", rate_version: "r1", billable_units: 1,
+      request_id: "learn-request", listing: "learn", band: "private", rate_version: "r1", billable_units: 1,
       settlement: "settled", charge: {amount_micro_usd: 1, currency: "USD"}}}) : "");
 }
 const transport = (source = stream()) =>
   jest.fn(async () => new Response(source, {headers: {"content-type": "text/event-stream"}}));
-test("native complete stream produces the exact reply and bound highlights without duplicated prose", async () => {
+test("Learn complete stream produces the exact reply and bound highlights without duplicated prose", async () => {
   const r = await flLearnChat("test", args, prepareLearnIntent(target, args), transport());
   expect(r.conversation).toBe(model().learner_message.text); expect(r.display).toBe("");
-  expect(r.nativeHighlights).toEqual([
+  expect(r.learnHighlights).toEqual([
     {tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}]);
 });
 
@@ -49,7 +49,7 @@ test.each([
     .rejects.toThrow("Unknown CLUE release pin");
   expect(fetcher).not.toHaveBeenCalled();
 });
-test("native first-turn recovery reuses setup and turn identities plus the reserved target snapshot", async () => {
+test("Learn first-turn recovery reuses setup and turn identities plus the reserved target snapshot", async () => {
   const fresh = {...args, sessionId: undefined};
   const intent = prepareLearnIntent(target, fresh);
   const calls: {url: string; body: string; key: string}[] = [];
@@ -67,7 +67,7 @@ test("native first-turn recovery reuses setup and turn identities plus the reser
   const r = await flLearnChat("test", now, JSON.parse(JSON.stringify(intent)), fetcher);
   expect(calls.slice(2)).toEqual(calls.slice(0, 2));
   expect(JSON.parse(calls[1].body).prompt).toBe(fresh.prompt);
-  expect(r.nativeHighlights?.[0].basisRevision).toBe("r1");
+  expect(r.learnHighlights?.[0].basisRevision).toBe("r1");
 });
 test.each([
   (m: ReturnType<typeof model>) => {
@@ -80,27 +80,25 @@ test.each([
     m.in_reply_to.revision = "different";
   },
   (m: ReturnType<typeof model>) => {
-    m.directives[0].op = "construct";
+    m.learner_message.text = " ";
   },
   (m: ReturnType<typeof model>) => {
-    m.directives.push({...m.directives[0]});
+    (m as {directives: unknown}).directives = {};
   },
-  (m: ReturnType<typeof model>) => {
-    m.directives[0].label = " ";
-  },
-])("rejects invalid binding/targets rather than falling back to packet JSON or guessed prose", async (mutate) => {
-  const m = model(); mutate(m);
-  await expect(flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(m))))
-    .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
-});
-test("incomplete native stream cannot produce a reply/highlight commit", async () => {
+])("rejects an invalid binding or envelope rather than falling back to packet JSON or guessed prose",
+  async (mutate) => {
+    const m = model(); mutate(m);
+    await expect(flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(m))))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+  });
+test("incomplete Learn stream cannot produce a reply/highlight commit", async () => {
   await expect(flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(model(), false))))
     .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
 });
 test("empty directives are valid; without the declared capability the reply keeps no highlights", () => {
-  expect(parseNativeCluePacket(JSON.stringify({...model(), directives: []}), context).highlights).toEqual([]);
+  expect(parseLearnCluePacket(JSON.stringify({...model(), directives: []}), context).highlights).toEqual([]);
   const disabled = structuredClone(context); disabled.envelope.client_capabilities.directive_tiers = [];
-  expect(parseNativeCluePacket(JSON.stringify(model()), disabled))
+  expect(parseLearnCluePacket(JSON.stringify(model()), disabled))
     .toEqual({text: model().learner_message.text, highlights: []});
 });
 test.each([
@@ -110,24 +108,84 @@ test.each([
   m.directives.unshift({directive_id: "h0", op: "highlight", target: unbacked, label: "Elsewhere"});
   const r = await flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(m)));
   expect(r.conversation).toBe(model().learner_message.text);
-  expect(r.nativeHighlights).toEqual([
+  expect(r.learnHighlights).toEqual([
     {tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}]);
+});
+const bad = (change: object) => ({directive_id: "bad", op: "highlight", target: {tile_id: "tile", node_id: "node"},
+  label: "Bad", ...change});
+test.each([
+  ["a non-highlight op", bad({op: "construct"})],
+  ["a blank label", bad({label: " "})],
+  ["a label over 300 characters", bad({label: "x".repeat(301)})],
+  ["a target of the wrong shape", bad({target: {tile_id: "tile"}})],
+  ["an extra field", bad({extra: true})],
+  ["a repeated directive id", bad({directive_id: "h1", label: "Again"})],
+])("a directive with %s is dropped and the reply kept", async (_name, directive) => {
+  const m = model(); (m.directives as unknown[]).push(directive);
+  const r = await flLearnChat("test", args, prepareLearnIntent(target, args), transport(stream(m)));
+  expect(r.conversation).toBe(model().learner_message.text);
+  expect(r.learnHighlights).toEqual([
+    {tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}]);
+});
+test("a second directive at the same object adds no second highlight", () => {
+  const m = model();
+  m.directives.push({...model().directives[0], directive_id: "h2", label: "Servo again"});
+  expect(parseLearnCluePacket(JSON.stringify(m), context).highlights.map((h) => h.label)).toEqual(["Servo"]);
+});
+test("only the first 16 directives are read and the reply is kept", () => {
+  const m = model();
+  m.directives = Array.from({length: 16},
+    (_, i) => ({...model().directives[0], directive_id: `x${i}`, op: "construct"}));
+  m.directives.push(model().directives[0]);
+  const r = parseLearnCluePacket(JSON.stringify(m), context);
+  expect(r.text).toBe(model().learner_message.text);
+  expect(r.highlights).toEqual([]);
+  m.directives.shift();
+  expect(parseLearnCluePacket(JSON.stringify(m), context).highlights.map((h) => h.label)).toEqual(["Servo"]);
+});
+test("directives on a closeout reply are dropped and the reply kept", () => {
+  const packet = {...model(), in_reply_to: null};
+  expect(parseLearnCluePacket(JSON.stringify(packet), null))
+    .toEqual({text: model().learner_message.text, highlights: []});
 });
 test("closeout uses null current-turn binding and preserves the stable end operation", async () => {
   const closing = {...args, prompt: "/end"}; const intent = prepareLearnIntent(target, closing);
   const packet = {...model(), directives: [], in_reply_to: null} as unknown as ReturnType<typeof model>;
   const r = await flLearnChat("test", closing, intent, transport(stream(packet, true, true)));
-  expect(r.sessionEnded).toBe(true); expect(r.nativeHighlights).toEqual([]);
+  expect(r.sessionEnded).toBe(true); expect(r.learnHighlights).toEqual([]);
   expect(prepareLearnIntent(target, closing).turn).toEqual(intent.turn);
 });
-test("provider forwards verified native highlights into the existing durable turn result", async () => {
+test("provider forwards verified Learn highlights into the durable turn result", async () => {
   const highlights = [{tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}];
-  const chat = jest.fn(async () => ({conversation: "Reply", display: "", nativeHighlights: highlights,
+  const chat = jest.fn(async () => ({conversation: "Reply", display: "", learnHighlights: highlights,
     complete: true, displayComplete: true, sessionId: "learn-session"}));
   const provider = createFlProvider({config: {baseUrl: "https://legacy.example.test", solutionId: "concordclue",
-    apiKey: "legacy", learnApiKey: "native", learn: target}, catalogCommit: "a".repeat(40),
+    apiKey: "legacy", learnApiKey: "learn", learn: target}, catalogCommit: "a".repeat(40),
   protection: {classes: ["protected_threshold_value"], patternRefs: ["protected:brain-1"]},
   readDocument: async () => undefined, resolveUserId: () => args.userId, newTraceId: () => "trace", chat,
   learnNewSessions: async () => true});
   expect((await provider.processTurn({}, {text: args.prompt})).highlights).toEqual(highlights);
+});
+test("a packet over 34000 bytes is refused even when its text is within the character cap", () => {
+  const m = model(); m.learner_message.text = "€".repeat(12000);
+  expect(Array.from(m.learner_message.text)).toHaveLength(12000);
+  expect(() => parseLearnCluePacket(JSON.stringify(m), context)).toThrow("Invalid Learn CLUE presentation");
+});
+test("a packet with another schema version is refused", () => {
+  const m = {...model(), schema_version: "clue.response_packet.v2"};
+  expect(() => parseLearnCluePacket(JSON.stringify(m), context)).toThrow("Invalid Learn CLUE presentation");
+});
+test.each([
+  ["matches two Dataflow tiles", (sent: typeof context) => {
+    sent.workspace_state!.tiles.push(structuredClone(sent.workspace_state!.tiles[0]));
+  }],
+  ["names a node that appears twice in its tile", (sent: typeof context) => {
+    const content = sent.workspace_state!.tiles[0].content as {nodes: {id: string; type: string}[]};
+    content.nodes.push({id: "node", type: "Live Output"});
+  }],
+])("a directive whose target %s is dropped and the reply kept", (_name, mutate) => {
+  expect(parseLearnCluePacket(JSON.stringify(model()), context).highlights).toHaveLength(1);
+  const ambiguous = structuredClone(context); mutate(ambiguous);
+  expect(parseLearnCluePacket(JSON.stringify(model()), ambiguous))
+    .toEqual({text: model().learner_message.text, highlights: []});
 });

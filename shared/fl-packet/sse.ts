@@ -95,8 +95,8 @@ export class SseParser {
 }
 
 export interface CollectedStream {
-  /** Set only by the verified native CLUE decoder. */
-  nativeHighlights?: import("../chat-tutor-highlight").TutorHighlight[];
+  /** Set only by the verified Learn CLUE packet decoder. */
+  learnHighlights?: import("../chat-tutor-highlight").TutorHighlight[];
   /** The prose reply, reassembled. */
   conversation: string;
   /** The response packet's JSON text, reassembled but not parsed. */

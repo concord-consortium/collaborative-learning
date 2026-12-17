@@ -2,8 +2,8 @@ import {ContextPacket, kMaxPacketBytes} from "./packet";
 import {ProjectedDataflowTile} from "./dataflow-tile";
 import reference from "./learn-reference.json";
 
-// The legacy tutor's clue.context_packet.v2 plus a clue_reference block (the Dataflow reference and
-// servo measurements); facts only, no teaching classification.
+// The clue.context_packet.v2 both tutors are built from, plus a clue_reference block (the Dataflow
+// reference and servo measurements); facts only, no teaching classification.
 export function learnContext(source: ContextPacket) {
   const context = structuredClone(source);
   if (Object.prototype.hasOwnProperty.call(context, "clue_reference")) {
@@ -44,16 +44,41 @@ export function learnContext(source: ContextPacket) {
     }
   }
   const result = {...context, clue_reference: {...structuredClone(reference), measurements}};
-  // Reference has to fit the same public context cap. Declare any workspace omission and remove its observations too.
-  if (Buffer.byteLength(JSON.stringify(result)) > kMaxPacketBytes && result.workspace_state) {
-    const workspace = result.workspace_state;
+  const fits = () => Buffer.byteLength(JSON.stringify(result)) <= kMaxPacketBytes;
+  // The reference has to fit the same public context cap. Tiles are dropped from the end, each with the
+  // run values, shared models and measurements only it gave meaning to, and the drop is declared.
+  const workspace = context.workspace_state;
+  for (let kept = (workspace?.tiles.length ?? 0) - 1; kept >= 1 && !fits(); kept--) {
+    const tiles = workspace!.tiles.slice(0, kept);
+    const tileIds = new Set(tiles.map(tile => tile.tile_id));
+    const nodeIds = new Set(tiles.flatMap(tile =>
+      tile.type === "Dataflow" ? ((tile as ProjectedDataflowTile).content.nodes ?? []).map(node => node.id) : []));
+    const used = new Set(tiles.flatMap(tile => tile.shared_model_ids ?? []));
+    const attached = new Set(workspace!.tiles.flatMap(tile => tile.shared_model_ids ?? []));
+    const sharedModels = workspace!.shared_models?.filter(model =>
+      used.has(model.model_id) || !attached.has(model.model_id));
+    const dropped = workspace!.tiles.length - kept;
+    const earlier = workspace!.omitted?.find(item => item.kind === "tiles")?.count ?? 0;
+    const omitted = [...(workspace!.omitted ?? []).filter(item => item.kind !== "tiles"),
+      {kind: "tiles", count: earlier + dropped}];
+    const trimmed = {...workspace!, tiles, omitted};
+    if (sharedModels?.length) trimmed.shared_models = sharedModels;
+    else delete trimmed.shared_models;
+    result.workspace_state = trimmed;
+    const values = context.run_state?.values.filter(value => nodeIds.has(value.node_id)) ?? [];
+    if (values.length) result.run_state = {values};
+    else delete result.run_state;
+    result.clue_reference.measurements = measurements.filter(item => tileIds.has(item.tile_id));
+  }
+  // Declare any workspace omission and remove its observations too.
+  if (!fits() && result.workspace_state && workspace) {
     result.workspace_state = {...workspace, tiles: [], shared_models: [], omitted: [
       ...(workspace.omitted ?? []), {kind: "workspace_over_cap", count: workspace.tiles.length || 1}
     ]};
     delete result.run_state;
     result.clue_reference.measurements = [];
   }
-  if (Buffer.byteLength(JSON.stringify(result)) > kMaxPacketBytes) throw new Error("Learn context exceeds public cap");
+  if (!fits()) throw new Error("Learn context exceeds public cap");
   return result;
 }
 

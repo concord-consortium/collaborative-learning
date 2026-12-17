@@ -232,7 +232,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     }
 
     const next = pending[0];
-    if (ctx.handOffLaterTurns && answered > 0 && await handOff(parentRef, next)) return;
+    // A message whose session was just reopened is finished in this invocation, as a saved request is.
+    if (ctx.handOffLaterTurns && answered > 0 && next.id !== reopenedFor && await handOff(parentRef, next)) return;
     try {
       const {assistant, parentUpdate, pendingRequestRef, sessionClosed} = await processUnit(ctx, next);
 
@@ -314,10 +315,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
   throw new Error("chat drain exceeded MAX_DRAIN_TURNS");
 }
 
-// Releases the lock and touches the next message, whose own trigger then drains it with a fresh
-// budget. A message already reserved is not touched (its source hash would change), and one whose
-// owner differs from the conversation's would be refused by that trigger's lock, so the caller keeps
-// draining (or rejecting) both here.
+// Hands the next message to its own trigger (see "Durable FL requests" in docs/fl-integration.md).
+// False for a saved message or one another owner's lock would refuse: the caller drains those here.
 async function handOff(parentRef: ParentRef, next: MsgSnap): Promise<boolean> {
   return getFirestore().runTransaction(async (tx) => {
     const parent = (await tx.get(parentRef)).data() ?? {};

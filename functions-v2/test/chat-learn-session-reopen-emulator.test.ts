@@ -1,7 +1,6 @@
-// A student works in several documents and problems, and Learn keeps one session open for each
-// student. Actual CLUE provider, HTTP client and Firestore drain, against a local stand-in that
-// enforces Learn's session rule: the first question in one session closes the student's other one,
-// and a closed session answers every later question 403 DEVELOPER_OPERATION_REFUSED.
+// Actual CLUE provider, Functions Learn client and Firestore drain, against a local stand-in that
+// enforces Learn's one open session per student: the first question in one session closes the
+// student's other one, and a closed session answers every later question 403 DEVELOPER_OPERATION_REFUSED.
 import {createServer, Server} from "node:http";
 import {AddressInfo} from "node:net";
 import {initializeApp, deleteApp} from "firebase-admin/app";
@@ -296,6 +295,40 @@ test("a session closed again right after a reopen waits for Retry, which reopens
   expect(new Set(keys).size).toBe(3);
   expect(await conv.parent()).toMatchObject({status: "idle", flSessionId: "session-3"});
   expect((await conv.transcript()).slice(-1)[0]).toBe("assistant: Reply 1 in session-3.");
+});
+
+test("a saved request reopened after an earlier answer in the same drain is resent there, not handed off", async () => {
+  const first = await conversation("vibe/1/1"); const second = await conversation("vibe/1/2");
+  await first.ask("First question"); await processAndDrain(first.ctx());
+  // The later question's request is saved, then refused while its session is still open.
+  const later = Timestamp.now(); refuseActive = true;
+  const saved = await first.ask("Saved question", later);
+  await expect(processAndDrain(first.ctx())).rejects.toThrow();
+  expect((await createTurnPersistence(saved, (await saved.get()).data()!).ref.get()).exists).toBe(true);
+  refuseActive = false;
+  // Another problem closes the session, and an earlier-timed question is queued ahead of the saved one.
+  await second.ask("Question elsewhere"); await processAndDrain(second.ctx());
+  await first.ask("Queued question", Timestamp.fromMillis(later.toMillis() - 10));
+  const recoveryRef = first.parentRef.collection("messages").doc();
+  await recoveryRef.set({uid: "synthetic", context_id: "class", problemPath: "vibe/1/1", kind: "recovery",
+    action: "retry", recoveryId: (await first.parent()).delivery.id, createdAt: FieldValue.serverTimestamp()});
+  await processAndDrain({...first.ctx(), recoveryRef, handOffLaterTurns: true});
+  expect((await saved.get()).get("drainHandedOffAt")).toBeUndefined();
+  const parent = await first.parent();
+  expect(parent.status).toBe("idle"); expect(parent.delivery).toBeUndefined();
+  expect((await first.transcript()).filter((line) => line.startsWith("assistant:"))).toHaveLength(3);
+});
+
+test("a new Learn turn with no credential saves nothing and waits on Retry, which answers once it is set", async () => {
+  const conv = await conversation("unit/1/1");
+  const ref = await conv.ask("Hello");
+  await expect(processAndDrain(conv.ctx({learnApiKey: ""}))).rejects.toThrow();
+  expect((await conv.parent()).delivery).toMatchObject({state: "retryable", code: "FL_NOT_DISPATCHED"});
+  expect((await createTurnPersistence(ref, (await ref.get()).data()!).ref.get()).exists).toBe(false);
+  expect(calls).toHaveLength(0);
+  await conv.recover("retry");
+  expect(await conv.parent()).toMatchObject({status: "idle", flSessionId: "session-1"});
+  expect((await conv.parent()).delivery).toBeUndefined();
 });
 
 test("a reopen for a request another invocation has replaced leaves everything in place", async () => {

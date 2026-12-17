@@ -8,6 +8,9 @@ export interface ChatDelivery {
   code: string;
   requestId?: string;
 }
+// How long one tutor invocation may spend calling Learn. By then the server has written the reply or
+// recorded a delivery failure, which the panel shows.
+export const kLearnNetworkBudgetMs = 120_000;
 export const kNewSessionMessage = "A new conversation has started. Earlier messages remain in this history.";
 export const kContinuedMessage = "You chose to continue. Ada is ready for your next message.";
 export function recoveryAction(state: DeliveryState): RecoveryAction | undefined {

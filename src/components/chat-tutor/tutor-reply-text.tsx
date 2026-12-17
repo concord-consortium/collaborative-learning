@@ -3,9 +3,11 @@ import React from "react";
 import { ErrorBoundary } from "react-error-boundary";
 
 // Model output shown to a student: every parsed element passes through a createElement that keeps
-// only text tags and drops all attributes but an <ol>'s start and a table cell's alignment class.
+// only text tags. The parser's attributes are dropped but an <ol>'s start and a table cell's alignment,
+// which becomes a class. What it adds itself is the table's scroll area and plain p, strong and span
+// elements standing in for headings, images, footnotes and task boxes.
 const kTextTags = new Set([
-  "p", "strong", "em", "del", "mark", "sub", "sup", "code", "pre", "blockquote",
+  "p", "strong", "em", "del", "mark", "sup", "code", "pre", "blockquote",
   "ul", "ol", "li", "br", "hr", "thead", "tbody", "tr",
 ]);
 const kCellAlignments = new Set(["left", "center", "right"]);
@@ -47,7 +49,14 @@ const replyElementFactory = (announce: boolean): MarkdownToJSX.Options["createEl
     if (tag === "img") return alt ? <span key={key}>{alt}</span> : null;
     // Each footnote definition is a div with an id taken from the text; it keeps its own line, not the id.
     if (tag === "div" && (props as { id?: unknown } | null)?.id !== undefined) return <p key={key}>{children}</p>;
-    if (tag === "input") return type === "checkbox" ? <span key={key}>{checked ? "[x] " : "[ ] "}</span> : null;
+    // Screen readers skip the brackets, so the box's state is also given in words.
+    if (tag === "input") {
+      return type === "checkbox"
+        ? <span key={key}><span aria-hidden="true">{checked ? "[x]" : "[ ]"}</span>
+            <span className="visually-hidden">{checked ? "Done:" : "Not done:"}</span>
+          </span>
+        : null;
+    }
     // Links, footnote sections, the outer wrapper and anything else keep their text and lose the element.
     return React.createElement(React.Fragment, { key }, ...children);
   };
@@ -81,12 +90,33 @@ const isParseable = (text: string) =>
   text.length <= kMaxParsedLength && !kLongRun.test(text) && !text.includes("<!--") &&
   !kFenceInfoMarkup.test(text) && (text.match(/[[<]/g)?.length ?? 0) <= kMaxBrackets;
 
-// The parser drops two things a reply can contain by accident. A leading "---" block reads as front
-// matter, which a leading newline prevents. A "[label]: text" line reads as a link definition, which an
-// invisible word joiner after the label prevents, unless its target is a real URL.
+// The parser reads an underscore inside a word ("sensor_1_value") and an asterisk between spaces
+// ("3 * 4") as emphasis. Both are escaped, except in URLs and fenced code, which show the backslash.
+const kFenceLine = /^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*(`{3,}|~{3,})/;
+const kLiteralMarker = /(\S*:\/\/\S*)|([\p{L}\p{N}])_(?=[\p{L}\p{N}])|([^\s*][ \t]+)\*(?=[ \t])/gu;
+function escapeLiteralMarkers(text: string) {
+  let fence: string | undefined;
+  return text.split("\n").map(line => {
+    const marker = kFenceLine.exec(line)?.[1];
+    if (fence) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
+      return line;
+    }
+    if (marker) {
+      fence = marker;
+      return line;
+    }
+    return line.replace(kLiteralMarker, (_match, url, letter, space) =>
+      url ?? (letter ? `${letter}\\_` : `${space}\\*`));
+  }).join("\n");
+}
+
+// The parser also drops two things a reply can contain by accident. A leading "---" block reads as
+// front matter, which a leading newline prevents. A "[label]: text" line reads as a link definition,
+// which an invisible word joiner after the label prevents, unless its target is a real URL.
 const kLabelBeforeColon = /(\[(?!\^)[^\]\n]*\])(?=:(?!\s*<?(?:https?|mailto):))/g;
 const textForParser = (text: string) =>
-  (/^---[ \t]*\n/.test(text) ? `\n${text}` : text).replace(kLabelBeforeColon, `$1${kLabelJoiner}`);
+  escapeLiteralMarkers(/^---[ \t]*\n/.test(text) ? `\n${text}` : text).replace(kLabelBeforeColon, `$1${kLabelJoiner}`);
 
 interface IProps {
   text: string;
@@ -97,10 +127,12 @@ interface IProps {
 // Memoized: the chat re-renders on every keystroke in its input, and each render would parse again.
 export const TutorReplyText = React.memo(({ text, announce = false }: IProps) => {
   const fallback = <span className="reply-fallback">{text}</span>;
-  if (!isParseable(text)) return fallback;
+  // The parser deletes form feeds before reading, so the guard checks the text without them too.
+  const parsed = text.replace(/\f/g, "");
+  if (!isParseable(parsed)) return fallback;
   return (
     <ErrorBoundary fallback={fallback} resetKeys={[text]}>
-      <Markdown options={announce ? kAnnounceOptions : kReplyOptions}>{textForParser(text)}</Markdown>
+      <Markdown options={announce ? kAnnounceOptions : kReplyOptions}>{textForParser(parsed)}</Markdown>
     </ErrorBoundary>
   );
 });

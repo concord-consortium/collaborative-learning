@@ -36,7 +36,7 @@ import {createOpenAIClient} from "./chat/openai";
 import {createOpenAIProvider} from "./chat/openai-provider";
 import {createFlProvider} from "./chat/fl-provider";
 import {retainedLearnTargets} from "./chat/fl-learn-config";
-import {LEARN_NETWORK_BUDGET_MS} from "./chat/fl-learn-client";
+import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
 import {learnNewSessionsEnabled} from "./chat/tutor-settings";
 import {createRoutingProvider} from "./chat/routing-provider";
 import {DrainContext, acquireLock, processAndDrain, pickOwnerFields} from "./chat/drain";
@@ -81,7 +81,7 @@ export const chatTutorOnWrite = functionsV1
   .runWith({timeoutSeconds: 180, secrets: [openaiKey, flKey, flLearnKey, flLearnRetained]})
   .firestore.document(MESSAGES)
   .onWrite(async (change, context) => {
-    const invocationDeadlineAt = Date.now() + LEARN_NETWORK_BUDGET_MS;
+    const invocationDeadlineAt = Date.now() + kLearnNetworkBudgetMs;
     const doc = change.after.data();
     if (!doc) return null; // delete → ignore
     // self-trigger guard: user messages start/continue a turn and a recovery control starts a
