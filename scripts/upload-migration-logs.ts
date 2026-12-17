@@ -1,7 +1,6 @@
 // Uploads one migration's logs to the private S3 folder that keeps them, as "Recording a run" in
-// scripts/migrations/README.md describes. It never replaces an uploaded file other than the
-// README.md summary, so it can add a later run's files to the same folder, or finish an upload
-// that stopped partway: files already uploaded with the same contents are skipped.
+// scripts/migrations/README.md describes. What it adds, skips and refuses to replace is set by
+// planUpload in scripts/lib/migration-logs.ts.
 //
 // Usage (from the repository root; lists what it would upload unless --upload is given):
 //
@@ -31,6 +30,17 @@ function listUploaded(keyPrefix: string) {
   return new Map((objects ?? []).map(object => [object.Key.slice(keyPrefix.length), object.ETag]));
 }
 
+const contentTypes: Record<string, string> = {
+  ".json": "application/json",
+  ".md": "text/markdown; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8"
+};
+
+function contentType(file: string) {
+  return contentTypes[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+}
+
 function main() {
   const args = process.argv.slice(2);
   const folder = args.find(arg => !arg.startsWith("--"));
@@ -49,7 +59,8 @@ function main() {
   const uploaded = listUploaded(keyPrefix);
   const plan = planUpload(files, uploaded);
   if (plan.conflicts.length) {
-    throw new Error(`Already uploaded with different contents, not replacing: ${plan.conflicts.join(", ")}`);
+    throw new Error("Already uploaded with different contents, or with contents that can't be compared; " +
+      `not replacing: ${plan.conflicts.join(", ")}`);
   }
 
   const toUpload = [...plan.add, ...plan.replace].sort();
@@ -63,8 +74,9 @@ function main() {
   }
   for (const file of toUpload) {
     // put-object uploads in one part, so the ETag is the file's MD5 and a later run can compare it.
+    // Unlike `aws s3 cp` it doesn't guess the content type, so it's set here.
     aws(["s3api", "put-object", "--bucket", bucket, "--key", keyPrefix + file,
-      "--body", path.join(folder, file), "--output", "json"]);
+      "--body", path.join(folder, file), "--content-type", contentType(file), "--output", "json"]);
   }
   const check = planUpload(files, listUploaded(keyPrefix));
   const notUploaded = [...check.add, ...check.replace, ...check.conflicts];

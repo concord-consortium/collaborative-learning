@@ -55,4 +55,17 @@ describe("listLocalFiles", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("leaves out files and folders whose names start with a dot", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "migration-logs-"));
+    try {
+      fs.mkdirSync(path.join(dir, ".hidden"));
+      fs.writeFileSync(path.join(dir, ".hidden", "run.json"), "b");
+      fs.writeFileSync(path.join(dir, ".DS_Store"), "b");
+      fs.writeFileSync(path.join(dir, "README.md"), "a");
+      expect(listLocalFiles(dir).map(file => file.path)).toEqual(["README.md"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

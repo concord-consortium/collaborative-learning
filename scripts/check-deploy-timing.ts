@@ -4,7 +4,7 @@
  * Check that a change touching separately deployed parts of CLUE (functions, Firestore/RTDB rules,
  * Firestore indexes, migration scripts) has a Deploy timing callout in its PR description, saying
  * for each part whether it can be deployed (or, for a migration, run) before, with, or after the
- * client release, and why. Run by
+ * client release, or, for a migration, that it needn't run (none), and why. Run by
  * .github/workflows/deploy-timing.yml; see "Deploy timing" in docs/deploy.md.
  *
  * Usage (from the repository root):

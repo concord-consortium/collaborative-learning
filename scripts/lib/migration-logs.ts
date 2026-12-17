@@ -31,9 +31,9 @@ export interface IUploadPlan {
 
 /**
  * Plans an upload so it can add a later run's files, or finish a partial upload, without replacing
- * a file already uploaded. `uploaded` maps each uploaded path to its S3 ETag. A file put in one
- * part has its MD5 as its ETag; a multipart ETag (with a `-`) can't be compared, so it's a
- * conflict.
+ * a file already uploaded other than the summary. `uploaded` maps each uploaded path to its S3
+ * ETag. A file put in one part has its MD5 as its ETag; a multipart ETag (with a `-`) can't be
+ * compared, so for any file but the summary it's a conflict.
  */
 export function planUpload(local: ILocalFile[], uploaded: Map<string, string>): IUploadPlan {
   const plan: IUploadPlan = { add: [], same: [], replace: [], conflicts: [] };
@@ -52,9 +52,14 @@ export function planUpload(local: ILocalFile[], uploaded: Map<string, string>): 
   return plan;
 }
 
-/** Lists the files under `dir`, with paths relative to it and their MD5s, sorted by path. */
+/**
+ * Lists the files under `dir`, with paths relative to it and their MD5s, sorted by path. Files and
+ * folders whose names start with a dot are left out: the system writes some, such as macOS
+ * Finder's `.DS_Store`, and rewrites them later, which would block the next upload.
+ */
 export function listLocalFiles(dir: string): ILocalFile[] {
   const walk = (current: string): string[] => fs.readdirSync(current, { withFileTypes: true }).flatMap(entry => {
+    if (entry.name.startsWith(".")) return [];
     const full = path.join(current, entry.name);
     return entry.isDirectory() ? walk(full) : [full];
   });

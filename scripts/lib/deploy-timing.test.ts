@@ -280,6 +280,9 @@ describe("rollupDeployTiming", () => {
     const withAfter = rollupDeployTiming([none(10), { number: 12, author: "k", title: "twelve",
       touched: ["migrations"], timing: callout("**migrations: after** — repairs what the old client wrote") }]);
     expect(withAfter[0]).toMatchObject({ timing: "after", mixed: true });
+    const withBefore = rollupDeployTiming([none(10), { number: 13, author: "l", title: "thirteen",
+      touched: ["migrations"], timing: callout("**migrations: before** — the new client needs it") }]);
+    expect(withBefore[0]).toMatchObject({ timing: "before", mixed: true });
   });
   it("doesn't count a PR whose callout also has an unreadable entry", () => {
     const rollup = rollupDeployTiming([

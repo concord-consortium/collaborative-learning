@@ -7,7 +7,7 @@ import { execFileSync } from "child_process";
 export interface IRunSource {
   /** `git rev-parse HEAD` in the checkout the script runs from. */
   sha: string;
-  /** Files under `scripts/` that differ from HEAD, from `git status --porcelain`. */
+  /** Files under `scripts/` that differ from HEAD or are untracked, from `git status --porcelain`. */
   uncommitted: string[];
   /** Whether a remote-tracking branch contains HEAD, so the commit can be found later. */
   onRemote: boolean;
@@ -20,7 +20,7 @@ function git(args: string[], cwd: string) {
 /** Reads the commit, uncommitted changes and push state of the checkout `scriptsDir` is in. */
 export function getRunSource(scriptsDir: string): IRunSource {
   // Each status line is two status columns, a space and the path. The first column is a space for
-  // an unstaged change, so the output mustn't be trimmed before the path is sliced off.
+  // an unstaged change, so the output must not be trimmed before the path is sliced off.
   const status = git(["status", "--porcelain", "--", "."], scriptsDir);
   return {
     sha: git(["rev-parse", "HEAD"], scriptsDir).trim(),
