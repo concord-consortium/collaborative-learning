@@ -22,12 +22,14 @@ const mockQuery = jest.fn().mockReturnValue({
   isLoading: false,
 });
 const mockLoadViewport = jest.fn();
+const mockReleaseViewport = jest.fn();
 
 // Observable so envelopeInvalidationCount bumps re-render the observer component
 const mockService = observable({
   envelopeInvalidationCount: 0,
   query: mockQuery,
   loadViewport: mockLoadViewport,
+  releaseViewport: mockReleaseViewport,
 });
 
 jest.mock("../../../hooks/use-stores", () => ({
@@ -45,6 +47,7 @@ describe("WaveformPanel", () => {
     sharedSeismogram.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ" });
     mockQuery.mockClear();
     mockLoadViewport.mockClear();
+    mockReleaseViewport.mockClear();
   });
 
   it("renders the container div", () => {
@@ -114,6 +117,33 @@ describe("WaveformPanel", () => {
       act(() => { runInAction(() => { mockService.envelopeInvalidationCount++; }); });
       act(() => { jest.advanceTimersByTime(200); });
       expect(mockLoadViewport).toHaveBeenCalledTimes(2);
+    } finally {
+      global.ResizeObserver = OriginalResizeObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it("releases its view when it unmounts", () => {
+    jest.useFakeTimers();
+    const OriginalResizeObserver = global.ResizeObserver;
+    // A ResizeObserver that reports a width immediately so pixelWidth > 0
+    global.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() { this.cb([{ contentRect: { width: 500 } }] as any, this as any); }
+      unobserve() { /* noop */ }
+      disconnect() { /* noop */ }
+    } as any;
+    try {
+      const { unmount } = render(
+        <WaveformPanel sharedSeismogram={sharedSeismogram} startTime={START} endTime={END} />
+      );
+      act(() => { jest.advanceTimersByTime(200); });  // past the 150ms debounce
+      const callerId = mockLoadViewport.mock.calls[0][0];
+      expect(mockReleaseViewport).not.toHaveBeenCalled();
+
+      unmount();
+      expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+      expect(mockReleaseViewport).toHaveBeenCalledWith(callerId);
     } finally {
       global.ResizeObserver = OriginalResizeObserver;
       jest.useRealTimers();

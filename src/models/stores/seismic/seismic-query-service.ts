@@ -52,6 +52,9 @@ export class SeismicQueryService {
   /** Tracks access order for rawCache LRU eviction (plain Map, not observable) */
   private rawCacheOrder: Map<string, true> = new Map();
 
+  /** Raw chunk keys that each caller is showing, which are never evicted. Keyed by callerId. */
+  private visibleRawKeys: Map<string, Set<string>> = new Map();
+
   /** Station metadata cache keyed by "{network}_{station}" */
   metadataCache: Map<string, ChannelMetadata[]> = observable.map();
 
@@ -65,12 +68,15 @@ export class SeismicQueryService {
 
   constructor({ maxRawCacheBytes = MAX_RAW_CACHE_BYTES }: SeismicQueryServiceOptions = {}) {
     this.maxRawCacheBytes = maxRawCacheBytes;
-    makeAutoObservable<SeismicQueryService, "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder">(this, {
+    makeAutoObservable<
+      SeismicQueryService, "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleRawKeys"
+    >(this, {
       envelopeCache: observable,
       rawCache: observable,
       metadataCache: observable,
       maxRawCacheBytes: false,
       rawCacheOrder: false,
+      visibleRawKeys: false,
       // Internal bookkeeping — deep observability would replace inner Maps with
       // observable copies, orphaning the ones registerInflight mutates.
       inflightByCallerId: false,
@@ -107,12 +113,22 @@ export class SeismicQueryService {
 
   /**
    * Triggers fetches for missing data. Cancels stale fetches from previous
-   * call with the same callerId.
+   * call with the same callerId. Raw chunks in the viewport stay cached until
+   * the caller's next call, or until it calls releaseViewport.
    */
   loadViewport(callerId: string, params: SeismicViewportParams): void {
     const { startTime, endTime, pixelWidth } = params;
     const level = this.selectLevel(startTime, endTime, pixelWidth);
     this.loadData(callerId, params, level);
+  }
+
+  /**
+   * Let a caller's raw chunks be evicted. Call this when its viewport is no longer shown.
+   * Fetches already underway continue, since another caller may be waiting on the same chunk.
+   */
+  releaseViewport(callerId: string): void {
+    this.visibleRawKeys.delete(callerId);
+    this.evictRawCache();
   }
 
   /**
@@ -227,6 +243,12 @@ export class SeismicQueryService {
       if (!inCache) {
         toFetch.push(index);
       }
+    }
+
+    if (raw) {
+      this.visibleRawKeys.set(callerId, neededKeys);
+    } else {
+      this.visibleRawKeys.delete(callerId);
     }
 
     // Cancel stale fetches for this caller
@@ -478,15 +500,19 @@ export class SeismicQueryService {
     this.rawCacheOrder.delete(key);
   }
 
-  /** Evict the least recently used chunks until the samples are within the limit. */
+  /**
+   * Evict the least recently used chunks until the samples are within the limit. Chunks that are
+   * loading or being shown are kept, even if that leaves the cache over the limit.
+   */
   private evictRawCache(): void {
     let total = 0;
     for (const entry of this.rawCache.values()) total += rawEntryBytes(entry);
 
+    const visibleKeys = new Set([...this.visibleRawKeys.values()].flatMap(keys => [...keys]));
     for (const key of [...this.rawCacheOrder.keys()]) {
       if (total <= this.maxRawCacheBytes) return;
       const entry = this.rawCache.get(key);
-      if (entry === "loading") continue;
+      if (entry === "loading" || visibleKeys.has(key)) continue;
       total -= rawEntryBytes(entry);
       this.deleteRawCache(key);
     }

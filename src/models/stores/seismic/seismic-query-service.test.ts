@@ -333,3 +333,37 @@ describe("SeismicQueryService raw cache limit", () => {
     expect(chunkKeys(service)).toEqual([2, 9]);
   });
 });
+
+describe("SeismicQueryService visible chunks", () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockRawChunks();
+  });
+
+  it("keeps a still view's chunk while another caller scrolls past the limit", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: 2 * kChunkBytes });
+    await showChunk(service, "still", 100);
+    for (const chunk of [0, 1, 2, 3]) await showChunk(service, "scroller", chunk);
+    expect(chunkKeys(service)).toEqual([3, 100]);
+    expect(service.query(chunkView(100)).isLoading).toBe(false);
+  });
+
+  it("keeps a chunk until every caller showing it is released", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
+    await showChunk(service, "a", 100);
+    await showChunk(service, "b", 100);
+    await showChunk(service, "c", 101);
+    service.releaseViewport("a");
+    expect(chunkKeys(service)).toEqual([100, 101]);
+    service.releaseViewport("b"); // over the limit, so this evicts right away
+    expect(chunkKeys(service)).toEqual([101]);
+  });
+
+  it("stops keeping a caller's chunk once it zooms out to envelopes", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
+    await showChunk(service, "zoomer", 100);
+    service.loadViewport("zoomer", { ...chunkView(100), pixelWidth: 1 });
+    await showChunk(service, "other", 0);
+    expect(chunkKeys(service)).toEqual([0]);
+  });
+});
