@@ -1,6 +1,6 @@
 # Migration runs
 
-Each row is a run that wrote data, newest first. "Recording a run" in [README.md](README.md) says
+Each row is one project's runs of a migration on one date that wrote data, newest first. "Recording a run" in [README.md](README.md) says
 when to add one. The logs, the documents changed and the dry runs around each run are in the S3
 folder, under `s3://cc-alldata/clue/migrations/`.
 

@@ -5,13 +5,31 @@
 For most scripts here you'll need Firebase credentials. You can get this by going to
 <https://console.firebase.google.com/u/0/project/collaborative-learning-ec215/settings/serviceaccounts/adminsdk>
 
-From that page if you click "Generate a new private key", it will download a json file. You should rename this file `serviceAccountKey.json` and move it to the the scripts folder.
+From that page if you click "Generate a new private key", it will download a json file. Move it to the scripts folder as `serviceAccountKey.production.json`, and copy it to `serviceAccountKey.json`, the file scripts read.
 
 That key is for production. Get a key for staging the same way from
-<https://console.firebase.google.com/u/0/project/collaborative-learning-staging/settings/serviceaccounts/adminsdk>
-and save it as `serviceAccountKey.staging.json` in the scripts folder. Scripts read
-`serviceAccountKey.json`, so to run one against staging, move the production key aside, copy the
-staging key to `serviceAccountKey.json`, and put the production key back when you are done.
+<https://console.firebase.google.com/u/0/project/collaborative-learning-staging/settings/serviceaccounts/adminsdk>.
+Keep each project's key in its own named file in the scripts folder,
+`serviceAccountKey.production.json` and `serviceAccountKey.staging.json` (`.gitignore` matches
+them), so that copying one over `serviceAccountKey.json` never destroys the only copy of a key.
+
+Scripts read `serviceAccountKey.json`, with no way to name another file. To run one against the
+other project, copy that project's named file over `serviceAccountKey.json`, check its
+`project_id` in the same command, right before the run, and put the usual key back in a `trap`,
+so it happens even if the run fails. From the repository root, for a staging run when production
+is the usual key:
+
+```bash
+(
+  trap 'cp scripts/serviceAccountKey.production.json scripts/serviceAccountKey.json' EXIT
+  cp scripts/serviceAccountKey.staging.json scripts/serviceAccountKey.json
+  [ "$(jq -r .project_id scripts/serviceAccountKey.json)" = collaborative-learning-staging ] &&
+    npx --prefix scripts tsx scripts/<script filename> <options>
+)
+```
+
+While another project's key is in place, run nothing else from that checkout: every script would
+use that key.
 
 Install the scripts' dependencies first with `npm ci` in this directory (or
 `npm --prefix scripts ci` from the repository root). Most scripts can be run from this directory

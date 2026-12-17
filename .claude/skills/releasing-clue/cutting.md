@@ -28,10 +28,8 @@ order:
   exists on origin yet.
 - **Regression tests:** CI Regression skips its Cypress jobs on a tag or a release branch (they run
   only on master or with the `run regression` label), so those runs mean nothing. The gate is a
-  full regression run on the code being released: a Manual Regression run on the release branch
-  itself, or master's passing run on `<sha>` if the developer accepts it in its place ("Release
-  branch" below). Before cutting, master's CI Regression run for the commit you'll cut from is a
-  guide to picking `<sha>`:
+  full regression run on the code being released ("Full regression on the branch" below). Before
+  cutting, master's CI Regression run for the commit you'll cut from is a guide to picking `<sha>`:
 
   ```bash
   gh run list --workflow ci-regression.yml --branch master --commit <sha> \
@@ -71,9 +69,12 @@ for the tag, and for a fix on the branch that changes those paths.
 **Full regression on the branch [approve].** Before dispatching it, check master's CI Regression
 run on `<sha>` (the command in "Before cutting"). It may already have run the same specs against
 the same code. If it passed, including on a re-run of all its jobs (say so if it took one), tell
-the developer, who may let it stand as the release's regression and skip the branch run, as in
-7.9.0 when the Cypress Cloud quota had run out. Record which run served. If master's run was
-canceled or is missing, or the branch has a fix since the cut, the branch needs its own run.
+the developer, who may let it stand as the release's regression and skip the branch run. Record
+which run served. If master's run was canceled or is missing, or the branch has a fix since the
+cut, the branch needs its own run. When the Cypress Cloud quota is used up, master's run is the
+practical route: CI Regression switches to a fixed split when the `CYPRESS_CLOUD_OUT` repository
+variable is `true`, but Manual Regression doesn't, so a `test=all` run on the branch would time
+out.
 
 Manual Regression with `test=all` runs the same specs as CI Regression
 (`cypress/e2e/functional/**` and the portal specs it opts in) against the branch's code, without a
@@ -209,15 +210,14 @@ file (preparing.md):
    deploy that went out from somewhere else; find out which before deploying. Don't copy a `.env`
    into the worktree: the CLI deploys every key a plain `.env` sets, as well as the project file's.
 2. **Install:** `npm --prefix <worktree>/shared ci` and `npm --prefix <worktree>/<codebase> ci`.
-   Then build it, `npm --prefix <worktree>/<codebase> run build`, and load its entry module (its
-   `package.json` `main`) once:
-   `node -e "require('<worktree>/<codebase>/lib/<codebase>/src/index.js')"`. On a fresh install,
-   on-access antivirus (Microsoft Defender) can make the first load of new `node_modules` take
-   16–150 s, longer than the CLI's 10 s limit for loading the code, and the deploy fails with
-   "User code failed to load. Cannot determine backend specification. Timeout after 10000". After
-   one load it takes under a second. The other way round it is `FUNCTIONS_DISCOVERY_TIMEOUT`, in
-   seconds (for example `FUNCTIONS_DISCOVERY_TIMEOUT=200`); adding it to a deploy that failed
-   changes the command, so it's a new **[approve]**.
+   Then build it, `npm --prefix <worktree>/<codebase> run build`, and load its entry module once:
+   `node -e "require('<worktree>/<codebase>')"`, which loads the `main` in its `package.json`. On a
+   fresh install, on-access antivirus (Microsoft Defender) can make the first load of new
+   `node_modules` take from 16 s to over 2 minutes, longer than the CLI's 10 s limit for loading
+   the code, and the deploy fails with "User code failed to load. Cannot determine backend
+   specification. Timeout after 10000". After one load it takes under a second. Alternatively, set
+   `FUNCTIONS_DISCOVERY_TIMEOUT`, in seconds (for example `FUNCTIONS_DISCOVERY_TIMEOUT=200`);
+   adding it to a deploy that failed changes the command, so it's a new **[approve]**.
 3. **Deploy:**
    `npx firebase deploy --only functions:<codebase> --project <project> --config <worktree>/firebase.json --non-interactive`.
 4. **Check:** `git -C <worktree> status --short` is empty (a deploy that asked for a param would
@@ -293,8 +293,7 @@ and a reply in the post's thread can cover it. Record what was done.
 
 ## Version and tag [approve]
 
-Once the branch's regression run (or master's run on `<sha>`, if the developer accepted it and
-nothing has reached the branch since) and smoke test pass, on the branch's current commit, and the
+Once the release's regression run ("Full regression on the branch") and smoke test pass, on the branch's current commit, and the
 release notes and pre-announcement are done, bring the
 worktree up to date with origin's branch and check what's on it since `<sha>`. A fix that reached
 the branch on GitHub leaves the worktree behind, and `npm version` would tag the commit before it.

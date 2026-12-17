@@ -55,7 +55,8 @@ Agree on these with the developer first and put them at the top of the release r
 - **Start the release story [approve]:** once the parameters are agreed and the release story
   exists, assign it to the developer, put it in the active sprint, and move it to In Progress
   ("Start work"). The sprint is on the "Dev Team Sprints" board, id 475: the Atlassian
-  connection's `listJiraBoardSprints` (board 475, state active) finds it, and
+  connection's `listJiraBoardSprints` operation, run with `executeRead` (board 475, state active),
+  finds it, and
   `transitionJiraIssue` with `sprintId` moves the story, so neither needs the Jira token
   (`GET /rest/agile/1.0/board/475/sprint?state=active` is the REST form). Read the story first and
   propose only what differs, with the parameters, then read it back afterward.

@@ -61,22 +61,16 @@ flags. For each one, give the commands from the script's header. Record what eac
 skipped in the release record.
 
 Run with the flags the plan recorded: the PR's callout, its review, and the migrations check in the
-release record. A script's default can check less than the plan asked for (in 7.9.0 the default
-filter skipped documents an `--any-tile-type` run would have checked). Using different flags is
-the developer's decision, so ask before the first run.
+release record. A script's default can check less than the plan asked for, so compare them. Using
+different flags is the developer's decision, so ask before the first run.
 
-**The key.** Scripts read `scripts/serviceAccountKey.json`, with no way to name another file:
-- Before the first swap, list the `serviceAccountKey*.json` files and print each one's
-  `project_id` (SKILL.md, "Never"). Keep every project's key in its own named file
-  (`serviceAccountKey.production.json`, `serviceAccountKey.staging.json`; `.gitignore` matches the
-  pattern), so a copy over `serviceAccountKey.json` never destroys the only copy of a key. In
-  `scripts/README.md`'s layout the production key is `serviceAccountKey.json` itself: copy it to
-  `serviceAccountKey.production.json` first.
-- To target a project, copy its named file over `serviceAccountKey.json`. Check `project_id` in the
-  same command, right before each run, against the project the approval named.
-- Put back the key that was there before, in a `trap` so it happens even if the run fails.
-- While a key other than the usual one is in place, run nothing else from that checkout: any other
-  script would use it too, and an approved staging write would hit production.
+**The key.** Target each project as "Local Setup" in `scripts/README.md` describes: a named copy of
+each project's key, copied over `serviceAccountKey.json` with its `project_id` checked in the same
+command, and the usual key put back in a `trap`. Before the first swap, list the
+`serviceAccountKey*.json` files and print each one's `project_id` (SKILL.md, "Never"), and make
+the named copies if they're missing. Check `project_id` against the project the approval named.
+While a run with another project's key is going, in the background too, run nothing else from that
+checkout: an approved staging write would hit production.
 
 **Roots:** a script that takes `--root` runs once per root. List the roots under both `authed/`
 and `demo/` (`firestore.collection("authed").listDocuments()`, and the same for `demo`); a project
@@ -90,11 +84,12 @@ entries a minute in 7.9.0). Production's portal root took about 1.5 h for 4,657 
 demo document had a history of over 400,000 entries. For a split run, the first shuffled batch's
 time is a fair guide to the rest.
 
-**Long runs:** a script that takes `--doc` (repeatable) checks only those documents, and doesn't
-filter them further: `fix-out-of-order-history.ts` skips its tile-type filter for them. To split a
-long dry run, list the root's document ids once, the same ones the planned run would check (every
-id for `--any-tile-type`; for the default, only those whose `tools` include `Dataflow`), shuffle
-them so each batch mixes old and new, and write them to batch files in `scripts/output/`. Run each batch with
+**Long runs:** a script that takes `--doc` (repeatable) checks only those documents. Check whether
+it filters them further: `fix-out-of-order-history.ts` doesn't, skipping its tile-type filter for
+them. To split a long dry run, list the root's document ids once, the same ones the planned run
+would check (every id for `--any-tile-type`; for the default, only those whose `tools` include
+`Dataflow`), shuffle them so each batch mixes old and new, and write them to batch files in
+`scripts/output/`. Run each batch with
 `$(sed 's/^/--doc /' <batch file>)`; zsh splits the command substitution into arguments, and a
 batch of over 1,000 ids fits on the command line. Run them in the background, one at a time,
 swapping the key in for each run and back after it exits.
@@ -109,7 +104,7 @@ file, check that the file has ids.
 
 **Skips:** a document skipped because it changed recently (still being edited) needs a second run
 later; add it to the follow-ups. A document the script refuses for its own reasons stays as it is;
-list it in the record.
+count it, with its reason, in the record; the S3 summary lists it.
 
 **Record the runs** that wrote, as "Recording a run" in `scripts/migrations/README.md` describes:
 upload the migration's logs to its S3 folder with `scripts/upload-migration-logs.ts`
@@ -154,8 +149,8 @@ Check the release list shows it as Latest, with no Pre-release badge.
   `GET /rest/api/3/project/CLUE/versions` to find the id, then
   `PUT /rest/api/3/version/<id>` with `{"released": true, "releaseDate": "YYYY-MM-DD"}`.
   `/version/<id>/unresolvedIssueCount` shows what's still open; read it after closing the release
-  story, which otherwise counts as open. It can lag the transition: right after closing the story
-  it still counted it, and a minute later it didn't. If it's off by the story you just closed,
+  story, which otherwise counts as open. It can lag the transition by a minute or so. If it's off
+  by the story you just closed,
   check with a JQL search (`fixVersion = "<X.Y.Z>" AND resolution is EMPTY`) and read it again. Unlike the Jira UI, the API doesn't make you move
   unresolved issues. Leave a story whose code shipped on this version. An open story nobody
   triaged may be a clone of one in the release, since cloning keeps the fix version: look at its

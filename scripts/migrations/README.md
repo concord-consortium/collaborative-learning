@@ -13,15 +13,15 @@ as `backfill-group-document-axes.ts` and those in `metadata-repair/`.
 - Make a dry run the default, and give it a flag (`--apply`) that makes it write.
 - Write a JSON report to `scripts/output/` for every run, dry runs included.
 - Put in the report the project, the commit it ran from and the run's times, and refuse a run that
-  writes unless the commit is pushed and `scripts/` has no uncommitted changes.
-  `scripts/lib/migration-run.ts` has the helpers; `fix-out-of-order-history.ts` shows how to use
-  them.
+  writes from a commit that breaks "Push first" below. `scripts/lib/migration-run.ts` has the
+  helpers; `fix-out-of-order-history.ts` shows how to use them.
 - Give the commands, options and skip cases in the script's header.
 
 ## Running one
 
 - **Push first.** Commit and push the script before a run that writes, and run it from that
-  commit, so the sha in its report names code anyone can check out.
+  commit with no uncommitted changes under `scripts/`, so the sha in its report names code anyone
+  can check out.
 - **Staging, then production.** On each, a dry run first, then, once its report looks right, the
   run that writes. Scripts read `scripts/serviceAccountKey.json`; "Local Setup" in
   [scripts/README.md](../README.md) says how to target staging.
@@ -48,9 +48,9 @@ while testing a script aren't recorded.
    `scripts/upload-migration-logs.ts`, which shows what it would upload first. It skips files
    already uploaded with the same contents, so a later run's files can be added to the folder, and
    never replaces an uploaded file other than the summary.
-2. **Add a row to [runs.md](runs.md)** for each project's run that writes. The repository is
-   public, so a row gives counts and roots, not document ids or demo space names; those are in the
-   S3 folder.
+2. **Add a row to [runs.md](runs.md)** for each project's run that writes. A row gives counts and
+   roots, never document ids, since the repository is public; it's an index, so the lists of
+   documents and demo spaces stay in the S3 folder.
 
 **Follow-up runs**, such as a retry of a document skipped because it was being edited, belong to
 the same migration:
