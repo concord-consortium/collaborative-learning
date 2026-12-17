@@ -51,8 +51,11 @@ export function learnContext(source: ContextPacket) {
   for (let kept = (workspace?.tiles.length ?? 0) - 1; kept >= 1 && !fits(); kept--) {
     const tiles = workspace!.tiles.slice(0, kept);
     const tileIds = new Set(tiles.map(tile => tile.tile_id));
-    const nodeIds = new Set(tiles.flatMap(tile =>
+    const nodesOf = (from: typeof tiles) => new Set(from.flatMap(tile =>
       tile.type === "Dataflow" ? ((tile as ProjectedDataflowTile).content.nodes ?? []).map(node => node.id) : []));
+    // A copied tile keeps its node ids, so a value naming a node also in a dropped tile may be the dropped one's.
+    const droppedNodes = nodesOf(workspace!.tiles.slice(kept));
+    const nodeIds = new Set([...nodesOf(tiles)].filter(id => !droppedNodes.has(id)));
     const used = new Set(tiles.flatMap(tile => tile.shared_model_ids ?? []));
     const attached = new Set(workspace!.tiles.flatMap(tile => tile.shared_model_ids ?? []));
     const sharedModels = workspace!.shared_models?.filter(model =>

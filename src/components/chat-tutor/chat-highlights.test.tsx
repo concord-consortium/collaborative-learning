@@ -42,6 +42,20 @@ describe("Chat highlight buttons", () => {
     expect(screen.getByRole("button", { name: /the live output/ })).toBeInTheDocument();
   });
 
+  it.each([
+    ["an object", "the device block", "Show me the device block"],
+    ["an instruction", "Show the device block", "Show me the device block"],
+    ["an instruction that names the student", "show me the device block", "Show me the device block"],
+    ["a word starting with show", "Shown values", "Show me Shown values"],
+  ])("reads naturally when the label is worded as %s", (_case, label, name) => {
+    const worded: ChatTurn = { id: "t3", sender: "assistant", text: "Look.",
+      highlights: [{ tileId: "tileA", objectId: "nodeA", label }] };
+    render(<Chat enableHighlights chat={chatResult([worded])} activeHighlightKey="t3:0" />);
+    expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    expect(screen.getByTestId("chat-highlight-live"))
+      .toHaveTextContent(name.replace(/^Show me/, "Highlighting"));
+  });
+
   it("renders no buttons for a turn without highlights", () => {
     render(<Chat enableHighlights chat={chatResult([{ id: "t2", sender: "assistant", text: "Just words." }])} />);
     expect(screen.queryByTestId("chat-highlights")).not.toBeInTheDocument();

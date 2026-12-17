@@ -124,6 +124,10 @@ const DebugTurn: React.FC<{ turn: ChatTurn }> = ({ turn }) => {
   );
 };
 
+// Some tutors word a label as an instruction ("Show the device block"), others as the object itself,
+// so a leading "Show" or "Show me" is dropped before the label follows "Show me" or "Highlighting".
+const highlightedObject = (label: string) => label.replace(/^show(?:\s+me)?\s+/i, "");
+
 export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTitle, introText,
     onHighlightHover, onHighlightToggle, activeHighlightKey, enableHighlights = false, isHighlightAvailable }) => {
   const { turns, error, pending, timedOut, sendMessage, header, delivery, recover } = chat;
@@ -252,7 +256,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
     for (const turn of turns) {
       const index = turn.highlights?.findIndex((h, i) => highlightKey(turn.id, i) === activeHighlightKey &&
         (!isHighlightAvailable || isHighlightAvailable(h)));
-      if (index !== undefined && index >= 0) return turn.highlights?.[index].label ?? "";
+      if (index !== undefined && index >= 0) return highlightedObject(turn.highlights?.[index].label ?? "");
     }
     return "";
   }, [activeHighlightKey, turns, isHighlightAvailable]);
@@ -371,7 +375,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                             ? undefined : cur)}
                           onClick={() => onHighlightToggle?.(turn.id, index)}
                         >
-                          Show me {highlight.label}
+                          Show me {highlightedObject(highlight.label)}
                         </button>
                       ))}
                     </div>

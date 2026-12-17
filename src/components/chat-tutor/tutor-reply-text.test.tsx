@@ -34,6 +34,12 @@ describe("TutorReplyText", () => {
       .toEqual(["bold", "italic", "underscored"]);
   });
 
+  it("adds no backslash inside a code block that follows one closed at the end of a code line", () => {
+    renderReply("```\nlet s = 1;```\n```\nsensor_1 = 3 * 4\n```");
+    const blocks = Array.from(screen.getByTestId("reply").querySelectorAll("code")).map(code => code.textContent);
+    expect(blocks).toEqual(["let s = 1;", "sensor_1 = 3 * 4\n"]);
+  });
+
   it("adds no backslash inside fenced code", () => {
     renderReply("```\nsensor_1 = 3 * 4\n```\n\nThen sensor_2.");
     const reply = screen.getByTestId("reply");

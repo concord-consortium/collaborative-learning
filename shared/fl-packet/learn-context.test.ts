@@ -116,6 +116,18 @@ describe("learnContext", () => {
     expect(result.clue_reference.measurements.map(m => m.node_id)).toEqual(["n-demo", "n-live"]);
   });
 
+  it("drops a run value whose node a dropped copy of a kept tile also has", () => {
+    const source = packet("degrees");
+    const ran = source.workspace_state!.tiles[0];
+    const copy = projectDataflowTile({ type: "Dataflow", program: { ...program, recentTicks: [] } }, "tile-0");
+    source.workspace_state!.tiles = [copy, ran];
+    expect(source.run_state!.values.length).toBeGreaterThan(0);
+    ran.title = "t".repeat(kMaxPacketBytes - 1000 - JSON.stringify(source).length);
+    const result = learnContext(source);
+    expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-0"]);
+    expect(result.run_state).toBeUndefined();
+  });
+
   it("replaces an over-cap workspace with a declared omission and leaves its input alone", () => {
     const source = packet("proportion");
     source.workspace_state!.tiles[0].title = "t".repeat(8000);
