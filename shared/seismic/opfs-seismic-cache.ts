@@ -6,6 +6,8 @@ import { decodeLocation, encodeLocation, getStationPrefix, parseStationPrefix } 
 export interface SeismicCache {
   writeDayChunk(station: StationData, day: number, bytes: ArrayBuffer): Promise<void>;
   readDayChunk(station: StationData, day: number): Promise<ArrayBuffer | null>;
+  /** When a day's file was written, in Unix seconds. Null if there is no file, or it's empty. */
+  dayWrittenAt(station: StationData, day: number): Promise<number | null>;
   scanCachedDays(station: StationData, startDay: number, endDay: number): Promise<Set<number>>;
   listStations(): Promise<StationData[]>;
   stationRawBytes(station: StationData, startDay: number, endDay: number): Promise<number>;
@@ -60,6 +62,20 @@ export function createOpfsCache(
         const handle = await dir.getFileHandle(fileName(day), options);
         const file = await handle.getFile();
         return await file.arrayBuffer();
+      } catch (err) {
+        if (isNotFound(err)) return null;
+        throw err;
+      }
+    },
+
+    async dayWrittenAt(station, day) {
+      const options = { create: false };
+      try {
+        const dir = await channelYearDir(station, day, options);
+        const handle = await dir.getFileHandle(fileName(day), options);
+        const file = await handle.getFile();
+        // An interrupted writeDayChunk leaves an empty file
+        return file.size > 0 ? file.lastModified / 1000 : null;
       } catch (err) {
         if (isNotFound(err)) return null;
         throw err;

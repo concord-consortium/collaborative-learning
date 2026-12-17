@@ -13,10 +13,13 @@ import {
 import { fetchEnvelopeTile } from "../../../../shared/seismic/envelopes/envelope-fetcher";
 import { fetchRawSeismicData, fetchStationMetadata } from "../../../../shared/seismic/earthscope-client";
 import { getMetadataForChannel } from "../../../../shared/seismic/channel-metadata-utils";
+import { extractMiniseedRecords } from "../../../../shared/seismic/miniseed-records";
+import { createOpfsCache, SeismicCache } from "../../../../shared/seismic/opfs-seismic-cache";
+import { dayIndex, dayRange } from "../../../../shared/seismic/seismic-day";
 import { miniseed } from "seisplotjs";
 import {
   EnvelopeTileData, ChannelMetadata, NullableNumberArray, SeismicViewportParams, ViewportQueryResult, RawSegment,
-  StationData, StationId, TimeRange, StationQuery
+  StationData, StationId, TimeRange
 } from "../../../../shared/seismic/seismic-types";
 
 type EnvelopeCacheEntry = EnvelopeTileData | "loading" | "missing";
@@ -36,7 +39,11 @@ export function isSettledCopy(dataEndSec: number, copiedAtSec: number) {
   return copiedAtSec >= dataEndSec + RAW_DATA_SETTLE_SECONDS;
 }
 
+/** The files of raw data, one per UTC day, that envelope and model processing save on this device. */
+type DayFileCache = Pick<SeismicCache, "dayWrittenAt" | "readDayChunk">;
+
 export interface SeismicQueryServiceOptions {
+  dayCache?: DayFileCache;
   maxRawCacheBytes?: number;
 }
 
@@ -75,16 +82,22 @@ export class SeismicQueryService {
   /** In-flight AbortControllers keyed by callerId */
   private inflightByCallerId: Map<string, Map<string, AbortController>> = new Map();
 
+  private dayCache: DayFileCache;
   private maxRawCacheBytes: number;
 
-  constructor({ maxRawCacheBytes = MAX_RAW_CACHE_BYTES }: SeismicQueryServiceOptions = {}) {
+  constructor({
+    dayCache = createOpfsCache(), maxRawCacheBytes = MAX_RAW_CACHE_BYTES
+  }: SeismicQueryServiceOptions = {}) {
+    this.dayCache = dayCache;
     this.maxRawCacheBytes = maxRawCacheBytes;
     makeAutoObservable<
-      SeismicQueryService, "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleRawKeys"
+      SeismicQueryService,
+      "dayCache" | "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleRawKeys"
     >(this, {
       envelopeCache: observable,
       rawCache: observable,
       metadataCache: observable,
+      dayCache: false,
       maxRawCacheBytes: false,
       rawCacheOrder: false,
       visibleRawKeys: false,
@@ -295,13 +308,8 @@ export class SeismicQueryService {
       };
 
       if (raw) {
-        const chunkStartISO = DateTime.fromSeconds(index * RAW_CHUNK_DURATION, { zone: "utc" }).toISO();
-        const chunkEndISO = DateTime.fromSeconds((index + 1) * RAW_CHUNK_DURATION, { zone: "utc" }).toISO();
-        if (!chunkStartISO || !chunkEndISO) continue;
-
-        this.fetchAndParseRaw(
-          { ...stationData, startTime: chunkStartISO, endTime: chunkEndISO }, metadata, controller.signal
-        ).then(segments => {
+        const range = { start: index * RAW_CHUNK_DURATION, end: (index + 1) * RAW_CHUNK_DURATION };
+        this.loadRawChunk(stationData, range, metadata, controller.signal).then(segments => {
           runInAction(() => {
             this.setRawCache(key, segments.length > 0 ? segments : "missing");
           });
@@ -458,14 +466,55 @@ export class SeismicQueryService {
     return metadata;
   }
 
-  private async fetchAndParseRaw(
-    query: StationQuery, metadata: ChannelMetadata[], signal: AbortSignal
+  /** Load a chunk from its day's file if there is a usable one, and otherwise download it. */
+  private async loadRawChunk(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
+    const segments = await this.readRawFromDisk(stationData, range, metadata);
+    if (signal.aborted) throw new DOMException("Raw chunk load canceled", "AbortError");
+    return segments ?? this.downloadRaw(stationData, range, metadata, signal);
+  }
+
+  /**
+   * Read a chunk from the file of its day. Returns null if that can't supply it for any reason,
+   * since the chunk can be downloaded instead.
+   */
+  private async readRawFromDisk(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[]
+  ): Promise<RawSegment[] | null> {
+    try {
+      const day = dayIndex(range.start);
+      const writtenAt = await this.dayCache.dayWrittenAt(stationData, day);
+      if (writtenAt === null || !isSettledCopy(dayRange(day).end, writtenAt)) return null;
+      const dayBuffer = await this.dayCache.readDayChunk(stationData, day);
+      if (!dayBuffer) return null;
+      // Parsing a whole day can block the page for seconds, so parse only this chunk's records.
+      const segments = this.parseRaw(extractMiniseedRecords(dayBuffer, range), stationData, range, metadata);
+      return segments.length > 0 ? segments : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async downloadRaw(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
+  ): Promise<RawSegment[]> {
+    const query = {
+      ...stationData,
+      startTime: new Date(range.start * 1000).toISOString(),
+      endTime: new Date(range.end * 1000).toISOString()
+    };
     // Newer data is kept out of the browser's cache altogether. Otherwise a copy that was stored too
     // early would be reused once the data itself is old enough.
-    const isSettled = isSettledCopy(DateTime.fromISO(query.endTime).toSeconds(), Date.now() / 1000);
-    const response = await fetchRawSeismicData(query, { cache: isSettled ? "force-cache" : "no-store", signal });
-    const buffer = await response.arrayBuffer();
+    const cache = isSettledCopy(range.end, Date.now() / 1000) ? "force-cache" : "no-store";
+    const response = await fetchRawSeismicData(query, { cache, signal });
+    return this.parseRaw(await response.arrayBuffer(), stationData, range, metadata);
+  }
+
+  /** Parse miniSEED data into segments, keeping only the samples in [range.start, range.end). */
+  private parseRaw(
+    buffer: ArrayBuffer, stationData: StationData, range: TimeRange, metadata: ChannelMetadata[]
+  ): RawSegment[] {
     const records = miniseed.parseDataRecords(buffer);
     const seismogram = miniseed.merge(records);
 
@@ -473,15 +522,21 @@ export class SeismicQueryService {
     const segments: RawSegment[] = [];
     if (seismogram && seismogram.segments) {
       for (const seg of seismogram.segments) {
-        const segStartTime = seg.startTime.toSeconds();
-        const sensitivity = getMetadataForChannel(metadata, query, segStartTime)?.scale ?? 1;
-        const sampleRate = seg.sampleRate;
-        const y = seg.y;
-        const samples = new Float64Array(y.length);
-        for (let i = 0; i < y.length; i++) {
-          samples[i] = y[i] / sensitivity;
+        const { sampleRate, y } = seg;
+        const segStart = seg.startTime.toSeconds();
+        // A boundary sample's computed time can be off by a fraction of a microsecond. The 0.01-sample
+        // allowance makes both chunks agree that it belongs to the later one.
+        const firstIndex = Math.max(0, Math.ceil((range.start - segStart) * sampleRate - 0.01));
+        const endIndex = Math.min(y.length, Math.ceil((range.end - segStart) * sampleRate - 0.01));
+        if (endIndex <= firstIndex) continue;
+
+        const startTime = segStart + firstIndex / sampleRate;
+        const sensitivity = getMetadataForChannel(metadata, stationData, startTime)?.scale ?? 1;
+        const samples = new Float64Array(endIndex - firstIndex);
+        for (let i = 0; i < samples.length; i++) {
+          samples[i] = y[firstIndex + i] / sensitivity;
         }
-        segments.push({ startTime: segStartTime, sampleRate, samples });
+        segments.push({ startTime, sampleRate, samples });
       }
     }
     return segments;
