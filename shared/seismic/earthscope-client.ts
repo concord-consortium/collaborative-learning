@@ -33,6 +33,8 @@ export function getLocalBaseUrl(): string | null {
 
 export interface EarthscopeOptions {
   baseUrl?: string | null;
+  /** How raw data requests use the browser's cache. Only the proxy honors this, not the local or mock modes. */
+  cache?: RequestCache;
   proxy?: boolean;
   signal?: AbortSignal;
 }
@@ -132,7 +134,13 @@ async function fetchFromProxy(
     start: startTime, end: endTime,
   });
   const url = `${base}/earthscope/cached/dataselect/1/query?${params}`;
-  const response = await fetch(url, { signal: options?.signal });
+  const { cache, signal } = options ?? {};
+  let response = await fetch(url, { cache, signal });
+  if (!response.ok && cache === "force-cache") {
+    // The browser also stores error responses, and "force-cache" would return the same one every
+    // time. "reload" asks the server again and replaces the stored response.
+    response = await fetch(url, { cache: "reload", signal });
+  }
   if (!response.ok) {
     throw new Error(`dataselect ${response.status}: ${response.statusText}`);
   }

@@ -367,3 +367,20 @@ describe("SeismicQueryService visible chunks", () => {
     expect(chunkKeys(service)).toEqual([0]);
   });
 });
+
+describe("SeismicQueryService browser cache", () => {
+  const kWeek = 7 * 86400;
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ["force-cache", "a week", kWeek],
+    ["no-store", "just under a week", kWeek - 1],
+  ])("uses %s for a chunk that ended %s ago", async (cache, _label, age) => {
+    mockFetch.mockReset();
+    mockRawChunks();
+    jest.spyOn(Date, "now").mockReturnValue((kChunkSeconds + age) * 1000);
+    await showChunk(new SeismicQueryService(), "caller", 0);
+    const rawCall = mockFetch.mock.calls.find(([url]) => url.includes("dataselect"));
+    expect(rawCall?.[1]).toMatchObject({ cache });
+  });
+});

@@ -25,6 +25,17 @@ type RawCacheEntry = RawSegment[] | "loading" | "missing";
 /** Limit on the decoded samples in rawCache: about 35 hours of data at 200 Hz, or 6 days at 50 Hz. */
 export const MAX_RAW_CACHE_BYTES = 200_000_000;
 
+/** How long after raw data is recorded a copy of it can be trusted to be complete. */
+export const RAW_DATA_SETTLE_SECONDS = 7 * 86400;
+
+/**
+ * Whether a copy of raw data was made long enough after the data ended to be reused. Data can
+ * reach EarthScope late, so an earlier copy may have gaps that were filled in since.
+ */
+export function isSettledCopy(dataEndSec: number, copiedAtSec: number) {
+  return copiedAtSec >= dataEndSec + RAW_DATA_SETTLE_SECONDS;
+}
+
 export interface SeismicQueryServiceOptions {
   maxRawCacheBytes?: number;
 }
@@ -450,7 +461,10 @@ export class SeismicQueryService {
   private async fetchAndParseRaw(
     query: StationQuery, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
-    const response = await fetchRawSeismicData(query, { signal });
+    // Newer data is kept out of the browser's cache altogether. Otherwise a copy that was stored too
+    // early would be reused once the data itself is old enough.
+    const isSettled = isSettledCopy(DateTime.fromISO(query.endTime).toSeconds(), Date.now() / 1000);
+    const response = await fetchRawSeismicData(query, { cache: isSettled ? "force-cache" : "no-store", signal });
     const buffer = await response.arrayBuffer();
     const records = miniseed.parseDataRecords(buffer);
     const seismogram = miniseed.merge(records);
