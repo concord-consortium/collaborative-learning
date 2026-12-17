@@ -522,8 +522,9 @@ export class SeismicQueryService {
       for (const seg of seismogram.segments) {
         const { sampleRate, y } = seg;
         const segStart = seg.startTime.toSeconds();
-        // A boundary sample's computed time can be off by a fraction of a microsecond. The 0.01-sample
-        // allowance makes both chunks agree that it belongs to the later one.
+        // The 0.01-sample allowance absorbs floating-point error, so that both chunks agree a sample on
+        // their boundary belongs to the later one. They can still disagree about one sample if a record
+        // doesn't start on a whole millisecond, since seisplotjs rounds record start times to that.
         const firstIndex = Math.max(0, Math.ceil((range.start - segStart) * sampleRate - 0.01));
         const endIndex = Math.min(y.length, Math.ceil((range.end - segStart) * sampleRate - 0.01));
         if (endIndex <= firstIndex) continue;
