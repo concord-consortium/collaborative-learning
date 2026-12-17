@@ -22,7 +22,12 @@ import {
 type EnvelopeCacheEntry = EnvelopeTileData | "loading" | "missing";
 type RawCacheEntry = RawSegment[] | "loading" | "missing";
 
-const MAX_RAW_CACHE_ENTRIES = 100;
+/** Limit on the decoded samples in rawCache: about 35 hours of data at 200 Hz, or 6 days at 50 Hz. */
+export const MAX_RAW_CACHE_BYTES = 200_000_000;
+
+export interface SeismicQueryServiceOptions {
+  maxRawCacheBytes?: number;
+}
 
 export function envelopeCacheKey(stationData: StationData, level: number, tileIndex: number) {
   return getTileS3Key(stationData, level, tileIndex);
@@ -30,6 +35,11 @@ export function envelopeCacheKey(stationData: StationData, level: number, tileIn
 
 export function rawCacheKey(stationData: StationData, chunkIndex: number) {
   return `${getStationChannelPrefix(stationData)}/raw/${chunkIndex}`;
+}
+
+function rawEntryBytes(entry: RawCacheEntry | undefined) {
+  if (!entry || entry === "loading" || entry === "missing") return 0;
+  return entry.reduce((total, segment) => total + segment.samples.byteLength, 0);
 }
 
 export class SeismicQueryService {
@@ -51,11 +61,16 @@ export class SeismicQueryService {
   /** In-flight AbortControllers keyed by callerId */
   private inflightByCallerId: Map<string, Map<string, AbortController>> = new Map();
 
-  constructor() {
-    makeAutoObservable<SeismicQueryService, "inflightByCallerId">(this, {
+  private maxRawCacheBytes: number;
+
+  constructor({ maxRawCacheBytes = MAX_RAW_CACHE_BYTES }: SeismicQueryServiceOptions = {}) {
+    this.maxRawCacheBytes = maxRawCacheBytes;
+    makeAutoObservable<SeismicQueryService, "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder">(this, {
       envelopeCache: observable,
       rawCache: observable,
       metadataCache: observable,
+      maxRawCacheBytes: false,
+      rawCacheOrder: false,
       // Internal bookkeeping — deep observability would replace inner Maps with
       // observable copies, orphaning the ones registerInflight mutates.
       inflightByCallerId: false,
@@ -463,22 +478,17 @@ export class SeismicQueryService {
     this.rawCacheOrder.delete(key);
   }
 
+  /** Evict the least recently used chunks until the samples are within the limit. */
   private evictRawCache(): void {
-    let checked = 0;
-    const total = this.rawCacheOrder.size;
-    while (this.rawCacheOrder.size > MAX_RAW_CACHE_ENTRIES && checked < total) {
-      const oldest = this.rawCacheOrder.keys().next().value;
-      if (oldest === undefined) break;
-      checked++;
-      // Don't evict entries that are still loading
-      if (this.rawCache.get(oldest) === "loading") {
-        // Move to end so we check the next oldest
-        this.rawCacheOrder.delete(oldest);
-        this.rawCacheOrder.set(oldest, true);
-        continue;
-      }
-      this.rawCache.delete(oldest);
-      this.rawCacheOrder.delete(oldest);
+    let total = 0;
+    for (const entry of this.rawCache.values()) total += rawEntryBytes(entry);
+
+    for (const key of [...this.rawCacheOrder.keys()]) {
+      if (total <= this.maxRawCacheBytes) return;
+      const entry = this.rawCache.get(key);
+      if (entry === "loading") continue;
+      total -= rawEntryBytes(entry);
+      this.deleteRawCache(key);
     }
   }
 

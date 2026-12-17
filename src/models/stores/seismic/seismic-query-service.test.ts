@@ -1,5 +1,8 @@
 import { DateTime } from "luxon";
-import { SeismicQueryService, envelopeCacheKey } from "./seismic-query-service";
+import { miniseed } from "seisplotjs";
+import {
+  MAX_RAW_CACHE_BYTES, SeismicQueryService, envelopeCacheKey, rawCacheKey
+} from "./seismic-query-service";
 import { encodeEnvelopeTile } from "../../../../shared/seismic/envelopes/envelope-codec";
 import { LEVEL_SPACINGS, NO_DATA_SENTINEL } from "../../../../shared/seismic/envelopes/envelope-config";
 import { getTileTimeRange } from "../../../../shared/seismic/envelopes/tile-addressing";
@@ -18,6 +21,40 @@ jest.mock("seisplotjs", () => ({
 }));
 
 const stationData = { network: "AK", station: "K204", channel: "HNZ" };
+
+const kChunkSeconds = 7200;
+const kChunkBytes = 8000; // 1000 Float64 samples
+
+/** Serves every raw chunk as 1000 samples that start at the chunk's start. */
+function mockRawChunks() {
+  (miniseed.parseDataRecords as jest.Mock).mockImplementation(buffer => buffer);
+  (miniseed.merge as jest.Mock).mockImplementation(buffer => ({
+    segments: [{
+      startTime: DateTime.fromSeconds(new Float64Array(buffer)[0]), sampleRate: 1, y: new Float64Array(1000)
+    }]
+  }));
+  mockFetch.mockImplementation(async (url: string) => {
+    if (url.includes("/station/")) return { ok: true, text: async () => "" };
+    const start = new URL(url).searchParams.get("start");
+    const startSec = start ? DateTime.fromISO(start).toSeconds() : 0;
+    return { ok: true, status: 200, arrayBuffer: async () => new Float64Array([startSec]).buffer };
+  });
+}
+
+const chunkView = (chunk: number): SeismicViewportParams => ({
+  stationData,
+  startTime: DateTime.fromSeconds(chunk * kChunkSeconds, { zone: "utc" }),
+  endTime: DateTime.fromSeconds(chunk * kChunkSeconds + 600, { zone: "utc" }),
+  pixelWidth: 1000,
+});
+
+async function showChunk(service: SeismicQueryService, callerId: string, chunk: number) {
+  service.loadViewport(callerId, chunkView(chunk));
+  await new Promise(resolve => setTimeout(resolve, 0));
+}
+
+const chunkKeys = (service: SeismicQueryService) =>
+  [...service.rawCache.keys()].map(key => Number(key.split("/").pop())).sort((a, b) => a - b);
 
 describe("SeismicQueryService", () => {
   describe("selectLevel", () => {
@@ -262,5 +299,37 @@ describe("getMetadata", () => {
 
     const metaMissing = await service.getMetadata({ ...stationData, location: "10" }, t);
     expect(metaMissing).toBeUndefined();
+  });
+});
+
+describe("SeismicQueryService raw cache limit", () => {
+  beforeEach(() => {
+    mockFetch.mockReset();
+    mockRawChunks();
+  });
+
+  it("defaults to 200 MB", () => {
+    expect(MAX_RAW_CACHE_BYTES).toBe(200_000_000);
+  });
+
+  it("evicts the least recently used chunk when the samples pass the limit", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: 3 * kChunkBytes });
+    for (const chunk of [0, 1, 2]) await showChunk(service, "caller", chunk);
+    expect(chunkKeys(service)).toEqual([0, 1, 2]);
+
+    service.query(chunkView(0)); // now 1 is the least recently used
+    await showChunk(service, "caller", 3);
+    expect(chunkKeys(service)).toEqual([0, 2, 3]);
+  });
+
+  it("keeps a chunk that is still loading", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
+    const serveChunk = mockFetch.getMockImplementation()!;
+    mockFetch.mockImplementation((url: string) =>
+      url.includes("start=1970-01-01T18") ? new Promise(() => undefined) : serveChunk(url));
+    await showChunk(service, "slow", 9); // 18:00 on the first day
+    for (const chunk of [0, 1, 2]) await showChunk(service, "caller", chunk);
+    expect(service.rawCache.get(rawCacheKey(stationData, 9))).toBe("loading");
+    expect(chunkKeys(service)).toEqual([2, 9]);
   });
 });
