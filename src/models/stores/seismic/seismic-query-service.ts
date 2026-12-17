@@ -498,11 +498,10 @@ export class SeismicQueryService {
   private async downloadRaw(
     stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
-    const query = {
-      ...stationData,
-      startTime: new Date(range.start * 1000).toISOString(),
-      endTime: new Date(range.end * 1000).toISOString()
-    };
+    // Leave out the milliseconds. Browsers can hold copies under URLs that include them, stored
+    // without checking the data's age, and "force-cache" would reuse those.
+    const toQueryTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
+    const query = { ...stationData, startTime: toQueryTime(range.start), endTime: toQueryTime(range.end) };
     // Newer data is kept out of the browser's cache altogether. Otherwise a copy that was stored too
     // early would be reused once the data itself is old enough.
     const cache = isSettledCopy(range.end, Date.now() / 1000) ? "force-cache" : "no-store";

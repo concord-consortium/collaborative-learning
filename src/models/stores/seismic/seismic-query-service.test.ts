@@ -383,6 +383,16 @@ describe("SeismicQueryService browser cache", () => {
     const rawCall = mockFetch.mock.calls.find(([url]) => url.includes("dataselect"));
     expect(rawCall?.[1]).toMatchObject({ cache });
   });
+
+  it("doesn't share URLs with copies stored without checking their age, which have milliseconds", async () => {
+    mockFetch.mockReset();
+    mockRawChunks();
+    await showChunk(new SeismicQueryService(), "caller", 0);
+    const rawCall = mockFetch.mock.calls.find(([url]) => url.includes("dataselect"));
+    const { searchParams } = new URL(rawCall?.[0]);
+    expect(searchParams.get("start")).toBe("1970-01-01T00:00:00Z");
+    expect(searchParams.get("end")).toBe("1970-01-01T02:00:00Z");
+  });
 });
 
 describe("SeismicQueryService loads shared by two callers", () => {
