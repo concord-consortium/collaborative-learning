@@ -43,17 +43,15 @@ describe("Chat highlight buttons", () => {
   });
 
   it.each([
-    ["an object", "the device block", "Show me the device block"],
-    ["an instruction", "Show the device block", "Show me the device block"],
-    ["an instruction that names the student", "show me the device block", "Show me the device block"],
-    ["a word starting with show", "Shown values", "Show me Shown values"],
-  ])("reads naturally when the label is worded as %s", (_case, label, name) => {
+    ["an object", "the device block"],
+    ["an instruction", "Inspect Sensor 1"],
+    ["a role and a name", "Combines: Math 1"],
+  ])("shows a label worded as %s exactly as the tutor wrote it", (_case, label) => {
     const worded: ChatTurn = { id: "t3", sender: "assistant", text: "Look.",
       highlights: [{ tileId: "tileA", objectId: "nodeA", label }] };
     render(<Chat enableHighlights chat={chatResult([worded])} activeHighlightKey="t3:0" />);
-    expect(screen.getByRole("button", { name })).toBeInTheDocument();
-    expect(screen.getByTestId("chat-highlight-live"))
-      .toHaveTextContent(name.replace(/^Show me/, "Highlighting"));
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent(`Highlighted: ${label}`);
   });
 
   it("renders no buttons for a turn without highlights", () => {
@@ -119,7 +117,7 @@ describe("Chat highlight buttons", () => {
   // the label persists.
   it("announces the pinned highlight, and clears on release", () => {
     const { rerender } = render(<Chat enableHighlights chat={chatResult([turn])} activeHighlightKey="t1:1" />);
-    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("Highlighting the live output");
+    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("Highlighted: the live output");
 
     rerender(<Chat enableHighlights chat={chatResult([turn])} />);
     expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("");
