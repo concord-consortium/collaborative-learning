@@ -70,8 +70,11 @@ export class SeismicQueryService {
   /** Tracks access order for rawCache LRU eviction (plain Map, not observable) */
   private rawCacheOrder: Map<string, true> = new Map();
 
-  /** Raw chunk keys that each caller is showing, which are never evicted. Keyed by callerId. */
-  private visibleRawKeys: Map<string, Set<string>> = new Map();
+  /**
+   * Cache keys of the raw chunks or envelope tiles that each caller is showing, keyed by callerId.
+   * These raw chunks are never evicted, and a fetch that any caller still needs isn't canceled.
+   */
+  private visibleKeys: Map<string, Set<string>> = new Map();
 
   /** Station metadata cache keyed by "{network}_{station}" */
   metadataCache: Map<string, ChannelMetadata[]> = observable.map();
@@ -92,7 +95,7 @@ export class SeismicQueryService {
     this.maxRawCacheBytes = maxRawCacheBytes;
     makeAutoObservable<
       SeismicQueryService,
-      "dayCache" | "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleRawKeys"
+      "dayCache" | "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleKeys"
     >(this, {
       envelopeCache: observable,
       rawCache: observable,
@@ -100,7 +103,7 @@ export class SeismicQueryService {
       dayCache: false,
       maxRawCacheBytes: false,
       rawCacheOrder: false,
-      visibleRawKeys: false,
+      visibleKeys: false,
       // Internal bookkeeping — deep observability would replace inner Maps with
       // observable copies, orphaning the ones registerInflight mutates.
       inflightByCallerId: false,
@@ -151,7 +154,7 @@ export class SeismicQueryService {
    * Fetches already underway continue, since another caller may be waiting on the same chunk.
    */
   releaseViewport(callerId: string): void {
-    this.visibleRawKeys.delete(callerId);
+    this.visibleKeys.delete(callerId);
     this.evictRawCache();
   }
 
@@ -269,14 +272,10 @@ export class SeismicQueryService {
       }
     }
 
-    if (raw) {
-      this.visibleRawKeys.set(callerId, neededKeys);
-    } else {
-      this.visibleRawKeys.delete(callerId);
-    }
+    this.visibleKeys.set(callerId, neededKeys);
 
     // Cancel stale fetches for this caller
-    this.cancelStale(callerId, neededKeys);
+    this.cancelStale(callerId);
 
     if (toFetch.length === 0) return;
 
@@ -569,6 +568,11 @@ export class SeismicQueryService {
     this.rawCacheOrder.delete(key);
   }
 
+  /** Whether any caller is showing a raw chunk or envelope tile. */
+  private isVisible(key: string): boolean {
+    return [...this.visibleKeys.values()].some(keys => keys.has(key));
+  }
+
   /**
    * Evict the least recently used chunks until the samples are within the limit. Chunks that are
    * loading or being shown are kept, even if that leaves the cache over the limit.
@@ -577,11 +581,10 @@ export class SeismicQueryService {
     let total = 0;
     for (const entry of this.rawCache.values()) total += rawEntryBytes(entry);
 
-    const visibleKeys = new Set([...this.visibleRawKeys.values()].flatMap(keys => [...keys]));
     for (const key of [...this.rawCacheOrder.keys()]) {
       if (total <= this.maxRawCacheBytes) return;
       const entry = this.rawCache.get(key);
-      if (entry === "loading" || visibleKeys.has(key)) continue;
+      if (entry === "loading" || this.isVisible(key)) continue;
       total -= rawEntryBytes(entry);
       this.deleteRawCache(key);
     }
@@ -589,12 +592,13 @@ export class SeismicQueryService {
 
   // --- Cancellation helpers ---
 
-  private cancelStale(callerId: string, neededKeys: Set<string>): void {
+  private cancelStale(callerId: string): void {
     const callerInflight = this.inflightByCallerId.get(callerId);
     if (!callerInflight) return;
 
     for (const [key, controller] of callerInflight) {
-      if (!neededKeys.has(key)) {
+      // Another caller may be waiting on this fetch, since only the first to need a key starts one
+      if (!this.isVisible(key)) {
         controller.abort();
         callerInflight.delete(key);
 

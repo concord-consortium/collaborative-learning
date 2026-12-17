@@ -384,3 +384,45 @@ describe("SeismicQueryService browser cache", () => {
     expect(rawCall?.[1]).toMatchObject({ cache });
   });
 });
+
+describe("SeismicQueryService loads shared by two callers", () => {
+  /** Holds back every data response until `respond` is called, and rejects the canceled ones. */
+  function holdResponses() {
+    mockFetch.mockReset();
+    mockRawChunks();
+    const serve = mockFetch.getMockImplementation()!;
+    let respond: () => void = () => undefined;
+    const released = new Promise<void>(resolve => { respond = resolve; });
+    mockFetch.mockImplementation((url: string, options?: { signal?: AbortSignal }) => {
+      if (url.includes("/station/")) return serve(url);
+      return new Promise((resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        released.then(() => resolve(serve(url)));
+      });
+    });
+    return () => respond();
+  }
+
+  it("finishes loading a raw chunk for one caller when the other scrolls away", async () => {
+    const respond = holdResponses();
+    const service = new SeismicQueryService();
+    await showChunk(service, "scroller", 100);
+    await showChunk(service, "still", 100); // already loading, so this starts nothing
+    await showChunk(service, "scroller", 101);
+    respond();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(service.query(chunkView(100)).isLoading).toBe(false);
+  });
+
+  it("finishes loading an envelope tile for one caller when the other scrolls away", async () => {
+    const respond = holdResponses();
+    const service = new SeismicQueryService();
+    const zoomedOut = { ...chunkView(100), pixelWidth: 1 };
+    service.loadViewport("scroller", zoomedOut);
+    service.loadViewport("still", zoomedOut);
+    await showChunk(service, "scroller", 101);
+    respond();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(service.query(zoomedOut).isLoading).toBe(false);
+  });
+});
