@@ -102,4 +102,28 @@ describe("SeismicQueryService day files", () => {
     expect(dataRequests()[0]).toContain("start=2026-02-02");
     expect(service.rawCache.has(rawCacheKey(stationData, S / 7200))).toBe(false);
   });
+
+  it("can still cancel a chunk's second load after its first, canceled load finishes", async () => {
+    const reads: Array<(value: number | null) => void> = [];
+    const firstDay = dayIndex(kDayStart);
+    const service = makeService({
+      dayWrittenAt: (_station, day) =>
+        day === firstDay ? new Promise(resolve => { reads.push(resolve); }) : Promise.resolve(null),
+    });
+    const show = async (startSec: number) => {
+      service.loadViewport("caller", view(startSec, startSec + 60));
+      await flush();
+    };
+    await show(S);
+    await show(S + 86400);
+    await show(S);
+    expect(reads).toHaveLength(2);
+    reads[0](null); // the first load ends while the second is still reading
+    await flush();
+    await show(S + 86400);
+    reads[1](null);
+    await flush();
+    expect(dataRequests()).toHaveLength(1);
+    expect(dataRequests()[0]).toContain("start=2026-02-02");
+  });
 });

@@ -173,7 +173,7 @@ export class SeismicQueryService {
       for (const [key, controller] of [...callerInflight]) {
         if (key.startsWith(prefix)) {
           controller.abort();
-          this.removeInflight(callerId, key);
+          this.removeInflight(callerId, key, controller);
         }
       }
     }
@@ -303,7 +303,7 @@ export class SeismicQueryService {
         }
       };
       const finallyFunction = () => {
-        this.removeInflight(callerId, key);
+        this.removeInflight(callerId, key, controller);
       };
 
       if (raw) {
@@ -621,9 +621,11 @@ export class SeismicQueryService {
     callerMap.set(key, controller);
   }
 
-  private removeInflight(callerId: string, key: string): void {
+  private removeInflight(callerId: string, key: string, controller: AbortController): void {
     const callerMap = this.inflightByCallerId.get(callerId);
-    if (callerMap) {
+    // A canceled fetch can finish after the caller has started another for the same key. Leave that
+    // one registered so it can still be canceled.
+    if (callerMap?.get(key) === controller) {
       callerMap.delete(key);
       if (callerMap.size === 0) {
         this.inflightByCallerId.delete(callerId);
