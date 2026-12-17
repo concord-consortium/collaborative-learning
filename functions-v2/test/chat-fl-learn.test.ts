@@ -1,9 +1,11 @@
 import {ReadableStream} from "node:stream/web";
+import * as logger from "firebase-functions/logger";
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
 import {readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
 import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
 import {flChat, FlChatArgs, serializeFlChatBody} from "../src/chat/fl-client";
+import {kPolicyBlockedCode} from "../../shared/chat-delivery";
 import {FlSessionClosedError} from "../src/chat/fl-delivery-error";
 import {LearnConfig, prepareLearnIntent} from "../src/chat/fl-learn-client";
 import {createFlProvider, FlProviderArgs} from "../src/chat/fl-provider";
@@ -399,6 +401,36 @@ describe("confirming a new Learn session", () => {
         .toBe("learn-session");
       expect(fetcher).toHaveBeenCalledTimes(2);
     });
+});
+
+describe("timing each Learn request", () => {
+  const logged = () => (logger.info as jest.Mock).mock.calls
+    .filter(([message]) => message === "Learn request").map(([, fields]) => fields);
+  beforeEach(() => jest.spyOn(logger, "info").mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  test("logs the setup and the turn with their status and timings, and nothing the student wrote", async () => {
+    const fetcher = jest.fn(async (url: string) => url.endsWith("/quest/sessions") ?
+      new Response(JSON.stringify({schema: "fl.quest.session.v1", session_id: "learn-session", status: "prepared",
+        content_release: target.mode}), {headers: {"content-type": "application/json"}}) :
+      new Response(stream(), {headers: {"content-type": "text/event-stream"}}));
+    await flChat({...config, fetchImpl: fetcher as typeof fetch}, reserved());
+    const lines = logged();
+    expect(lines.map((line) => line.path)).toEqual(["/v1/quest/sessions", "/v1/chat"]);
+    for (const line of lines) {
+      expect(line).toMatchObject({requestId: "trace-t1", status: 200, outcome: "ok"});
+      expect(line.headersMs).toBeGreaterThanOrEqual(0);
+      expect(line.totalMs).toBeGreaterThanOrEqual(line.headersMs);
+      expect(line.bytes).toBeGreaterThan(0);
+    }
+    expect(JSON.stringify(lines)).not.toContain(args().prompt);
+  });
+
+  test("logs a refused request with its code", async () => {
+    await expect(flChat({...config, fetchImpl: refusal(403, kPolicyBlockedCode) as typeof fetch}, continuing()))
+      .rejects.toThrow();
+    expect(logged()).toEqual([expect.objectContaining({path: "/v1/chat", status: 403, outcome: kPolicyBlockedCode})]);
+  });
 });
 
 test.each([

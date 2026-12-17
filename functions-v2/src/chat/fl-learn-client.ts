@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import * as logger from "firebase-functions/logger";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
 import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
 import {assertSupportedLearnRelease, parseLearnCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
@@ -106,7 +107,8 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
       return false;
     }
   };
-  const post = async (path: string, body: string, key: string) => {
+  const send = async (path: string, body: string, key: string, timing: {status?: number; headersMs?: number}) => {
+    const started = Date.now();
     let response: Response;
     try {
       response = await fetchImpl(intent.target.baseUrl + path, {method: "POST", redirect: "error",
@@ -116,6 +118,8 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     } catch {
       throw new FlDeliveryError("unknown", "FL_LEARN_TRANSPORT_UNCONFIRMED");
     }
+    timing.status = response.status;
+    timing.headersMs = Date.now() - started;
     if (!response.ok) {
       let code: unknown;
       try {
@@ -168,6 +172,25 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     } finally {
       signal.removeEventListener("abort", abortBody);
       reader.releaseLock();
+    }
+  };
+  // One line per Learn request, so a slow turn can be split between Learn and the rest of the invocation.
+  const post = async (path: string, body: string, key: string) => {
+    const started = Date.now();
+    const timing: {status?: number; headersMs?: number} = {};
+    let outcome = "ok";
+    let bytes: number | undefined;
+    try {
+      const response = await send(path, body, key, timing);
+      bytes = response.text.length;
+      return response;
+    } catch (error) {
+      outcome = error instanceof FlDeliveryError ? error.code : "error";
+      throw error;
+    } finally {
+      logger.info("Learn request", {path: path.startsWith("/v1/sessions/") ? "/v1/sessions/end" : path,
+        requestId: args.context.envelope.trace.request_id, status: timing.status, headersMs: timing.headersMs,
+        totalMs: Date.now() - started, bytes, outcome});
     }
   };
   if (intent.setup) {
