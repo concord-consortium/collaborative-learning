@@ -17,6 +17,8 @@ interface IUseColumnsFromDataSet {
   isLinked?: boolean;
   content: TableContentModelType;
   readOnly?: boolean;
+  /** True when the data can't be changed: the tile or its dataset is read-only. Defaults to `readOnly`. */
+  dataReadOnly?: boolean;
   showRowLabels?: boolean;
   columnChanges: number;
   headerHeight: () => number;
@@ -28,10 +30,14 @@ interface IUseColumnsFromDataSet {
   onSort?: (columnKey: string, direction: TSortDirection) => void;
 }
 export const useColumnsFromDataSet = ({
-  gridContext, dataSet, isLinked, content, readOnly, showRowLabels, columnChanges, headerHeight, rowHeight,
+  gridContext, dataSet, isLinked, content, readOnly, dataReadOnly: _dataReadOnly, showRowLabels, columnChanges, headerHeight, rowHeight,
   RowLabelHeader, RowLabelFormatter, measureColumnWidth, lookupImage, onSort
 }: IUseColumnsFromDataSet) => {
+  const dataReadOnly = _dataReadOnly ?? readOnly;
   const { attributes } = dataSet;
+  // Hidden attributes stay in the dataset but get no column. The key changes when any attribute
+  // is hidden or shown, so the columns are rebuilt.
+  const hiddenKey = attributes.map(attr => attr.hidden ? "1" : "0").join("");
 
   const [columnEditingName, setColumnEditingName] = useState<string>();
   const handleSetColumnEditingName = (column?: TColumn) => {
@@ -54,7 +60,7 @@ export const useColumnsFromDataSet = ({
   // controlsColumn is specified separate from the other columns because its headerRenderer and formatter
   // cannot be defined yet, so they must be attached in a later hook.
   const controlsColumn = useMemo(() => {
-    if (readOnly) return undefined;
+    if (dataReadOnly) return undefined;
     return {
       cellClass: "controls-column",
       headerCellClass: "controls-column-header",
@@ -67,7 +73,7 @@ export const useColumnsFromDataSet = ({
       editable: false,
       frozen: false
     };
-  }, [readOnly]);
+  }, [dataReadOnly]);
 
   const ColumnHeaderCell = useColumnHeaderCell({
     height: headerHeight(),
@@ -76,7 +82,7 @@ export const useColumnsFromDataSet = ({
   });
 
   const columns = useMemo(() => {
-    const cols: TColumn[] = attributes.map(attr => {
+    const cols: TColumn[] = attributes.filter(attr => !attr.hidden).map(attr => {
       const width = measureColumnWidth(attr);
       return {
         ...cellClasses(attr.id),
@@ -91,7 +97,7 @@ export const useColumnsFromDataSet = ({
         sortable: false,
         renderHeaderCell: ColumnHeaderCell,
         renderCell: getCellFormatter({ dataSet, isLinked, lookupImage, rowHeight, width }),
-        renderEditCell: !readOnly && !content.hasExpression(attr.id) ? CellTextEditor : undefined,
+        renderEditCell: !dataReadOnly && !content.hasExpression(attr.id) ? CellTextEditor : undefined,
       };
     });
     cols.unshift({
@@ -114,7 +120,7 @@ export const useColumnsFromDataSet = ({
     columnChanges;  // eslint-disable-line @typescript-eslint/no-unused-expressions
     return cols;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attributes, attributes.length, rowHeight, RowLabelHeader, RowLabelFormatter, readOnly, columnChanges,
+  }, [attributes, attributes.length, hiddenKey, rowHeight, RowLabelHeader, RowLabelFormatter, readOnly, dataReadOnly, columnChanges,
       ColumnHeaderCell, controlsColumn, cellClasses, measureColumnWidth, content, lookupImage, showRowLabels]);
   // attributes.length has been included above so the columns are recreated when columns are added or removed
   // from external means (such as undo/redo). Attribute name changes are picked up via a separate mobx reaction

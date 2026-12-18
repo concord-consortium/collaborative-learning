@@ -62,7 +62,7 @@ export const SortCard: React.FC<IProps> = observer( function SortCard({
       </div>
 
       <div className="content">
-        { content.dataSet.attributes.map((attr)=>{
+        { content.attributes.map((attr)=>{
           return (
             <SortCardAttribute
               key={attr.id}
