@@ -11,7 +11,7 @@ import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { IDataSet, addCasesToDataSet } from "../../../models/data/data-set";
 import {
-  TimelineEvent, TimelineEventSource, eventColorWord, eventsOverlap, kTimelineTileType
+  TimelineEvent, TimelineEventSource, eventColorWord, kTimelineTileType
 } from "../timeline-types";
 import { createStudentEventsDataSet, isStudentEventsDataSet, studentEventCase } from "./student-events";
 
@@ -151,13 +151,12 @@ export const TimelineContentModel = TileContentModel
       if (!attr || ds.cases.length === 0) return "";
       return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
     },
-    // A student event replaces any model event it overlaps: the student is saying what that
-    // stretch of signal really is.
+    // A student event never hides a model event, even where they overlap: both are shown.
     get events(): TimelineEvent[] {
-      const student = readEvents(self.studentEventsDataSet?.dataSet, "student");
-      const model = readEvents(self.sharedDataSet?.dataSet, "model")
-        .filter(m => !student.some(s => eventsOverlap(s, m)));
-      const events = [...model, ...student];
+      const events = [
+        ...readEvents(self.sharedDataSet?.dataSet, "model"),
+        ...readEvents(self.studentEventsDataSet?.dataSet, "student")
+      ];
       events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
       events.forEach((e, i) => e.index = i);
       return events;

@@ -1021,12 +1021,12 @@ describe("student events", () => {
     ]);
   });
 
-  it("drops a model event that a student event overlaps", () => {
+  it("keeps a model event that a student event overlaps", () => {
     withDataSets(model, createStudentDataSet([
       { start: "2026-02-01T00:00:30Z", end: "2026-02-01T00:02:00Z", eventType: kUnknownEventType }
     ]));
     const content = TimelineContentModel.create();
-    expect(content.events.map(e => e.source)).toEqual(["student", "model"]);
+    expect(content.events.map(e => e.source)).toEqual(["model", "student", "model"]);
   });
 
   it("lists the model's types, then the student's, Unknown among them", () => {

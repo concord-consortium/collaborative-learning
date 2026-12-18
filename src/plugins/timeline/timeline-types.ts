@@ -25,12 +25,6 @@ export const kUnknownEventType = "Unknown";
 export const kStudentEventTypes = ["Earthquake", "Noise", "Traffic", "Train", "Aircraft", kUnknownEventType];
 export const kDefaultColorWord = "default";
 
-export function eventsOverlap(
-  a: Pick<TimelineEvent, "windowStart" | "windowEnd">, b: Pick<TimelineEvent, "windowStart" | "windowEnd">
-) {
-  return a.windowStart < b.windowEnd && b.windowStart < a.windowEnd;
-}
-
 export const kEventColorWords = kEventStyles.map(s => s.colorWord);
 const allColorWords = new Set(kEventColorWords);
 

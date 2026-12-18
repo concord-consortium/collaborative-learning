@@ -6,7 +6,7 @@
  * the pointer, or that the saved event lands among the model's marks in the right color.
  *
  * The fixture spans one day with three model events (Earthquake, Noise, Earthquake), none near
- * noon, so an event made at the center of the full view overlaps none of them and replaces nothing.
+ * noon, so an event made at the center of the full view overlaps none of them.
  * The new event is a Traffic, the only red one.
  *
  * The plot and the handles capture the pointer on pointerdown, so clicks and drags go through the
