@@ -290,19 +290,32 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button. Enter edits the label of the selected shape or wire, when there is just one. The keys are
+  // button. On the canvas, Enter edits the label of the selected shape or wire, when there is just one. The keys are
   // handled on the canvas, which takes focus when the empty canvas is clicked; a clicked shape takes
   // focus itself. So typing in the tile's title or a label never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
     const target = e.target as HTMLElement;
     if ((target !== e.currentTarget && !target.classList.contains("flowchart-node")) || readOnly) return;
+    const noModifiers = !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey);
+    // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
+    // label instead, as in the Drawing tile.
+    const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id");
+    if (focusedId && noModifiers && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      if (e.key === "Enter" && content.isSelected(focusedId)) {
+        startLabelEdit(focusedId);
+      } else {
+        content.setSelectedIds([focusedId]);
+      }
+      return;
+    }
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
       e.preventDefault();
       content.deleteSelection();
       // Deleting the shape that has focus would drop focus out of the tile.
       if (target !== e.currentTarget) canvasRef.current?.focus();
-    } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) {
+    } else if (e.key === "Enter" && noModifiers) {
       // Box-selecting a shape selects its wires too, so a wire is only edited when no shape is selected.
       const selectedIds = Array.from(content.selectedIds);
       const shapeIds = selectedIds.filter(id => content.getNode(id));

@@ -129,9 +129,11 @@ function isComposing(e: KeyboardEvent) {
  * the selection again. end() runs first, so the blur that follows finds no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
-  const canvas = textArea?.closest<HTMLElement>(".flowchart-canvas");
+  // Back to the shape if Tab can reach it, so the keyboard carries on from there; else the canvas.
+  const returnTo = textArea?.closest<HTMLElement>(".flowchart-node[tabindex='0']")
+    ?? textArea?.closest<HTMLElement>(".flowchart-canvas");
   end();
-  canvas?.focus();
+  returnTo?.focus();
 }
 
 /** A text box for editing a shape's or a wire's label. */

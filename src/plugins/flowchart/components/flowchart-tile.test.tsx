@@ -290,6 +290,10 @@ describe("FlowchartToolComponent", () => {
       const contentElement = () => onRegisterTileApi.mock.calls[0]?.[0].getFocusableElements?.()?.contentElement;
       return { ...result, onRegisterTileApi, contentElement };
     };
+    const renderLabeled = () => {
+      const result = renderTile();
+      return { ...result, textBox: () => result.container.querySelector<HTMLElement>(".flowchart-label-editor") };
+    };
 
     it("reaches each shape, through the shapes the tile gives the focus trap, and not the zoom controls", () => {
       const { shape, container, contentElement } = renderWithApi();
@@ -316,6 +320,43 @@ describe("FlowchartToolComponent", () => {
       const { shape, onRegisterTileApi } = renderWithApi({ readOnly: true });
       expect(shapeNode(shape, rectId)).not.toHaveAttribute("tabindex");
       expect(onRegisterTileApi).not.toHaveBeenCalled();
+    });
+
+    it.each(["Enter", " "])("%p on a focused shape selects it alone, cancelling the key's default action", key => {
+      const { shape, textBox } = renderLabeled();
+      act(() => { content.setSelectedIds([diamondId]); });
+      const event = keyDown(shapeNode(shape, rectId), key);
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(event.defaultPrevented).toBe(true);
+      expect(textBox()).toBeNull();
+    });
+
+    it("Enter on a focused shape that is already selected edits its label, then focus returns to it", () => {
+      const { shape, textBox } = renderLabeled();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      keyDown(shapeNode(shape, rectId), "Enter");
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(textBox()).not.toBeNull();
+      keyDown(textBox()!, "Enter");
+      expect(textBox()).toBeNull();
+      expect(shapeNode(shape, rectId)).toHaveFocus();
+    });
+
+    it("Enter edits the focused shape, not another shape that is selected", () => {
+      const { shape, textBox } = renderLabeled();
+      act(() => { content.setSelectedIds([diamondId]); });
+      keyDown(shapeNode(shape, rectId), "Enter");
+      keyDown(shapeNode(shape, rectId), "Enter");
+      expect(textBox()).not.toBeNull();
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it("Space on a focused shape that is already selected leaves it selected, without editing", () => {
+      const { shape, textBox } = renderLabeled();
+      act(() => { content.setSelectedIds([rectId]); });
+      keyDown(shapeNode(shape, rectId), " ");
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(textBox()).toBeNull();
     });
   });
 
@@ -358,7 +399,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("grows the shape while typing, then saves the text and size in one action on Enter", () => {
-      const { canvas, shape, textBox: box, editByDoubleClick } = renderForEditing();
+      const { shape, textBox: box, editByDoubleClick } = renderForEditing();
       const spy = jest.spyOn(content, "setNodeLabel");
       const editor = editByDoubleClick(rectId);
       const longText = "Read the sensor value from the pin and save it";
@@ -373,7 +414,8 @@ describe("FlowchartToolComponent", () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(content.getNode(rectId)).toMatchObject({ text: longText, ...size });
       expect(box()).toBeNull();
-      expect(canvas()).toHaveFocus();
+      // Focus goes back to the shape, so the keyboard carries on from there.
+      expect(node).toHaveFocus();
     });
 
     it("tidies the text when saving, keeping line breaks", () => {
@@ -387,14 +429,14 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("cancels the edit on Escape, leaving the label and size alone", () => {
-      const { canvas, textBox: box, editByDoubleClick } = renderForEditing();
+      const { shape, textBox: box, editByDoubleClick } = renderForEditing();
       act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
       const editor = editByDoubleClick(rectId);
       act(() => { fireEvent.change(editor, { target: { value: "Something much longer than before" } }); });
       act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
       expect(box()).toBeNull();
       expect(content.getNode(rectId)).toMatchObject({ text: "Start", width: 120, height: 60 });
-      expect(canvas()).toHaveFocus();
+      expect(shape(rectId).querySelector(".flowchart-node")).toHaveFocus();
     });
 
     it("saves when the text box loses focus or the canvas is pressed", () => {
