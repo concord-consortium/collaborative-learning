@@ -4,10 +4,10 @@ import { encodeLocation, getStationPrefix } from "../../../../shared/seismic/sta
 
 export const kStudentEventsDataSetName = "Student Events";
 
-// The fields and encodings the seismic event database gives a model event (see `writeEvents` in
-// seismic-event-service.ts), so moving these rows to Firestore changes where they are written,
-// not their shape. Times are ISO strings, as in the Wave Runner's events table; Firestore keeps
-// them as Timestamps.
+// The field names and station encodings of the seismic event database's records (see `writeEvents`
+// in seismic-event-service.ts), not their exact shape: there is no `model` or `confidence`, and
+// `source` is added. `createdBy` is the CLUE user id, where `writeEvents` stores the Firebase auth
+// uid. Times are ISO strings, as in the Wave Runner's events table; Firestore keeps Timestamps.
 const kAttrNames = [
   "windowStart", "windowEnd", "eventType", "station", "location", "channel",
   "source", "createdBy", "createdAt"
