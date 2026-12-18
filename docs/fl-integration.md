@@ -111,9 +111,9 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   change, and a conversation keeps that release until Learn closes its session. With both set, every
   new conversation is held to that release. Either way the release must be one of CLUE's on Learn
   (`clue-learn-...`, `kCLUELearnFamily` in `shared/fl-packet/learn-highlight-response.ts`); a setup
-  answer's `composition_hash` must match the pin when there is one, its posture must be `guided`, and
-  its `output_contract` must be `clue.native.v1`; and every reply must pass `parseLearnCluePacket`,
-  the reader for that contract. Anything else is refused before the question is sent (setup) or
+  answer is checked only for what it names: a `composition_hash` must be a 64-character hash and
+  match the pin when there is one, a posture must be `guided`, and an `output_contract` must be
+  `clue.native.v1`; and every reply must pass `parseLearnCluePacket`, the reader for that contract. Anything else is refused before the question is sent (setup) or
   not shown to the student (receipt, and the message waits for Check for reply). Rolling a release
   out or back is ForeverLearning's step; `learnNewSessions` stays the off switch.
   `shared/fl-packet/learn-response.ts` is ForeverLearning's public stream verifier, pinned at the
