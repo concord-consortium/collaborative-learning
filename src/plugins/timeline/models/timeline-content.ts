@@ -7,13 +7,16 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
-import { IDataSet } from "../../../models/data/data-set";
+import { IDataSet, addCasesToDataSet } from "../../../models/data/data-set";
 import {
   TimelineEvent, TimelineEventSource, assignEventColorWords, eventsOverlap, kStudentEventTypes, kTimelineTileType
 } from "../timeline-types";
-import { kStudentEventsDataSetName } from "./student-events";
+import { createStudentEventsDataSet, kStudentEventsDataSetName, studentEventCase } from "./student-events";
 
 export const kMinViewRangeSeconds = 2;
+export const kNewEventViewSeconds = 180;
+export const kNewEventWindowSeconds = 90;
+export const kMinEventWindowSeconds = 1;
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
@@ -60,6 +63,10 @@ export const TimelineContentModel = TileContentModel
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
     isPlacingMarker: false,
+    isCreatingEvent: false,
+    // The event being created, before Save Event; and the view to go back to if it is cancelled.
+    pendingEvent: undefined as { startMs: number, endMs: number, eventType?: string } | undefined,
+    viewBeforePending: undefined as { startISO?: string, endISO?: string } | undefined,
     // The view shown while a preview is active, and the saved view it started from; see
     // `beginViewPreview`.
     viewPreview: undefined as {
@@ -282,9 +289,6 @@ export const TimelineContentModel = TileContentModel
     clearMarkerTime() {
       self.markerTimeISO = undefined;
     },
-    startPlacingMarker() {
-      self.isPlacingMarker = true;
-    },
     stopPlacingMarker() {
       self.isPlacingMarker = false;
       self.hoverTime = undefined;
@@ -339,22 +343,14 @@ export const TimelineContentModel = TileContentModel
         self.setViewRange(self.dataStartTime, self.dataEndTime);
       }
     },
-    /**
-     * Scale the view range by `factor`, centered on `center` (default: the center of the view).
-     * The view is shifted as needed to stay within the data.
-     */
-    zoom(factor: number, center?: DateTime) {
-      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+    /** Show `seconds` of data centered on `center`, shifted as needed to stay within the data. */
+    zoomToSeconds(seconds: number, center: DateTime) {
       if (!self.dataStartTime || !self.dataEndTime || self.dataRangeSeconds == null) return;
-
       // Clamp to [kMinViewRangeSeconds, self.dataRangeSeconds], with the data range winning when
       // the data is shorter than the minimum
-      const newRange = Math.min(Math.max(self.viewRangeSeconds * factor, kMinViewRangeSeconds), self.dataRangeSeconds);
-      center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
+      const newRange = Math.min(Math.max(seconds, kMinViewRangeSeconds), self.dataRangeSeconds);
       let newStart = center.minus({ seconds: newRange / 2 });
       let newEnd = center.plus({ seconds: newRange / 2 });
-
-      // Shift if bumping into edges
       if (newStart < self.dataStartTime) {
         newStart = self.dataStartTime;
         newEnd = newStart.plus({ seconds: newRange });
@@ -363,8 +359,26 @@ export const TimelineContentModel = TileContentModel
         newEnd = self.dataEndTime;
         newStart = newEnd.minus({ seconds: newRange });
       }
-
       self.setViewRange(newStart, newEnd);
+    },
+    setPendingEventWindow(startMs: number, endMs: number) {
+      if (!self.pendingEvent || !self.dataStartTime || !self.dataEndTime) return;
+      const start = Math.max(startMs, self.dataStartTime.toMillis());
+      const end = Math.min(endMs, self.dataEndTime.toMillis());
+      if (end - start < kMinEventWindowSeconds * 1000) return;
+      self.pendingEvent = { ...self.pendingEvent, startMs: start, endMs: end };
+    },
+    setPendingEventType(eventType: string) {
+      if (self.pendingEvent) self.pendingEvent = { ...self.pendingEvent, eventType };
+    },
+    cancelEventCreation() {
+      const saved = self.viewBeforePending;
+      if (saved?.startISO && saved.endISO) {
+        self.setViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
+      }
+      self.pendingEvent = undefined;
+      self.viewBeforePending = undefined;
+      self.isCreatingEvent = false;
     },
     /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
     panBy(seconds: number) {
@@ -398,6 +412,31 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
+    /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
+    zoom(factor: number, center?: DateTime) {
+      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
+      self.zoomToSeconds(self.viewRangeSeconds * factor, center);
+    },
+    beginPendingEvent(center: DateTime) {
+      if (!self.dataStartTime || !self.dataEndTime) return;
+      self.viewBeforePending = { startISO: self.viewStartTimeISO, endISO: self.viewEndTimeISO };
+      self.zoomToSeconds(kNewEventViewSeconds, center);
+      const halfMs = kNewEventWindowSeconds * 500;
+      self.pendingEvent = {
+        startMs: Math.max(center.toMillis() - halfMs, self.dataStartTime.toMillis()),
+        endMs: Math.min(center.toMillis() + halfMs, self.dataEndTime.toMillis())
+      };
+    },
+    startCreatingEvent() {
+      self.stopPlacingMarker();
+      self.isCreatingEvent = true;
+    },
+    // A click on the plot can only mean one of marker placement or event creation.
+    startPlacingMarker() {
+      if (self.isCreatingEvent) self.cancelEventCreation();
+      self.isPlacingMarker = true;
+    },
     panLeft() {
       if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
     },

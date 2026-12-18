@@ -1,6 +1,6 @@
 import { DateTime } from "luxon";
 import { IJsonPatch, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
-import { TimelineContentModel, kMinViewRangeSeconds } from "./timeline-content";
+import { TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds } from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
@@ -1017,5 +1017,70 @@ describe("student events", () => {
     expect(content.colorWordForType(kUnknownEventType)).toBe("default");
     // Predicted, not present: the Key lists only types that have events.
     expect(content.eventTypeColorWords.has("Manmade")).toBe(false);
+  });
+});
+
+describe("creating an event", () => {
+  const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
+  const dataEnd = DateTime.fromISO("2026-02-02T00:00:00.000Z");
+  let content: ReturnType<typeof TimelineContentModel.create>;
+
+  beforeEach(() => {
+    mockedGetSharedModelManager.mockReturnValue({
+      isReady: true,
+      getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+        ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
+    } as any);
+    content = TimelineContentModel.create();
+    content.fitToData();
+  });
+  afterEach(() => mockedGetSharedModelManager.mockReset());
+
+  it("arming turns marker placement off, and placing a marker disarms it", () => {
+    content.startPlacingMarker();
+    content.startCreatingEvent();
+    expect(content.isPlacingMarker).toBe(false);
+    expect(content.isCreatingEvent).toBe(true);
+    content.startPlacingMarker();
+    expect(content.isCreatingEvent).toBe(false);
+  });
+
+  it("a click zooms to 3 minutes around it and opens a 90-second window", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.startCreatingEvent();
+    content.beginPendingEvent(click);
+    expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+    expect(content.viewStartTime!.toMillis() + kNewEventViewSeconds * 500).toBe(click.toMillis());
+    expect(content.pendingEvent).toEqual({
+      startMs: click.toMillis() - kNewEventWindowSeconds * 500,
+      endMs: click.toMillis() + kNewEventWindowSeconds * 500
+    });
+  });
+
+  it("keeps the window inside the data near its edge", () => {
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataStart.plus({ seconds: 10 }));
+    expect(content.pendingEvent!.startMs).toBe(dataStart.toMillis());
+  });
+
+  it("refuses a window shorter than a second or out of order", () => {
+    content.startCreatingEvent();
+    content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    const before = { ...content.pendingEvent };
+    const s = content.pendingEvent!.startMs;
+    content.setPendingEventWindow(s, s + 500);
+    content.setPendingEventWindow(s + 10_000, s);
+    expect(content.pendingEvent).toEqual(before);
+  });
+
+  it("cancel discards the event and restores the view", () => {
+    const { viewStartTimeISO, viewEndTimeISO } = content;
+    content.startCreatingEvent();
+    content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    content.cancelEventCreation();
+    expect(content.pendingEvent).toBeUndefined();
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.viewStartTime?.toMillis()).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
+    expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
   });
 });
