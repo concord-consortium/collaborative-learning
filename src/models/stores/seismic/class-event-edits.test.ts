@@ -27,6 +27,7 @@ const labelRecord: ClassEventRecord = {
   source: "class", labelId: "L1", version: 3, eventType: "Earthquake", windowStart: 1000, windowEnd: 61000, notes: ""
 };
 const modelEvent = { modelId: "m1", eventId: "e1" };
+const wrote = (recordId: string | undefined) => ({ recordId, changed: true });
 /** What every label made from `modelRecord` shares. */
 const fromModel = { ...station, windowStart: 1000, windowEnd: 61000, eventType: "Earthquake", notes: "", modelEvent };
 
@@ -39,20 +40,20 @@ beforeEach(() => {
 
 describe("class event edits", () => {
   it("deleting a model event adds an isNot label naming it", async () => {
-    await expect(deleteClassEvent(target, modelRecord)).resolves.toBeUndefined();
+    await expect(deleteClassEvent(target, modelRecord)).resolves.toEqual(wrote(undefined));
     expect(mockedAddLabels).toHaveBeenCalledWith(ctx, "class-abc", [{
       ...station, windowStart: 1000, windowEnd: 61000, eventType: "Earthquake", kind: "isNot", notes: "", modelEvent
     }]);
   });
 
   it("deleting a label soft-deletes it at the version shown", async () => {
-    await expect(deleteClassEvent(target, labelRecord)).resolves.toBeUndefined();
+    await expect(deleteClassEvent(target, labelRecord)).resolves.toEqual(wrote(undefined));
     expect(mockedDeleteLabel).toHaveBeenCalledWith(ctx, "class-abc", "L1", 3);
     expect(mockedAddLabels).not.toHaveBeenCalled();
   });
 
   it("changing a model event's type adds isNot X and is Y in one batch", async () => {
-    await expect(changeClassEventType(target, modelRecord, "Manmade")).resolves.toBe("new-2");
+    await expect(changeClassEventType(target, modelRecord, "Manmade")).resolves.toEqual(wrote("new-2"));
     expect(mockedAddLabels).toHaveBeenCalledTimes(1);
     expect(mockedAddLabels).toHaveBeenCalledWith(ctx, "class-abc", [
       { ...fromModel, kind: "isNot" },
@@ -61,12 +62,13 @@ describe("class event edits", () => {
   });
 
   it("changing a label's type is a versioned update", async () => {
-    await expect(changeClassEventType(target, labelRecord, "Manmade")).resolves.toBe("L1");
+    await expect(changeClassEventType(target, labelRecord, "Manmade")).resolves.toEqual(wrote("L1"));
     expect(mockedUpdateLabel).toHaveBeenCalledWith(ctx, "class-abc", "L1", 3, { eventType: "Manmade" });
   });
 
   it("moving a model event adds isNot over the old window and is at the new one", async () => {
-    await expect(moveClassEvent(target, modelRecord, { windowStart: 5000, windowEnd: 20000 })).resolves.toBe("new-2");
+    await expect(moveClassEvent(target, modelRecord, { windowStart: 5000, windowEnd: 20000 }))
+      .resolves.toEqual(wrote("new-2"));
     expect(mockedAddLabels).toHaveBeenCalledWith(ctx, "class-abc", [
       { ...fromModel, kind: "isNot" },
       { ...fromModel, windowStart: 5000, windowEnd: 20000, kind: "is" }
@@ -74,24 +76,26 @@ describe("class event edits", () => {
   });
 
   it("moving a label updates its window", async () => {
-    await expect(moveClassEvent(target, labelRecord, { windowStart: 5000, windowEnd: 20000 })).resolves.toBe("L1");
+    await expect(moveClassEvent(target, labelRecord, { windowStart: 5000, windowEnd: 20000 }))
+      .resolves.toEqual(wrote("L1"));
     expect(mockedUpdateLabel).toHaveBeenCalledWith(ctx, "class-abc", "L1", 3, { windowStart: 5000, windowEnd: 20000 });
   });
 
   it("notes on a model event add an is label with the notes", async () => {
-    await expect(setClassEventNotes(target, modelRecord, "truck")).resolves.toBe("new-1");
+    await expect(setClassEventNotes(target, modelRecord, "truck")).resolves.toEqual(wrote("new-1"));
     expect(mockedAddLabels).toHaveBeenCalledWith(ctx, "class-abc", [
       { ...fromModel, kind: "is", notes: "truck" }
     ]);
   });
 
   it("notes on a label are a versioned update", async () => {
-    await expect(setClassEventNotes(target, labelRecord, "truck")).resolves.toBe("L1");
+    await expect(setClassEventNotes(target, labelRecord, "truck")).resolves.toEqual(wrote("L1"));
     expect(mockedUpdateLabel).toHaveBeenCalledWith(ctx, "class-abc", "L1", 3, { notes: "truck" });
   });
 
   it("adding an event adds an is label with no model event", async () => {
-    await expect(addClassEvent(target, { windowStart: 5000, windowEnd: 9000 }, "Unknown")).resolves.toBe("new-1");
+    await expect(addClassEvent(target, { windowStart: 5000, windowEnd: 9000 }, "Unknown"))
+      .resolves.toEqual(wrote("new-1"));
     expect(mockedAddLabels).toHaveBeenCalledWith(ctx, "class-abc", [
       { ...station, windowStart: 5000, windowEnd: 9000, eventType: "Unknown", kind: "is", notes: "", modelEvent: null }
     ]);
@@ -100,9 +104,10 @@ describe("class event edits", () => {
   it("an edit that changes nothing writes nothing", async () => {
     const sameWindow = { windowStart: 1000, windowEnd: 61000 };
     for (const [record, id] of [[modelRecord, "e1"], [labelRecord, "L1"]] as const) {
-      await expect(changeClassEventType(target, record, "Earthquake")).resolves.toBe(id);
-      await expect(moveClassEvent(target, record, sameWindow)).resolves.toBe(id);
-      await expect(setClassEventNotes(target, record, "")).resolves.toBe(id);
+      const unchanged = { recordId: id, changed: false };
+      await expect(changeClassEventType(target, record, "Earthquake")).resolves.toEqual(unchanged);
+      await expect(moveClassEvent(target, record, sameWindow)).resolves.toEqual(unchanged);
+      await expect(setClassEventNotes(target, record, "")).resolves.toEqual(unchanged);
     }
     expect(mockedAddLabels).not.toHaveBeenCalled();
     expect(mockedUpdateLabel).not.toHaveBeenCalled();

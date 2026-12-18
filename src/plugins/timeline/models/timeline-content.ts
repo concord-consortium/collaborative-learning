@@ -19,11 +19,37 @@ import {
 } from "../../../models/stores/seismic/class-labels";
 import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
 import {
-  ClassEditStatus, ClassEventEditTarget, ClassEventRecord, editStatusForError
+  ClassEditOutcome, ClassEditStatus, ClassEventEditTarget, ClassEventRecord, editStatusForError
 } from "../../../models/stores/seismic/class-event-edits";
+import { IDataSet } from "../../../models/data/data-set";
 import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
 
 export const kMinViewRangeSeconds = 2;
+
+/** How long an edit may wait for the refresh to show it before it is reported saved anyway. */
+export const kClassEditSettleTimeoutMs = 15000;
+
+/** An edit that has been written and that the refresh hasn't shown yet. */
+interface PendingClassEdit {
+  /** The record edited; undefined for an added event. */
+  record?: ClassEventRecord;
+  /** The record that now stands for the event; undefined after a delete. */
+  recordId?: string;
+}
+
+/** Whether the dataset shows a written edit: its new label, the label's next version, or the deletion. */
+function isClassEditShown(dataSet: IDataSet, events: TimelineEvent[], { record, recordId }: PendingClassEdit) {
+  const caseIdOf = (id: string) => dataSet.cases.find(c => getRecordId(dataSet, c.__id__) === id)?.__id__;
+  if (record?.source === "class") {
+    const caseId = caseIdOf(record.labelId);
+    if (!recordId) return !caseId;
+    const current = caseId ? getClassEventRecord(dataSet, caseId) : undefined;
+    return current?.source === "class" && current.version > record.version;
+  }
+  if (recordId) return !!caseIdOf(recordId);
+  // A deleted model event stays in the dataset; the label written over it hides it.
+  return !!record && !events.some(event => event.recordId === record.eventId);
+}
 
 /** Event types offered for class events whatever the dataset holds. */
 export const kStandardClassEventTypes = ["Earthquake", "Manmade", "Unknown"];
@@ -55,7 +81,12 @@ export const TimelineContentModel = TileContentModel
     viewPreviewDepth: 0,
     /** How the last edit of a class event went; see `runClassEventEdit`. */
     classEditStatus: { state: "idle" } as ClassEditStatus,
-    /** The record the last edit says now stands for the edited event, selected once the refresh draws it. */
+    /** The edit being saved, until the refresh shows it; see `runClassEventEdit`. */
+    pendingClassEdit: undefined as PendingClassEdit | undefined,
+    /**
+     * The record that now stands for the event being edited, selected once the refresh shows the edit,
+     * unless the user selects another event first.
+     */
     pendingSelectionRecordId: undefined as string | undefined,
     isAddingClassEvent: false,
     /** The type an event added by dragging gets. */
@@ -481,6 +512,7 @@ export const TimelineContentModel = TileContentModel
       if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
     },
     selectEvent(index: number) {
+      self.pendingSelectionRecordId = undefined;
       const events = self.events;
       if (events.length === 0) return;
       self.selectedEventIndex = Math.max(0, Math.min(index, events.length - 1));
@@ -507,6 +539,32 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
+    setClassEditStatus(status: ClassEditStatus) {
+      self.classEditStatus = status;
+    },
+    startWaitingForClassEdit(pending: PendingClassEdit) {
+      self.pendingClassEdit = pending;
+      self.pendingSelectionRecordId = pending.recordId;
+    },
+    /**
+     * Ends a save once the dataset shows the edit, or regardless when `force` is set: reports it saved
+     * and selects the record that now stands for the event. The selection follows from the edit, so
+     * this isn't undoable on its own.
+     */
+    settleClassEdit(force = false) {
+      const pending = self.pendingClassEdit;
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (!pending || (!force && !(dataSet && isClassEditShown(dataSet, self.events, pending)))) return;
+      asBackground({ producerTileId: getTileModel(self)?.id });
+      self.pendingClassEdit = undefined;
+      self.classEditStatus = { state: "saved" };
+      const selectId = self.pendingSelectionRecordId;
+      self.pendingSelectionRecordId = undefined;
+      const index = selectId ? self.events.findIndex(event => event.recordId === selectId) : -1;
+      if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
+    }
+  }))
+  .actions(self => ({
     /**
      * Brings the label rows of the events dataset in line with a snapshot of the class's live labels.
      * The selection is an index into the drawn events, so it is moved to wherever the selected event
@@ -519,16 +577,9 @@ export const TimelineContentModel = TileContentModel
       if (!dataSet || !isClassEventsDataSet(dataSet)) return;
       const selectedRecordId = self.selectedEvent?.recordId;
       if (!applyLabelsToDataSet(dataSet, labels)) return;
-      const events = self.events;
-      const pendingId = self.pendingSelectionRecordId;
-      const pendingIndex = pendingId ? events.findIndex(event => event.recordId === pendingId) : -1;
-      if (pendingIndex >= 0) self.pendingSelectionRecordId = undefined;
-      const index = pendingIndex >= 0 ? pendingIndex : events.findIndex(event => event.recordId === selectedRecordId);
+      const index = self.events.findIndex(event => event.recordId === selectedRecordId);
       if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
-    },
-    setClassEditStatus(status: ClassEditStatus, pendingSelectionRecordId?: string) {
-      self.classEditStatus = status;
-      self.pendingSelectionRecordId = pendingSelectionRecordId;
+      self.settleClassEdit();
     },
     setAddingClassEvent(adding: boolean) {
       self.isAddingClassEvent = adding;
@@ -543,24 +594,39 @@ export const TimelineContentModel = TileContentModel
   }))
   .actions(self => ({
     /**
-     * Runs one edit of class events and reports it in `classEditStatus`: saving, then saved or why not.
-     * Only one edit runs at a time; another started meanwhile is dropped. The edit writes labels and
-     * nothing else: the change reaches the dataset through the refresh, which selects the record the
-     * edit resolves with once it draws it.
+     * Runs one edit of `record` (none for an added event) and reports it in `classEditStatus`. The edit
+     * writes labels and nothing else: the change reaches the dataset through the refresh. So the status
+     * stays saving, and a second edit is dropped, until the dataset shows the change (or, failing that,
+     * for `kClassEditSettleTimeoutMs`); an edit made from a stale copy would otherwise conflict with the
+     * user's own write. Then it is saved, and the record that now stands for the event is selected. An
+     * edit that writes nothing leaves the status idle; a failed one reports why.
      */
     async runClassEventEdit(
-      ctx: IClassLabelContext, edit: (target: ClassEventEditTarget) => Promise<string | undefined>
+      ctx: IClassLabelContext, edit: (target: ClassEventEditTarget) => Promise<ClassEditOutcome>,
+      record?: ClassEventRecord
     ) {
       const station = self.sharedSeismogram?.station;
       const datasetId = self.classDatasetId;
       if (!self.canEditClassEvents || !station || !datasetId || self.classEditStatus.state === "saving") return;
       self.setClassEditStatus({ state: "saving" });
+      let outcome: ClassEditOutcome;
       try {
-        const recordId = await edit({ ctx, datasetId, station: stationKeyFor(station) });
-        if (isAlive(self)) self.setClassEditStatus({ state: "saved" }, recordId);
+        outcome = await edit({ ctx, datasetId, station: stationKeyFor(station) });
       } catch (err) {
         if (isAlive(self)) self.setClassEditStatus(editStatusForError(err));
+        return;
       }
+      if (!isAlive(self)) return;
+      if (!outcome.changed) {
+        self.setClassEditStatus({ state: "idle" });
+        return;
+      }
+      const pending: PendingClassEdit = { record, recordId: outcome.recordId };
+      self.startWaitingForClassEdit(pending);
+      self.settleClassEdit();
+      setTimeout(() => {
+        if (isAlive(self) && self.pendingClassEdit === pending) self.settleClassEdit(true);
+      }, kClassEditSettleTimeoutMs);
     }
   }))
   .actions(self => {

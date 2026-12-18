@@ -29,9 +29,20 @@ export type ClassEditStatus =
   | { state: "conflict"; reason: "changed" | "deleted"; by: string | null }
   | { state: "error"; message: string };
 
-function recordId(record: ClassEventRecord) {
-  return record.source === "model" ? record.eventId : record.labelId;
+/**
+ * What an edit did: the id of the record that now stands for the event (undefined after a delete), and
+ * whether it wrote anything. An edit that would change nothing writes nothing.
+ */
+export interface ClassEditOutcome {
+  recordId: string | undefined;
+  changed: boolean;
 }
+
+function unchanged(record: ClassEventRecord): ClassEditOutcome {
+  return { recordId: record.source === "model" ? record.eventId : record.labelId, changed: false };
+}
+
+const changed = (recordId: string | undefined): ClassEditOutcome => ({ recordId, changed: true });
 
 /** A new label made from a model event: its window, type and station, naming the event. */
 function labelFromModelEvent(
@@ -50,76 +61,78 @@ function labelFromModelEvent(
   };
 }
 
-/** Adds an "is" label of the given type over the window. Resolves with the new label's id. */
-export async function addClassEvent(t: ClassEventEditTarget, window: TimeWindow, eventType: string): Promise<string> {
+/** Adds an "is" label of the given type over the window; the new label stands for the event. */
+export async function addClassEvent(
+  t: ClassEventEditTarget, window: TimeWindow, eventType: string
+): Promise<ClassEditOutcome> {
   const [id] = await addLabels(t.ctx, t.datasetId, [{
     ...t.station, ...window, eventType, kind: "is", notes: "", modelEvent: null
   }]);
-  return id;
+  return changed(id);
 }
 
 /** On a model event, an "isNot" label over it; on a label, a soft delete. */
-export async function deleteClassEvent(t: ClassEventEditTarget, record: ClassEventRecord): Promise<undefined> {
+export async function deleteClassEvent(t: ClassEventEditTarget, record: ClassEventRecord): Promise<ClassEditOutcome> {
   if (record.source === "model") {
     await addLabels(t.ctx, t.datasetId, [labelFromModelEvent(t, record, "isNot")]);
   } else {
     await deleteLabel(t.ctx, t.datasetId, record.labelId, record.version);
   }
-  return undefined;
+  return changed(undefined);
 }
 
 /**
  * On a model event, "isNot X" and "is Y" over its window in one batch; on a label, a versioned update.
- * Resolves with the id of the record that now stands for the event.
+ * The "is" label stands for the event.
  */
 export async function changeClassEventType(
   t: ClassEventEditTarget, record: ClassEventRecord, eventType: string
-): Promise<string | undefined> {
-  if (eventType === record.eventType) return recordId(record);
+): Promise<ClassEditOutcome> {
+  if (eventType === record.eventType) return unchanged(record);
   if (record.source === "model") {
     const ids = await addLabels(t.ctx, t.datasetId, [
       labelFromModelEvent(t, record, "isNot"), labelFromModelEvent(t, record, "is", { eventType })
     ]);
-    return ids[1];
+    return changed(ids[1]);
   }
   await updateLabel(t.ctx, t.datasetId, record.labelId, record.version, { eventType });
-  return record.labelId;
+  return changed(record.labelId);
 }
 
 /**
  * On a model event, "isNot X" over the old window and "is X" at the new one in one batch; on a label, a
- * versioned update. Resolves with the id of the record that now stands for the event.
+ * versioned update. The "is" label stands for the event.
  */
 export async function moveClassEvent(
   t: ClassEventEditTarget, record: ClassEventRecord, window: TimeWindow
-): Promise<string | undefined> {
-  if (window.windowStart === record.windowStart && window.windowEnd === record.windowEnd) return recordId(record);
+): Promise<ClassEditOutcome> {
+  if (window.windowStart === record.windowStart && window.windowEnd === record.windowEnd) return unchanged(record);
   const { windowStart, windowEnd } = window;
   if (record.source === "model") {
     const ids = await addLabels(t.ctx, t.datasetId, [
       labelFromModelEvent(t, record, "isNot"), labelFromModelEvent(t, record, "is", { windowStart, windowEnd })
     ]);
-    return ids[1];
+    return changed(ids[1]);
   }
   await updateLabel(t.ctx, t.datasetId, record.labelId, record.version, { windowStart, windowEnd });
-  return record.labelId;
+  return changed(record.labelId);
 }
 
 /**
  * On a model event, an "is X" label over it carrying the notes; on a label, a versioned update. Model
- * events have no notes of their own. Resolves with the id of the record that now stands for the event.
+ * events have no notes of their own, so the new label stands for the event.
  */
 export async function setClassEventNotes(
   t: ClassEventEditTarget, record: ClassEventRecord, notes: string
-): Promise<string | undefined> {
+): Promise<ClassEditOutcome> {
   const current = record.source === "class" ? record.notes : "";
-  if (notes === current) return recordId(record);
+  if (notes === current) return unchanged(record);
   if (record.source === "model") {
     const [id] = await addLabels(t.ctx, t.datasetId, [labelFromModelEvent(t, record, "is", { notes })]);
-    return id;
+    return changed(id);
   }
   await updateLabel(t.ctx, t.datasetId, record.labelId, record.version, { notes });
-  return record.labelId;
+  return changed(record.labelId);
 }
 
 export function editStatusForError(err: unknown): ClassEditStatus {

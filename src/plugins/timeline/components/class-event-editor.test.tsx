@@ -140,6 +140,12 @@ describe("ClassEventEditor", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Saving…");
     expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
     await act(async () => resolve(["new-1"]));
+    // Saving lasts until the refresh brings the label back.
+    expect(screen.getByRole("status")).toHaveTextContent("Saving…");
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    act(() => content.applyClassLabels([
+      label({ id: "new-1", kind: "isNot", modelEvent: { modelId: "m1", eventId: "quake-1" } })
+    ]));
     expect(screen.getByRole("status")).toHaveTextContent("Saved");
   });
 

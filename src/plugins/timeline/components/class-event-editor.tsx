@@ -1,7 +1,8 @@
 import { observer } from "mobx-react-lite";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import {
-  changeClassEventType, ClassEventEditTarget, deleteClassEvent, describeEditStatus, setClassEventNotes
+  changeClassEventType, ClassEditOutcome, ClassEventEditTarget, deleteClassEvent, describeEditStatus,
+  setClassEventNotes
 } from "../../../models/stores/seismic/class-event-edits";
 import { IClassLabelContext } from "../../../models/stores/seismic/class-labels";
 import { useTimelineContent } from "../hooks/use-timeline-content";
@@ -36,8 +37,8 @@ export const ClassEventEditor = observer(function ClassEventEditor({ ctx }: IPro
   const [notes, setNotes] = useState(recordNotes);
   useEffect(() => setNotes(recordNotes), [recordId, recordNotes]);
 
-  const run = (edit: (target: ClassEventEditTarget) => Promise<string | undefined>) => {
-    content.runClassEventEdit(ctx, edit);
+  const run = (edit: (target: ClassEventEditTarget) => Promise<ClassEditOutcome>) => {
+    content.runClassEventEdit(ctx, edit, record);
   };
 
   const description = event && record

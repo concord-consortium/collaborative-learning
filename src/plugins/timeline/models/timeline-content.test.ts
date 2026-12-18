@@ -2,8 +2,10 @@ import { DateTime } from "luxon";
 import { when } from "mobx";
 import { IJsonPatch, Instance, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
 import {
-  TimelineContentModel, TimelineContentModelType, defaultTimelineContent, kMinViewRangeSeconds
+  TimelineContentModel, TimelineContentModelType, defaultTimelineContent, kClassEditSettleTimeoutMs,
+  kMinViewRangeSeconds
 } from "./timeline-content";
+import { ClassEditOutcome, ClassEventRecord } from "../../../models/stores/seismic/class-event-edits";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import {
   kSharedDataSetType, SharedDataSet, SharedDataSetSnapshotType, getSharedDataSetSnapshotWithUpdatedIds,
@@ -1433,31 +1435,99 @@ describe("class label refresh", () => {
       return { promise, resolve, reject };
     }
 
-    async function editableTimeline() {
+    const wrote = (recordId: string | undefined): ClassEditOutcome => ({ recordId, changed: true });
+    const quake1: ClassEventRecord = {
+      source: "model", modelId: "compact-v1", eventId: "quake-1", eventType: "Earthquake",
+      windowStart: at("01:00:00"), windowEnd: at("01:01:00")
+    };
+
+    async function editableTimeline(labels: ClassLabel[] = []) {
       const timeline = setupTimeline({ dataSet: makeRunDataSet() });
       timeline.content.startClassLabelRefresh(kLabelContext);
       await settle();
+      if (labels.length) onLabels!(labels);
       return timeline;
     }
 
     it("hands an edit the Timeline's dataset and station", async () => {
       const { content } = await editableTimeline();
-      const edit = jest.fn(async () => undefined);
-      await content.runClassEventEdit(kLabelContext, edit);
+      const edit = jest.fn(async () => ({ recordId: "quake-1", changed: false }));
+      await content.runClassEventEdit(kLabelContext, edit, quake1);
       expect(edit).toHaveBeenCalledWith({
         ctx: kLabelContext, datasetId: "class-class-hash",
         station: { network: "AK", station: "K204", location: "--", channel: "HNZ" }
       });
     });
 
-    it("runClassEventEdit reports saving, then saved", async () => {
+    it("stays saving until the refresh shows the edit, then reports saved", async () => {
       const { content } = await editableTimeline();
-      const write = deferred<string | undefined>();
-      const run = content.runClassEventEdit(kLabelContext, () => write.promise);
+      const write = deferred<ClassEditOutcome>();
+      const run = content.runClassEventEdit(kLabelContext, () => write.promise, quake1);
       expect(content.classEditStatus).toEqual({ state: "saving" });
-      write.resolve("L1");
+      write.resolve(wrote("L9"));
+      await run;
+      expect(content.classEditStatus).toEqual({ state: "saving" });
+      onLabels!([makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
+      expect(content.classEditStatus).toEqual({ state: "saved" });
+    });
+
+    it("a label update stays saving until the copy shows a newer version", async () => {
+      const label = makeLabel({ id: "L1", windowStart: at("05:00:00"), windowEnd: at("05:01:00") });
+      const { content } = await editableTimeline([label]);
+      const record = content.classEventRecord(content.events.find(e => e.recordId === "L1")!)!;
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L1"), record);
+      onLabels!([{ ...label, notes: "another student's change at the same version" }]);
+      expect(content.classEditStatus).toEqual({ state: "saving" });
+      onLabels!([{ ...label, notes: "mine", version: 2 }]);
+      expect(content.classEditStatus).toEqual({ state: "saved" });
+    });
+
+    it("a delete stays saving until the copy drops the label", async () => {
+      const label = makeLabel({ id: "L1", windowStart: at("05:00:00"), windowEnd: at("05:01:00") });
+      const { content } = await editableTimeline([label]);
+      const record = content.classEventRecord(content.events.find(e => e.recordId === "L1")!)!;
+      await content.runClassEventEdit(kLabelContext, async () => wrote(undefined), record);
+      expect(content.classEditStatus).toEqual({ state: "saving" });
+      onLabels!([]);
+      expect(content.classEditStatus).toEqual({ state: "saved" });
+    });
+
+    it("deleting a model event stays saving until the model event is hidden", async () => {
+      const { content } = await editableTimeline();
+      await content.runClassEventEdit(kLabelContext, async () => wrote(undefined), quake1);
+      expect(content.classEditStatus).toEqual({ state: "saving" });
+      onLabels!([makeLabel({ id: "not", kind: "isNot", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
+      expect(content.classEditStatus).toEqual({ state: "saved" });
+    });
+
+    it("settles at once when the refresh arrives before the write resolves", async () => {
+      const { content } = await editableTimeline();
+      const write = deferred<ClassEditOutcome>();
+      const run = content.runClassEventEdit(kLabelContext, () => write.promise);
+      onLabels!([makeLabel({ id: "added", windowStart: at("05:00:00"), windowEnd: at("05:01:00") })]);
+      write.resolve(wrote("added"));
       await run;
       expect(content.classEditStatus).toEqual({ state: "saved" });
+      expect(content.selectedEvent?.recordId).toBe("added");
+    });
+
+    it("reports saved anyway when the refresh never shows the edit", async () => {
+      const { content } = await editableTimeline();
+      jest.useFakeTimers();
+      try {
+        await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
+        expect(content.classEditStatus).toEqual({ state: "saving" });
+        jest.advanceTimersByTime(kClassEditSettleTimeoutMs);
+        expect(content.classEditStatus).toEqual({ state: "saved" });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("an edit that changes nothing reports idle", async () => {
+      const { content } = await editableTimeline();
+      await content.runClassEventEdit(kLabelContext, async () => ({ recordId: "quake-1", changed: false }), quake1);
+      expect(content.classEditStatus).toEqual({ state: "idle" });
     });
 
     it("runClassEventEdit reports a conflict", async () => {
@@ -1468,20 +1538,17 @@ describe("class label refresh", () => {
 
     it("runClassEventEdit ignores a second edit while saving", async () => {
       const { content } = await editableTimeline();
-      const write = deferred<string | undefined>();
-      const run = content.runClassEventEdit(kLabelContext, () => write.promise);
-      const second = jest.fn(async () => undefined);
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
+      const second = jest.fn(async () => wrote("L10"));
       await content.runClassEventEdit(kLabelContext, second);
       expect(second).not.toHaveBeenCalled();
-      write.resolve(undefined);
-      await run;
     });
 
     it("runClassEventEdit does nothing without a class events dataset", async () => {
       const dataSet = DataSet.create();
       ["windowStart", "windowEnd", "eventType"].forEach(name => addAttributeToDataSet(dataSet, { name }));
       const { content } = setupTimeline({ dataSet });
-      const edit = jest.fn(async () => undefined);
+      const edit = jest.fn(async () => wrote("L9"));
       expect(content.canEditClassEvents).toBe(false);
       await content.runClassEventEdit(kLabelContext, edit);
       expect(edit).not.toHaveBeenCalled();
@@ -1491,7 +1558,7 @@ describe("class label refresh", () => {
     it("the selection follows the record an edit returns", async () => {
       const { content } = await editableTimeline();
       expect(content.selectedEvent?.recordId).toBe("quake-1");
-      await content.runClassEventEdit(kLabelContext, async () => "L9");
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
       onLabels!([
         makeLabel({ id: "early", windowStart: at("00:10:00"), windowEnd: at("00:11:00") }),
         makeLabel({ id: "L9", eventType: "Manmade", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })
@@ -1500,9 +1567,29 @@ describe("class label refresh", () => {
       expect(content.selectedEvent?.recordId).toBe("L9");
     });
 
+    it("selecting another event while saving keeps that selection", async () => {
+      const label = makeLabel({ id: "other", windowStart: at("05:00:00"), windowEnd: at("05:01:00") });
+      const { content } = await editableTimeline([label]);
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
+      content.selectEvent(content.events.findIndex(e => e.recordId === "other"));
+      onLabels!([label, makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
+      expect(content.selectedEvent?.recordId).toBe("other");
+    });
+
+    it("forgets the record to select once the edit has settled", async () => {
+      const { content } = await editableTimeline();
+      const l9 = makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } });
+      const other = makeLabel({ id: "other", windowStart: at("05:00:00"), windowEnd: at("05:01:00") });
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
+      onLabels!([l9, other]);
+      content.selectEvent(content.events.findIndex(e => e.recordId === "other"));
+      onLabels!([l9, other, makeLabel({ id: "late", windowStart: at("07:00:00"), windowEnd: at("07:01:00") })]);
+      expect(content.selectedEvent?.recordId).toBe("other");
+    });
+
     it("edits are not on the undo stack", async () => {
       const { content, manager } = await editableTimeline();
-      await content.runClassEventEdit(kLabelContext, async () => "L9");
+      await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
       onLabels!([makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
       await waitForRefreshEntries(manager, 1);
       expect(manager.undoStore.canUndo).toBe(false);
@@ -1516,8 +1603,7 @@ describe("class label refresh", () => {
     });
 
     it("offers the dataset's event types and the standard ones", async () => {
-      const { content } = await editableTimeline();
-      onLabels!([
+      const { content } = await editableTimeline([
         makeLabel({ id: "truck", eventType: "Truck", windowStart: at("05:00:00"), windowEnd: at("05:01:00") })
       ]);
       expect(content.classEventTypes).toEqual(["Earthquake", "Manmade", "Truck", "Unknown"]);
