@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="36px" height="34px" viewBox="0 0 36 34" version="1.1" xmlns="http://www.w3.org/2000/svg">
     <title>Add Event</title>
+    <defs>
+        <mask id="add-event-plus-clearance">
+            <rect x="0" y="0" width="36" height="34" fill="white"></rect>
+            <circle cx="26.25" cy="24.25" r="6.717" fill="black"></circle>
+        </mask>
+    </defs>
     <g id="Add-Event-ICON" stroke="none" fill="none">
         <rect x="0" y="0" width="36" height="34"></rect>
-        <path d="M17,5 A11,11 0 1 0 28,16 L26,16 A9,9 0 1 1 17,7 Z" fill="#545454"></path>
-        <path d="M17,10 A6,6 0 1 0 23,16 L21.5,16 A4.5,4.5 0 1 1 17,11.5 Z" fill="#545454"></path>
-        <circle cx="17" cy="16" r="2" fill="#545454"></circle>
-        <path d="M27.25,28 L27.25,25.25 L30,25.25 L30,23.25 L27.25,23.25 L27.25,20.5 L25.25,20.5 L25.25,23.25 L22.5,23.25 L22.5,25.25 L25.25,25.25 L25.25,28 Z" fill="#545454"></path>
+        <g id="target" mask="url(#add-event-plus-clearance)">
+            <circle cx="17" cy="16" r="10" stroke="#545454" stroke-width="2"></circle>
+            <circle cx="17" cy="16" r="6.5" stroke="#545454" stroke-width="1.5"></circle>
+            <circle cx="17" cy="16" r="2" fill="#545454"></circle>
+        </g>
+        <path d="M27.25,28 L27.25,25.25 L30,25.25 L30,23.25 L27.25,23.25 L27.25,20.5 L25.25,20.5 L25.25,23.25 L22.5,23.25 L22.5,25.25 L25.25,25.25 L25.25,28 Z" id="plus" fill="#545454"></path>
     </g>
 </svg>
