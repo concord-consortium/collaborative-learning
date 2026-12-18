@@ -235,8 +235,7 @@ export const FlowchartContentModel = TileContentModel
     deleteSelection() {
       const ids = Array.from(self.selectedIds);
       if (!ids.length) return;
-      // Logged as one event, with every wire the delete removes: the selected ones and any attached to
-      // the deleted shapes, including hidden ones whose other shape is already gone.
+      // Every wire the delete removes, hidden ones included, so this reads self.wires, not wireList.
       const nodes = ids.filter(id => self.getNode(id));
       const wires = Array.from(self.wires.values())
         .filter(wire => ids.includes(wire.id) || nodes.includes(wire.fromNode) || nodes.includes(wire.toNode))

@@ -9,10 +9,9 @@ import { getTileIdFromContent } from "../../models/tiles/tile-model";
  * the shapes or wires it touched.
  */
 export function logFlowchartEvent(
-  content: ITileContentModel, operation: string, change: Record<string, any> = {}
+  content: ITileContentModel, operation: string, change: Record<string, any>
 ) {
-  // Called from inside the model's actions, after they change the model, so a logging error must
-  // not escape and fail an edit that has already happened.
+  // Runs after the model has changed, so a logging error must not fail the edit.
   try {
     logTileChangeEvent(LogEventName.FLOWCHART_TOOL_CHANGE, {
       tileId: getTileIdFromContent(content) ?? "",
