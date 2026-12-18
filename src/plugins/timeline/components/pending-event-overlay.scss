@@ -53,9 +53,23 @@ $default: map-get($event-colors, "default");
   height: 26px;
 }
 
+$dash-color: map-get($default, select);
+$dash: 6px;
+$dash-gap: 4px;
+$dash-width: 2px;
+
 .pending-event-window {
-  background-color: map-get($default, fill);
-  border: 1px dashed map-get($default, select);
+  // A border's dashes can't be sized, so the outline is drawn as four dashed gradient strips.
+  background:
+    repeating-linear-gradient(90deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      top / 100% $dash-width no-repeat,
+    repeating-linear-gradient(90deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      bottom / 100% $dash-width no-repeat,
+    repeating-linear-gradient(0deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      left / $dash-width 100% no-repeat,
+    repeating-linear-gradient(0deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      right / $dash-width 100% no-repeat,
+    map-get($default, fill);
   height: 100%;
   position: absolute;
   top: 0;
@@ -70,25 +84,24 @@ $default: map-get($event-colors, "default");
   // The overlay is a sibling of .timeline-plot; see time-marker-overlay.scss.
   touch-action: pan-y pinch-zoom;
   user-select: none;
-  width: 10px;
+  width: 24px;
 
   &.start {
-    left: -5px;
+    left: -12px;
   }
 
   &.end {
-    right: -5px;
+    right: -12px;
   }
 
   &::after {
-    background-color: white;
-    border: 1px solid map-get($default, select);
+    border: 2px solid map-get($default, base);
     content: "";
-    height: 14px;
-    left: 2px;
+    height: 16px;
+    left: 4px;
     position: absolute;
-    top: calc(50% - 7px);
-    width: 6px;
+    top: calc(50% - 8px);
+    width: 16px;
   }
 
   &:focus-visible {
