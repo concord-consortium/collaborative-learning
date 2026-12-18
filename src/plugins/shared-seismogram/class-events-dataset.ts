@@ -17,8 +17,10 @@ export const kLabelVersionAttrName = "labelVersion";
 /** A label row's `modelEvent.eventId`; empty when the label doesn't reference a model event. */
 export const kModelEventIdAttrName = "modelEventId";
 
-const kModelSource = "model";
-const kClassSource = "class";
+/** The `source` of a model event row. */
+export const kModelSource = "model";
+/** The `source` of a class label row. */
+export const kClassSource = "class";
 
 export interface ModelEventRow {
   eventId: string;

@@ -804,6 +804,67 @@ describe("WaveRunnerContent", () => {
           expect(content.eventsDataSet?.dataSet.cases).toHaveLength(1);
           expect(content.eventsDataSet?.dataSet.readOnly).toBe(true);
         });
+
+        it("still records the model's events when the class dataset can't be reached", async () => {
+          emitOneEvent();
+          (ensureClassDataset as jest.Mock).mockRejectedValueOnce(new Error("permission denied"));
+          const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+          const content = await setupRunReadyContent();
+          await content.runModel({ classLabels });
+
+          expect(fetchLabels).not.toHaveBeenCalled();
+          expect(content.runError).toBeNull();
+          expect(content.eventsDataSet?.dataSet.cases).toHaveLength(1);
+          expect(warn).toHaveBeenCalled();
+        });
+
+        it("ignores a pause once every day is processed and the labels are loading", async () => {
+          emitOneEvent();
+          const content = await setupRunReadyContent();
+          (fetchLabels as jest.Mock).mockImplementationOnce(async () => {
+            content.pauseModel();
+            return [label];
+          });
+
+          await content.runModel({ classLabels });
+
+          expect(content.isPaused).toBe(false);
+          expect(content.isRunning).toBe(false);
+          expect(content.eventsDataSet?.dataSet.cases).toHaveLength(2);
+        });
+
+        it("counts only the model's events, not the class's labels, once the run is recorded", async () => {
+          emitOneEvent();
+          (fetchLabels as jest.Mock).mockResolvedValueOnce([
+            label,
+            { ...label, id: "label-2", eventType: "traffic", kind: "isNot" }
+          ]);
+
+          const content = await setupRunReadyContent();
+          await content.runModel({ classLabels });
+
+          expect(content.eventsDataSet?.dataSet.cases).toHaveLength(3);
+          expect(content.eventsFound).toBe(1);
+          expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
+        });
+
+        it("doesn't reach for the class labels when the tile has nowhere to record them", async () => {
+          makeFakeService([feb1Day]);
+          jest.spyOn(SeismicModelRunner.prototype, "loadModel").mockResolvedValue(undefined);
+          jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockResolvedValue([]);
+          const content = WaveRunnerContentModel.create({
+            startDate: "2026-02-01", endDate: "2026-02-01",
+            station: { network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" }
+          });
+          await content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+
+          await content.runModel({ classLabels });
+
+          expect(ensureClassDataset).not.toHaveBeenCalled();
+          expect(fetchLabels).not.toHaveBeenCalled();
+          expect(content.runError).toBeNull();
+        });
       });
 
       describe("pauseModel", () => {

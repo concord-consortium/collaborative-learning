@@ -55,8 +55,8 @@ const PlayButton = observer(function PlayButton({ name }: IToolbarButtonComponen
   if (content.isRunning) {
     return (
       <TileToolbarButton name={name} title="Pause Model" onClick={() => content.pauseModel()}
-          highlighted={true} disabled={content.isPaused}
-          disabledMessage="Pausing after the current day">
+          highlighted={true} disabled={content.isPaused || content.isFinishingRun}
+          disabledMessage={content.isPaused ? "Pausing after the current day" : "Finishing the run"}>
         <PauseIcon/>
       </TileToolbarButton>
     );

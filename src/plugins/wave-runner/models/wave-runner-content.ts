@@ -15,8 +15,10 @@ import { getUncoveredRanges, loadEvents } from "../../../models/stores/seismic/s
 import { ensureClassDataset, fetchLabels } from "../../../models/stores/seismic/class-label-service";
 import { ClassLabel, IClassLabelContext, stationKeyFor } from "../../../models/stores/seismic/class-labels";
 import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
+import { IDataSet } from "../../../models/data/data-set";
 import {
-  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, kEventTypeAttrName
+  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, kEventTypeAttrName, kModelSource,
+  kSourceAttrName
 } from "../../shared-seismogram/class-events-dataset";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
@@ -32,6 +34,13 @@ export const kDefaultEndDate = "2026-10-01";
 
 export function defaultWaveRunnerContent(): WaveRunnerContentModelType {
   return WaveRunnerContentModel.create();
+}
+
+/** The ids of the rows a model detected. A dataset without a source column is all model rows. */
+function modelEventCaseIds(dataSet: IDataSet): string[] {
+  const sourceAttrId = dataSet.attrFromName(kSourceAttrName)?.id;
+  const ids = dataSet.cases.map(aCase => aCase.__id__);
+  return sourceAttrId ? ids.filter(id => dataSet.getValue(id, sourceAttrId) === kModelSource) : ids;
 }
 
 export interface IRunModelOptions {
@@ -67,6 +76,9 @@ export const WaveRunnerContentModel = TileContentModel
     isPaused: false,
     // True from when a day's data is ready until the model has processed it.
     isDayInProgress: false,
+    // True once a run has processed every day and is fetching the class's labels and recording its
+    // events. There is nothing left to pause then.
+    isFinishingRun: false,
     runAbortController: null as AbortController | null,
     chunksProcessed: 0,
     chunksTotal: 0,
@@ -111,10 +123,11 @@ export const WaveRunnerContentModel = TileContentModel
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
     },
+    /** The model's events only: the class's label rows sit beside them in the dataset. */
     get eventsFound() {
-      return self.isRunning || self.isPaused
-        ? self.detectedEvents.length
-        : self.eventsDataSet?.dataSet.cases.length;
+      if (self.isRunning || self.isPaused) return self.detectedEvents.length;
+      const dataSet = self.eventsDataSet?.dataSet;
+      return dataSet && modelEventCaseIds(dataSet).length;
     },
     get eventTypesFound() {
       if (self.isRunning || self.isPaused) {
@@ -124,9 +137,9 @@ export const WaveRunnerContentModel = TileContentModel
 
         const dataSet = self.eventsDataSet?.dataSet;
         const attrId = dataSet?.attrFromName(kEventTypeAttrName)?.id;
-        if (attrId) {
-          dataSet?.cases.forEach(aCase => {
-            const type = dataSet.getStrValue(aCase.__id__, attrId);
+        if (dataSet && attrId) {
+          modelEventCaseIds(dataSet).forEach(caseId => {
+            const type = dataSet.getStrValue(caseId, attrId);
             if (type) typesFound.add(type);
           });
         }
@@ -371,10 +384,12 @@ export const WaveRunnerContentModel = TileContentModel
           if (days.processed + days.skipped < days.total) return;
           self.isPaused = false;
         }
+        self.isFinishingRun = true;
 
-        // The labels are extra: a failure to reach them leaves the run with the model's events.
+        // The labels are extra: a failure to reach them leaves the run with the model's events. A tile
+        // with no shared model manager can't record anything, so it doesn't ask.
         let labels: ClassLabel[] = [];
-        if (options.classLabels) {
+        if (options.classLabels && getSharedModelManager(self)?.isReady) {
           try {
             const datasetId: string = yield ensureClassDataset(options.classLabels);
             labels = yield fetchLabels(options.classLabels, datasetId, stationKeyFor(station),
@@ -396,13 +411,14 @@ export const WaveRunnerContentModel = TileContentModel
         if (isAlive(self)) {
           self.isRunning = false;
           self.isDayInProgress = false;
+          self.isFinishingRun = false;
           self.runAbortController = null;
         }
       }
     }),
     /** Stops the run after the day in progress, if any, so Run can resume it. */
     pauseModel() {
-      if (!self.isRunning || self.isPaused) return;
+      if (!self.isRunning || self.isPaused || self.isFinishingRun) return;
       self.isPaused = true;
       self.runAbortController?.abort();
     },
