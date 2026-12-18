@@ -31,6 +31,10 @@ const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
+// How far each arrow key moves the selected shapes.
+const kArrowKeyMoves: Record<string, XYPosition> = {
+  ArrowLeft: { x: -10, y: 0 }, ArrowRight: { x: 10, y: 0 }, ArrowUp: { x: 0, y: -10 }, ArrowDown: { x: 0, y: 10 }
+};
 const kArrowhead = { type: MarkerType.ArrowClosed, color: kFlowchartShapeStyle.stroke };
 // While a wire end is dragged, React Flow hides the wire and draws this line in its place.
 const kDraggedWireStyle = {
@@ -290,24 +294,42 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button. On the canvas, Enter edits the label of the selected shape or wire, when there is just one. The keys are
-  // handled on the canvas, which takes focus when the empty canvas is clicked; a clicked shape takes
-  // focus itself. So typing in the tile's title or a label never reaches this.
+  // button, and the arrow keys move the selected shapes. On the canvas, Enter edits the label of the
+  // selected shape or wire, when there is just one. The keys are handled on the canvas, which takes
+  // focus when the empty canvas is clicked; a clicked shape takes focus itself. So typing in the
+  // tile's title or a label never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
     const target = e.target as HTMLElement;
     if ((target !== e.currentTarget && !target.classList.contains("flowchart-node")) || readOnly) return;
     const noModifiers = !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey);
     // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
-    // label instead, as in the Drawing tile.
+    // label instead, as in the Drawing tile. With Shift, either key adds the shape to the selection or
+    // takes it out.
     const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id");
-    if (focusedId && noModifiers && (e.key === "Enter" || e.key === " ")) {
+    const onlyShift = e.shiftKey && !(e.metaKey || e.ctrlKey || e.altKey);
+    if (focusedId && (noModifiers || onlyShift) && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
-      if (e.key === "Enter" && content.isSelected(focusedId)) {
+      if (onlyShift) {
+        const selected = new Set(content.selectedIds);
+        if (!selected.delete(focusedId)) selected.add(focusedId);
+        content.setSelectedIds(selected);
+      } else if (e.key === "Enter" && content.isSelected(focusedId)) {
         startLabelEdit(focusedId);
       } else {
         content.setSelectedIds([focusedId]);
       }
+      return;
+    }
+    const arrowMove = noModifiers ? kArrowKeyMoves[e.key] : undefined;
+    if (arrowMove) {
+      const moves = content.nodeList
+        .filter(node => content.isSelected(node.id))
+        .map(node => ({ id: node.id, x: node.x + arrowMove.x, y: node.y + arrowMove.y }));
+      if (!moves.length) return;
+      // One action per key press, so each press is one undo step.
+      e.preventDefault();
+      content.moveNodes(moves);
       return;
     }
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
@@ -450,6 +472,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
                 // slot with nothing focusable, so the shapes are only reported while there is one.
                 const shapes = canvasRef.current?.querySelector<HTMLElement>(".react-flow__nodes");
                 return shapes?.querySelector(".flowchart-node[tabindex='0']") ? shapes : undefined;
+              }}
+              // Escape on a shape clears the selection, if there is one, before it leaves the tile.
+              escapeHandlers={{
+                content: () => {
+                  if (!content.hasSelection) return "exit";
+                  content.setSelectedIds([]);
+                  return "handled";
+                }
               }}
             />
           }

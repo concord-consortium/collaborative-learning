@@ -280,7 +280,7 @@ describe("FlowchartToolComponent", () => {
     });
   });
 
-  describe("Tab", () => {
+  describe("keyboard access", () => {
     const shapeNode = (shape: (id: string) => HTMLElement, id: string) =>
       shape(id).querySelector(".flowchart-node")!;
     // The content element the tile gives the focus trap, if any.
@@ -349,6 +349,45 @@ describe("FlowchartToolComponent", () => {
       keyDown(shapeNode(shape, rectId), "Enter");
       expect(textBox()).not.toBeNull();
       expect(content.selectedIds).toEqual(new Set([rectId]));
+    });
+
+    it.each(["Enter", " "])("Shift+%p on a focused shape adds it to the selection or takes it out", key => {
+      const { shape, textBox } = renderLabeled();
+      act(() => { content.setSelectedIds([diamondId]); });
+      keyDown(shapeNode(shape, rectId), key, { shiftKey: true });
+      expect(content.selectedIds).toEqual(new Set([diamondId, rectId]));
+      keyDown(shapeNode(shape, rectId), key, { shiftKey: true });
+      expect(content.selectedIds).toEqual(new Set([diamondId]));
+      expect(textBox()).toBeNull();
+    });
+
+    it("the arrow keys move the selected shapes, in one moveNodes call a press", () => {
+      const { shape } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      const spy = jest.spyOn(content, "moveNodes");
+      const event = keyDown(shapeNode(shape, rectId), "ArrowRight");
+      expect(event.defaultPrevented).toBe(true);
+      keyDown(shapeNode(shape, rectId), "ArrowUp");
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(content.getNode(rectId)).toMatchObject({ x: 20, y: 10 });
+      expect(content.getNode(diamondId)).toMatchObject({ x: 210, y: 10 });
+    });
+
+    it("the arrow keys leave the shapes and the key's default action alone when no shape is selected", () => {
+      const { shape } = renderTile();
+      const event = keyDown(shapeNode(shape, rectId), "ArrowDown");
+      expect(event.defaultPrevented).toBe(false);
+      expect(content.getNode(rectId)).toMatchObject({ x: 10, y: 20 });
+    });
+
+    it("Escape on a shape clears the selection, or leaves the tile when nothing is selected", () => {
+      const { onRegisterTileApi } = renderWithApi();
+      const escape = () => onRegisterTileApi.mock.calls[0][0].getFocusableElements().escapeHandlers.content(
+        new KeyboardEvent("keydown", { key: "Escape" }));
+      act(() => { content.setSelectedIds([rectId]); });
+      expect(escape()).toBe("handled");
+      expect(content.hasSelection).toBe(false);
+      expect(escape()).toBe("exit");
     });
 
     it("Space on a focused shape that is already selected leaves it selected, without editing", () => {
