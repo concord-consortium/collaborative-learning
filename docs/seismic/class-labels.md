@@ -55,7 +55,7 @@ Labels are never removed. A delete sets `deletedBy` and `deletedAt` and bumps `v
 [class-label-service.ts](../../src/models/stores/seismic/class-label-service.ts) is the only code that reads or writes labels.
 
 - `fetchLabels` reads the live labels on a station that overlap a time range, once.
-- `subscribeToLabels` listens for the same labels. It skips snapshots that include this client's own writes that the server hasn't confirmed, so a change reaches the caller only once the server has it.
+- `subscribeToLabels` listens for the same labels. It skips snapshots that include this client's own writes that the server hasn't confirmed, and snapshots from the local cache (empty while the client is offline, or holding only what another listener fetched), so a change reaches the caller only once the server has it. It listens with `includeMetadataChanges`, so the server's snapshot still arrives when its labels match a skipped cached one.
 - `addLabels` creates labels in one batch.
 - `updateLabel` and `deleteLabel` run in a transaction that checks the label is live and still at the version the caller saw. If not, they reject with `LabelConflictError`, whose `reason` is `"changed"` or `"deleted"` and whose `by` names the other person's user id when known.
 

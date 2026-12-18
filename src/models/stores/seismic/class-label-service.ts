@@ -96,9 +96,12 @@ export async function fetchLabels(
 }
 
 /**
- * Listen for changes to the live labels overlapping the range. Snapshots that include this
- * client's own not-yet-committed writes are skipped; the committed snapshot follows. Returns
- * the unsubscribe function.
+ * Listen for changes to the live labels overlapping the range. Only snapshots the server has
+ * confirmed are delivered. Snapshots that include this client's own not-yet-committed writes are
+ * skipped, and so are snapshots from the local cache, which can be empty while the client is
+ * offline or hold only the labels another listener has fetched. Metadata changes are included,
+ * so the server's snapshot still arrives when its labels match the skipped one. Returns the
+ * unsubscribe function.
  */
 export function subscribeToLabels(
   ctx: IClassLabelContext, datasetId: string, station: StationKey, range: TimeWindow,
@@ -107,7 +110,7 @@ export function subscribeToLabels(
   return labelsQuery(ctx, datasetId, station, range).onSnapshot(
     { includeMetadataChanges: true },
     snap => {
-      if (snap.metadata.hasPendingWrites) return;
+      if (snap.metadata.hasPendingWrites || snap.metadata.fromCache) return;
       onLabels(liveOverlappingLabels(snap, range));
     },
     err => onError?.(err)

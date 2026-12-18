@@ -105,12 +105,12 @@ function labelDoc(overrides: Record<string, any> = {}) {
 }
 
 /** Deliver the current matching docs to every listener, as Firestore would. */
-function emitSnapshots(hasPendingWrites: boolean) {
+function emitSnapshots(hasPendingWrites: boolean, fromCache = false) {
   mockListeners.forEach(listener => {
     const docs = [...mockStore.entries()]
       .filter(([p]) => p.startsWith(`${listener.collectionPath}/`))
       .map(([p, data]) => ({ id: p.slice(listener.collectionPath.length + 1), data: () => data }));
-    listener.next({ docs, metadata: { hasPendingWrites } });
+    listener.next({ docs, metadata: { hasPendingWrites, fromCache } });
   });
 }
 
@@ -262,5 +262,20 @@ describe("subscribeToLabels", () => {
     unsubscribe();
     emitSnapshots(false);
     expect(onLabels).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips a snapshot from the cache and delivers the server's snapshot of the same labels", () => {
+    mockStore.set(`${labelsRoot}/live`, labelDoc());
+    const onLabels = jest.fn();
+    subscribeToLabels(ctx, datasetId, station, range, onLabels);
+
+    // Offline, or another listener's cached labels: nothing the server has confirmed.
+    emitSnapshots(false, true);
+    expect(onLabels).not.toHaveBeenCalled();
+
+    // The server confirms the same docs; only the metadata changed.
+    emitSnapshots(false, false);
+    expect(onLabels).toHaveBeenCalledTimes(1);
+    expect(onLabels.mock.calls[0][0].map((l: any) => l.id)).toEqual(["live"]);
   });
 });
