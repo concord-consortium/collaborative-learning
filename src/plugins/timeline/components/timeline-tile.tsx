@@ -56,14 +56,16 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
 
   // Only the owner's editable pane gets a context, so only it keeps the events dataset up to date
   // with the class's labels. The hook returns a new object on every render, so the effect depends
-  // on its fields to keep re-renders from restarting the listener.
+  // on its fields to keep re-renders from restarting the listener. It starts once the Timeline has
+  // what the refresh needs, and restarts when that changes.
   const ctx = useClassLabelContext(model.id, readOnly);
   const { firestoreRoot, userId, classHash } = ctx ?? {};
+  const refreshKey = content.classLabelRefreshKey;
   useEffect(() => {
-    if (firestoreRoot === undefined || !userId || !classHash) return;
+    if (!refreshKey || firestoreRoot === undefined || !userId || !classHash) return;
     content.startClassLabelRefresh({ firestoreRoot, userId, classHash });
     return () => content.stopClassLabelRefresh();
-  }, [content, firestoreRoot, userId, classHash]);
+  }, [content, refreshKey, firestoreRoot, userId, classHash]);
 
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;

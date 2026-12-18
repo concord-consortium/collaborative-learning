@@ -174,6 +174,18 @@ export const TimelineContentModel = TileContentModel
       if (!attr || ds.cases.length === 0) return "";
       return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
     },
+    /**
+     * What the class label refresh listens to: the seismogram's station and time range. Undefined while
+     * the refresh can't run: with no station or valid range, with a dataset that isn't a class events
+     * dataset, or with no dataset while the shared model manager can't link one yet.
+     */
+    get classLabelRefreshKey(): string | undefined {
+      const { station, startTime, endTime } = self.sharedSeismogram ?? {};
+      if (!station || !startTime?.isValid || !endTime?.isValid) return undefined;
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (dataSet ? !isClassEventsDataSet(dataSet) : !getSharedModelManager(self)?.isReady) return undefined;
+      return `${station.id} ${startTime.toMillis()} ${endTime.toMillis()}`;
+    },
     get eventTypeColorWords(): Map<string, string> {
       const ds = self.sharedDataSet?.dataSet;
       if (!ds) return new Map();
@@ -470,12 +482,15 @@ export const TimelineContentModel = TileContentModel
   .actions(self => {
     let refreshCount = 0;
     let unsubscribe: (() => void) | undefined;
+    /** The refresh key and context the current listener was started with. */
+    let listeningFor: string | undefined;
     // Changes whenever listening starts or stops, so a start still waiting on Firestore can tell
     // that it was stopped meanwhile.
     let listenerGeneration = 0;
 
     function stopListening() {
       listenerGeneration++;
+      listeningFor = undefined;
       unsubscribe?.();
       unsubscribe = undefined;
     }
@@ -496,25 +511,29 @@ export const TimelineContentModel = TileContentModel
       /**
        * Keeps the events dataset up to date with the class's labels on this Timeline's station and
        * time range. Calls are counted, and listening stops once each has been matched by
-       * `stopClassLabelRefresh`. A Timeline with no station or range, or whose dataset isn't a class
-       * events dataset, doesn't listen. One with no dataset gets an empty class events dataset.
-       * Failures are logged; the dataset then stays as it was saved.
+       * `stopClassLabelRefresh`. Callers start it once `classLabelRefreshKey` is defined, and stop and
+       * start it again when the key changes; a start with a new key or context moves the listener to
+       * them. A Timeline with no dataset gets an empty class events dataset. Failures are logged; the
+       * dataset then stays as it was saved.
        */
       startClassLabelRefresh(ctx: IClassLabelContext) {
         asBackground({ producerTileId: getTileModel(self)?.id });
-        if (refreshCount++ > 0) return;
+        refreshCount++;
 
+        const key = self.classLabelRefreshKey;
         const { station, startTime, endTime } = self.sharedSeismogram ?? {};
-        if (!station || !startTime?.isValid || !endTime?.isValid) return;
-        const dataSet = self.sharedDataSet?.dataSet;
-        if (dataSet && !isClassEventsDataSet(dataSet)) return;
-        if (!dataSet) {
-          const smm = getSharedModelManager(self);
-          if (!smm?.isReady) return;
-          smm.addTileSharedModel(self, SharedDataSet.create({ dataSet: createClassEventsDataSet() }));
+        if (!key || !station || !startTime || !endTime) return;
+        const target = [key, ctx.firestoreRoot, ctx.userId, ctx.classHash].join(" ");
+        if (target === listeningFor) return;
+        stopListening();
+
+        if (!self.sharedDataSet) {
+          getSharedModelManager(self)?.addTileSharedModel(self,
+            SharedDataSet.create({ dataSet: createClassEventsDataSet() }));
         }
         if (!self.classDatasetId) self.classDatasetId = datasetIdForClass(ctx.classHash);
 
+        listeningFor = target;
         listen(ctx, stationKeyFor(station), { windowStart: startTime.toMillis(), windowEnd: endTime.toMillis() });
       },
       stopClassLabelRefresh() {

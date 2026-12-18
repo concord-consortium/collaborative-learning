@@ -7,7 +7,9 @@ import {
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { kSharedDataSetType, SharedDataSet } from "../../../models/shared/shared-data-set";
 import "../../../models/shared/shared-data-set-registration";
-import { SharedSeismogram, kSharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
+import {
+  SharedSeismogram, SharedSeismogramType, kSharedSeismogramType
+} from "../../shared-seismogram/shared-seismogram";
 import "../../shared-seismogram/shared-seismogram-registration";
 import { DataSet, IDataSet, addAttributeToDataSet, addCasesToDataSet } from "../../../models/data/data-set";
 import { createDocumentModel } from "../../../models/document/document";
@@ -1108,7 +1110,9 @@ describe("class label refresh", () => {
     document.treeMonitor!.enableMonitoring();
     const manager = document.treeManagerAPI as Instance<typeof TreeManager>;
     const content = document.content!.tileMap.get(kTileId)!.content as TimelineContentModelType;
-    return { document, manager, content };
+    const linkedSeismogram = document.content!.sharedModelMap.get("seismogram")?.sharedModel as
+      SharedSeismogramType | undefined;
+    return { document, manager, content, seismogram: linkedSeismogram };
   }
 
   function makeRunDataSet() {
@@ -1176,9 +1180,11 @@ describe("class label refresh", () => {
     expect(content.events).toEqual([]);
     await waitForRefreshEntries(manager, 1);
 
-    // The same labels again, then a snapshot without the label. The second refresh must be the
-    // next entry, so the first left none.
+    // The same labels again leave no entry.
     onLabels!([{ ...label }]);
+    await settle();
+    expect(refreshEntries(manager)).toHaveLength(1);
+
     onLabels!([]);
     expect(labelRowIds(content)).toEqual([]);
     expect(content.events.map(e => e.caseId)).toEqual(["quake-1"]);
@@ -1235,6 +1241,43 @@ describe("class label refresh", () => {
     await settle();
     onLabels!([makeLabel({ id: "added" })]);
     expect(content.events.map(e => e.caseId)).toEqual(["added"]);
+  });
+
+  it("has a refresh key only once it has what the refresh needs", () => {
+    expect(setupTimeline({ seismogram: false }).content.classLabelRefreshKey).toBeUndefined();
+
+    const editable = DataSet.create();
+    addAttributeToDataSet(editable, { name: "windowStart" });
+    expect(setupTimeline({ dataSet: editable }).content.classLabelRefreshKey).toBeUndefined();
+
+    const { content, seismogram } = setupTimeline();
+    const key = content.classLabelRefreshKey;
+    expect(key).toBeDefined();
+    seismogram!.setTimeRange("2026-02-03T00:00:00.000Z", "2026-02-04T00:00:00.000Z");
+    expect(content.classLabelRefreshKey).toBeDefined();
+    expect(content.classLabelRefreshKey).not.toBe(key);
+  });
+
+  it("moves the listener to a new range when started again", async () => {
+    const { content, seismogram } = setupTimeline({ dataSet: makeRunDataSet() });
+    content.startClassLabelRefresh(kLabelContext);
+    await settle();
+    expect(mockedSubscribeToLabels).toHaveBeenCalledTimes(1);
+
+    // Another pane may start again with the new range before this one has stopped.
+    seismogram!.setTimeRange("2026-02-03T00:00:00.000Z", "2026-02-04T00:00:00.000Z");
+    content.startClassLabelRefresh(kLabelContext);
+    await settle();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(mockedSubscribeToLabels).toHaveBeenCalledTimes(2);
+    expect(mockedSubscribeToLabels.mock.calls[1][3]).toEqual(
+      { windowStart: Date.parse("2026-02-03T00:00:00.000Z"), windowEnd: Date.parse("2026-02-04T00:00:00.000Z") });
+
+    // Both starts still have to be stopped.
+    content.stopClassLabelRefresh();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    content.stopClassLabelRefresh();
+    expect(unsubscribe).toHaveBeenCalledTimes(2);
   });
 
   it("keeps listening until every start has been stopped", async () => {
