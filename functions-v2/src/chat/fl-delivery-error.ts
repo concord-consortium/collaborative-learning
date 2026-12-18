@@ -17,6 +17,16 @@ export class FlDeliveryError extends Error {
   }
 }
 
+// Learn closed the session this message was sent to, so it never accepted the message. Not a failed
+// turn: the drain drops the closed session and sends the message as the first of a new one.
+export class FlSessionClosedError extends Error {
+  /** @param {string} turnKey names the refused request, so only its own reservation is dropped. */
+  constructor(public readonly turnKey: string) {
+    super("Learn session is closed");
+    this.name = "FlSessionClosedError";
+  }
+}
+
 export function flResponseFailure(status: number, code?: string): FlDeliveryError {
   // Only HTTP 422 with CLUE_TURN_FAILED proves terminal failure; an SSE error event, even followed
   // by done, and a generic 422 or 503 do not.

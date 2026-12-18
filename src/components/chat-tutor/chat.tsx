@@ -2,7 +2,8 @@ import React, { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import classNames from "classnames";
 import { v4 as uuidv4 } from "uuid";
 import { kReplyDeadlineMs, kTimeoutMessage, UseChatResult } from "./use-chat";
-import { ChatTurn } from "./transport";
+import { ChatTurn, TutorHighlight } from "./transport";
+import { TutorReplyText } from "./tutor-reply-text";
 import {
   deliveryMessage, kContinuedMessage, kNewSessionMessage, recoveryAction
 } from "../../../shared/chat-delivery";
@@ -18,7 +19,7 @@ interface IProps {
   // Optional scope line prepended as a heading to the copied transcript so a pasted
   // conversation is self-describing. Purely for the copy output.
   transcriptTitle?: string;
-  // Optional persona intro pinned at the top of the message column. Render-only: it is never a
+  // Optional persona intro shown first in the message column. Render-only: it is never a
   // ChatTurn, so it never enters the AI context, the transport, or the copied transcript.
   introText?: string;
   // Highlight buttons. The component stays free of MST: it reports which button was acted on by
@@ -29,6 +30,7 @@ interface IProps {
   // Whether this unit offers highlight buttons at all. Defaults to false, matching the unit-config
   // default: a caller that forgets to pass it gets the feature off rather than on for every unit.
   enableHighlights?: boolean;
+  isHighlightAvailable?: (highlight: TutorHighlight) => boolean;
 }
 
 // Identifies one button across the conversation. The turn id is the message document id, so this is
@@ -123,7 +125,7 @@ const DebugTurn: React.FC<{ turn: ChatTurn }> = ({ turn }) => {
 };
 
 export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTitle, introText,
-    onHighlightHover, onHighlightToggle, activeHighlightKey, enableHighlights = false }) => {
+    onHighlightHover, onHighlightToggle, activeHighlightKey, enableHighlights = false, isHighlightAvailable }) => {
   const { turns, error, pending, timedOut, sendMessage, header, delivery, recover } = chat;
   const action = delivery && recoveryAction(delivery.state);
   // `recover` is rebuilt for each conversation, so holding the one that started a recovery scopes
@@ -173,6 +175,16 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
   // `:focus-visible` for any focused element, so a guard written against the pseudo-class cannot be
   // tested.
   const pointerFocus = useRef(false);
+
+  // A button hidden under the pointer or focus never sees the leave or blur that would withdraw its claim.
+  useEffect(() => {
+    const available = (id: IHighlightId) => {
+      const highlight = turns.find(t => t.id === id.turnId)?.highlights?.[id.index];
+      return !!highlight && (!isHighlightAvailable || isHighlightAvailable(highlight));
+    };
+    if (hoverId && !available(hoverId)) setHoverId(undefined);
+    if (focusId && !available(focusId)) setFocusId(undefined);
+  }, [hoverId, focusId, turns, isHighlightAvailable]);
 
   // Hover outranks focus, matching the model's rule that a hovered reference replaces a pinned one.
   const activePreview = hoverId ?? focusId;
@@ -238,11 +250,12 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
   const activeHighlightLabel = useMemo(() => {
     if (!activeHighlightKey) return "";
     for (const turn of turns) {
-      const index = turn.highlights?.findIndex((_, i) => highlightKey(turn.id, i) === activeHighlightKey);
+      const index = turn.highlights?.findIndex((h, i) => highlightKey(turn.id, i) === activeHighlightKey &&
+        (!isHighlightAvailable || isHighlightAvailable(h)));
       if (index !== undefined && index >= 0) return turn.highlights?.[index].label ?? "";
     }
     return "";
-  }, [activeHighlightKey, turns]);
+  }, [activeHighlightKey, turns, isHighlightAvailable]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -322,10 +335,15 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                 <span className="visually-hidden">{turn.sender === "user" ? "You said:" :
                   turn.sender === "system" ? "Delivery notice:" : "Ada said:"}
                 </span>
-                <div className={classNames("chat-bubble", { pending: turn.pending })}>{turn.text}</div>
-                {enableHighlights && turn.highlights?.length
+                <div className={classNames("chat-bubble",
+                  { pending: turn.pending, formatted: turn.sender === "assistant" })}>
+                  {turn.sender === "assistant" ? <TutorReplyText text={turn.text} /> : turn.text}
+                </div>
+                {enableHighlights && turn.highlights?.some(h => !isHighlightAvailable || isHighlightAvailable(h))
                   ? <div className="chat-highlights" data-testid="chat-highlights">
-                      {turn.highlights.map((highlight, index) => (
+                      {/* Hidden entries keep their index, so the remaining buttons keep their targets. */}
+                      {turn.highlights.map((highlight, index) =>
+                        (!isHighlightAvailable || isHighlightAvailable(highlight)) && (
                         <button
                           key={highlightKey(turn.id, index)}
                           type="button"
@@ -353,7 +371,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                             ? undefined : cur)}
                           onClick={() => onHighlightToggle?.(turn.id, index)}
                         >
-                          Show me {highlight.label}
+                          {highlight.label}
                         </button>
                       ))}
                     </div>
@@ -375,7 +393,9 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
 
       {/* single polite live region announcing the completed assistant reply */}
       <div className="visually-hidden" aria-live="polite" data-testid="chat-live">
-        {!pending && !timedOut && lastAssistantText ? `Ada said: ${lastAssistantText}` : ""}
+        {!pending && !timedOut && lastAssistantText
+          ? <>Ada said: <TutorReplyText text={lastAssistantText} announce /></>
+          : ""}
       </div>
 
       {/* Pinning a highlight moves a ring onto an object elsewhere in the document, where nothing
@@ -394,17 +414,17 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
           highlight system, not here. */}
       {enableHighlights &&
         <div className="visually-hidden" aria-live="polite" data-testid="chat-highlight-live">
-          {activeHighlightLabel ? `Highlighting ${activeHighlightLabel}` : ""}
+          {activeHighlightLabel ? `Highlighted: ${activeHighlightLabel}` : ""}
         </div>}
 
       {/* Mounted empty so a failure's text is announced when written into it; the action stays
           outside so its label is not read as part of the announcement. */}
       <div className="visually-hidden" role="status" data-testid="chat-delivery-live">
-        {showNotice && delivery ? deliveryMessage(delivery.state) : outcome}
+        {showNotice && delivery ? deliveryMessage(delivery.state, delivery.code) : outcome}
       </div>
       {showNotice && delivery &&
         <div className="chat-recovery" data-testid="chat-recovery">
-          <p id={noticeId}>{deliveryMessage(delivery.state)}</p>
+          <p id={noticeId}>{deliveryMessage(delivery.state, delivery.code)}</p>
           {action && recover &&
             <button type="button" disabled={recovering === recover} onClick={async () => {
               // This button is about to be disabled, then unmounted, which would drop focus to body.
