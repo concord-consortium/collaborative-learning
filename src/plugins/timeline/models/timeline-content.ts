@@ -224,10 +224,13 @@ export const TimelineContentModel = TileContentModel
     // Prev and Next walk the shown events, so a switched-off type is stepped over rather than
     // being zoomed to by `focusEvent` and left invisible. Numbering is untouched: an event keeps
     // its index in the full list however many types are off.
+    // Off while an event is being created: selecting another event moves the view away from it.
     canSelectPrev(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index < self.selectedEventIndex);
     },
     canSelectNext(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
@@ -461,10 +464,12 @@ export const TimelineContentModel = TileContentModel
       }
     },
     selectNextEvent(hiddenEventTypes: string[]) {
+      if (!self.canSelectNext(hiddenEventTypes)) return;
       const next = self.shownEvents(hiddenEventTypes).find(e => e.index > self.selectedEventIndex);
       if (next) self.selectEvent(next.index);
     },
     selectPrevEvent(hiddenEventTypes: string[]) {
+      if (!self.canSelectPrev(hiddenEventTypes)) return;
       const shownBefore = self.shownEvents(hiddenEventTypes).filter(e => e.index < self.selectedEventIndex);
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);

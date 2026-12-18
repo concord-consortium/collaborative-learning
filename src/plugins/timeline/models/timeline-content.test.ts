@@ -549,6 +549,26 @@ describe("event views", () => {
     expect(content.canSelectNext([])).toBe(true);
   });
 
+  it("Prev and Next are off while an event is being created", () => {
+    mockSharedDataSet = createEventsDataSet([
+      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
+      { windowStart: "2026-02-02T00:00:00.000Z", windowEnd: "2026-02-02T01:00:00.000Z", eventType: "Noise" },
+    ]);
+    content.fitToData();
+    content.selectEvent(1);
+    content.startCreatingEvent();
+    expect(content.canSelectPrev([])).toBe(false);
+    expect(content.canSelectNext([])).toBe(false);
+    content.selectNextEvent([]);
+    content.selectPrevEvent([]);
+    expect(content.selectedEventIndex).toBe(1);
+
+    content.cancelEventCreation();
+    expect(content.canSelectPrev([])).toBe(true);
+    expect(content.canSelectNext([])).toBe(true);
+  });
+
   it("selectNextEvent increments selectedEventIndex", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
