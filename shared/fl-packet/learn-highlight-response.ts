@@ -8,12 +8,13 @@ export const kCLUELearnFamily = /^clue-learn-[a-z0-9][a-z0-9-]{0,88}$/;
 export const kLearnCluePacketContract = "clue.native.v1";
 
 /**
- * Throws unless the target is one of CLUE's releases on Learn. Releases are known by this rule, not
- * by a list, so a release ForeverLearning assigns later is read without a CLUE change; every reply
- * must still pass `parseLearnCluePacket`.
+ * Throws unless the target is one of CLUE's releases on Learn. Any release matching `kCLUELearnFamily`
+ * is accepted, so a release ForeverLearning assigns later needs no CLUE change; every reply must still
+ * pass `parseLearnCluePacket`.
  */
 export function assertSupportedLearnRelease(target: {mode: string; compositionHash: string}) {
-  if (!kCLUELearnFamily.test(target.mode) || !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
+  if (typeof target.mode !== "string" || typeof target.compositionHash !== "string" ||
+      !kCLUELearnFamily.test(target.mode) || !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
     throw new Error("Unknown CLUE release pin");
   }
 }

@@ -108,11 +108,12 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   have them, a new conversation takes the release ForeverLearning assigns: the mode from the setup
   answer, and the hash from the setup answer when it names one, otherwise from the first reply's
   receipt. That pair becomes the pin, so a new tutor release reaches new conversations with no CLUE
-  change, and a conversation never changes release partway. With both set, every new conversation is
-  held to that release. Either way the release must be one of CLUE's on Learn (`clue-learn-...`,
-  `kCLUELearnFamily` in `shared/fl-packet/learn-highlight-response.ts`); a setup answer that names a
-  `composition_hash`, a posture or an `output_contract` must agree; and every reply must pass the
-  `clue.response_packet.v3` reader. Anything else is refused before the question is sent (setup) or
+  change, and a conversation keeps that release until Learn closes its session. With both set, every
+  new conversation is held to that release. Either way the release must be one of CLUE's on Learn
+  (`clue-learn-...`, `kCLUELearnFamily` in `shared/fl-packet/learn-highlight-response.ts`); a setup
+  answer's `composition_hash` must match the pin when there is one, its posture must be `guided`, and
+  its `output_contract` must be `clue.native.v1`; and every reply must pass `parseLearnCluePacket`,
+  the reader for that contract. Anything else is refused before the question is sent (setup) or
   not shown to the student (receipt, and the message waits for Check for reply). Rolling a release
   out or back is ForeverLearning's step; `learnNewSessions` stays the off switch.
   `shared/fl-packet/learn-response.ts` is ForeverLearning's public stream verifier, pinned at the
@@ -338,8 +339,8 @@ hosted FL reconciliation or teaching behavior.
 - Rotating the key of an unchanged target replaces `FL_LEARN_API_KEY`; it does not add a retained
   entry. Revoke the old key only after a Learn conversation started under it has continued under
   the new one.
-- A later Learn release needs no CLUE change while the mode and hash are empty (see "The release"
-  above). Pinned conversations and saved requests replay under their own release, and are refused
+- A later Learn release needs no CLUE change while the mode and hash are empty, as long as it is in
+  the `clue-learn-` family and on the `clue.native.v1` contract (see "The release" above). Pinned conversations and saved requests replay under their own release, and are refused
   if Learn answers them with another, so a release ForeverLearning retires must have no open sessions
   left on it.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
@@ -362,8 +363,8 @@ hosted FL reconciliation or teaching behavior.
   build refuses, before contacting Learn, any saved request that names no release and any
   conversation pinned to a release it does not list, and its Check for reply and Retry repeat the
   refusal. It also requires a receipt with exactly seven keys, so a receipt with an added key
-  leaves the turn unconfirmed even on its own release. Fix forward instead, or roll back only once
-  no conversation is pinned to another release and no saved request is waiting.
+  leaves the turn unconfirmed even on its own release. Such a rollback is safe only once no
+  conversation is pinned to another release and no saved request is waiting.
 - Roll back only to a browser, rules and functions combination that still enforces ownership and
   handles recovery, never to a build without them and never with the rules alone. Old code cannot
   honor saved request identities or recovery fences, so reconcile outstanding saved requests and keep new

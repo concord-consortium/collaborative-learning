@@ -40,8 +40,8 @@ test("Learn complete stream produces the exact reply and bound highlights withou
 });
 
 test.each([
-  {mode: "quest-learn-guided"}, {compositionHash: "not-a-hash"},
-])("a target outside CLUE's releases %j is refused before any request", async (change) => {
+  {mode: "quest-learn-guided"}, {mode: [target.mode] as unknown as string}, {compositionHash: "not-a-hash"},
+])("a target outside CLUE's family, or with a malformed hash, %j is refused before any request", async (change) => {
   const fetcher = transport();
   expect(() => prepareLearnIntent({...target, ...change}, args)).toThrow("Unknown CLUE release pin");
   const intent = prepareLearnIntent(target, args);
@@ -197,7 +197,7 @@ test.each([
     .toEqual({text: model().learner_message.text, highlights: []});
 });
 
-describe("following the release the assignment serves", () => {
+describe("following the release ForeverLearning assigns", () => {
   const follow = {baseUrl: target.baseUrl, assignmentId: target.assignmentId};
   const opening = {...args, sessionId: undefined};
   const served = {mode: "clue-learn-guided-v9-20261220", compositionHash: "d".repeat(64)};
@@ -217,7 +217,7 @@ describe("following the release the assignment serves", () => {
     expect(r.learnHighlights?.[0]).toMatchObject({tileId: "tile", objectId: "node"});
   });
 
-  test("a reply that is not a response packet is refused", async () => {
+  test("a response packet is read, and a reply that is not one is refused", async () => {
     const [metadata, ...rest] = stream().split("\n\n").filter(Boolean).map((frame) => `${frame}\n\n`);
     const replyWith = (part: string, text: string) => metadata + event({type: "content", part, text}) +
       rest.filter((frame) => !frame.includes("\"type\":\"content\"")).join("");
@@ -227,6 +227,13 @@ describe("following the release the assignment serves", () => {
     const prose = server(releaseOf(replyWith("conversation", "Hi."), served));
     await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), prose))
       .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+  });
+
+  test("a receipt naming another CLUE release than the setup's is refused", async () => {
+    const fetcher = server(releaseOf(stream(), {...served, mode: "clue-learn-guided-v8-20261101"}));
+    await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), fetcher))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   test("a setup that names a hash makes it the pin, so the receipt must name it too", async () => {

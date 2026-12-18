@@ -2,7 +2,7 @@ import {ReadableStream} from "node:stream/web";
 import * as logger from "firebase-functions/logger";
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
-import {readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
+import {learnReleaseParams, readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
 import auditRelease from "./learn-audit-release.json";
 import {flChat, FlChatArgs, serializeFlChatBody} from "../src/chat/fl-client";
 import {kPolicyBlockedCode} from "../../shared/chat-delivery";
@@ -352,6 +352,18 @@ describe("routing a turn", () => {
   });
 });
 
+test("the release params pass through what is set, and a half-set pair is logged by name", () => {
+  const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(learnReleaseParams("", "")).toEqual({});
+  expect(learnReleaseParams(target.mode, target.compositionHash))
+    .toEqual({mode: target.mode, compositionHash: target.compositionHash});
+  expect(error).not.toHaveBeenCalled();
+  expect(learnReleaseParams(target.mode, "")).toEqual({mode: target.mode});
+  expect(error.mock.calls)
+    .toEqual([["FL_LEARN_MODE and FL_LEARN_COMPOSITION_HASH must both be set or both be empty"]]);
+  error.mockRestore();
+});
+
 test("a malformed retained-credentials secret reads as no retained targets", async () => {
   const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
   const targets = retainedLearnTargets("not json");
@@ -527,7 +539,7 @@ describe("dispatching a saved Learn request", () => {
   });
 });
 
-describe("following the release the assignment serves", () => {
+describe("following the release ForeverLearning assigns", () => {
   const follow = {baseUrl: target.baseUrl, assignmentId: target.assignmentId};
   const served = {mode: "clue-learn-guided-v9-20261220", compositionHash: "d".repeat(64)};
 

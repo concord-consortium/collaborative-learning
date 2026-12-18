@@ -11,7 +11,7 @@ import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
 
 /**
  * Where a Learn conversation goes. With mode and compositionHash it is pinned to that release. Without
- * both, it follows the release the assignment serves: the mode comes from the setup answer and the hash
+ * both, it follows the release ForeverLearning assigns: the mode comes from the setup answer and the hash
  * from the setup answer or else the first reply's receipt, and the provider saves that pair as the
  * conversation's pin.
  */
@@ -246,8 +246,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     if (response.type !== "text/event-stream") throw new Error("Expected SSE");
     const ending = intent.turn.path.endsWith("/end");
     const result = parseQuestStream(response.text, ending, sessionId, true);
-    // The receipt names the release that answered. Pinned, it must be the pin. Following, its mode must be
-    // the setup's, and its hash the setup's when the setup named one; the pair becomes the conversation's pin.
+    // The receipt must name the release that answers (see LearnConfig).
     const learnRelease: LearnRelease = pinned ??
       {mode: mode!, compositionHash: setupHash ?? result.quest.composition_hash};
     const contract = (result.quest as Record<string, unknown>).output_contract;

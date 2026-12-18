@@ -27,7 +27,7 @@ const frame = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 
 type Release = {mode: string; compositionHash: string};
 type Session = {id: string; status: "prepared" | "active" | "closed"; assignment: string; release: Release};
-// The release the assignment serves to a new session. A session keeps the one it was set up with.
+// The release ForeverLearning assigns to a new session. A session keeps the one it was set up with.
 let served: Release;
 let server: Server; let endpoint: string;
 let sessions: Session[]; let setups: Map<string, Session>; let turns: Map<string, string | "released">;
