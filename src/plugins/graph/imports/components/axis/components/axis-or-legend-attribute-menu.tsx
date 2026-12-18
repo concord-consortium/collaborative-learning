@@ -148,7 +148,8 @@ export const AxisOrLegendAttributeMenu = ({
           { data?.attributes?.map((attr) => {
             const isCurrent = attr.id === attrId;
             const isPlottedY = isVertical(place) && yAttributesPlotted?.includes(attr.id);
-            const showAttr = !isCurrent && !isPlottedY;
+            // Hidden attributes are bookkeeping, not data to plot.
+            const showAttr = !attr.hidden && !isCurrent && !isPlottedY;
 
             return showAttr && (
               <MenuItem onClick={() => onChangeAttribute(place, data, attr.id, attrId)} key={attr.id}>
