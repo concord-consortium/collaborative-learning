@@ -15,7 +15,7 @@ import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./pending-event-overlay.scss";
 
-export const kPendingEventTypeTestId = "pending-event-type";
+const kPendingEventTypeTestId = "pending-event-type";
 /** The toolbar hands keyboard focus to this picker's header. */
 export const kPendingEventTypeHeaderSelector = ".pending-event-type .header";
 

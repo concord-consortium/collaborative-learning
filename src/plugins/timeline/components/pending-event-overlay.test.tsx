@@ -279,8 +279,6 @@ describe("PendingEventOverlay", () => {
     expect(endMs - startMs).toBeGreaterThanOrEqual(1000);
   });
 
-  // The handle unmounts while it holds the pointer, so neither pointerup nor lostpointercapture
-  // reaches it.
   it("leaves no drag behind when the event goes away mid-drag", () => {
     const { content, container } = renderOverlay();
     stubOverlayRect(container);
