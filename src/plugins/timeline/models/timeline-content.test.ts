@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { observable } from "mobx";
 import { IJsonPatch, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
 import { TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds } from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
@@ -1082,5 +1083,58 @@ describe("creating an event", () => {
     expect(content.isCreatingEvent).toBe(false);
     expect(content.viewStartTime?.toMillis()).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
     expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
+  });
+
+  describe("saveStudentEvent", () => {
+    let linked: any[];
+    const model = createEventsDataSet([
+      { windowStart: "2026-02-01T06:00:00Z", windowEnd: "2026-02-01T06:01:00Z", eventType: "Earthquake" },
+      { windowStart: "2026-02-01T18:00:00Z", windowEnd: "2026-02-01T18:01:00Z", eventType: "Earthquake" },
+    ]);
+
+    beforeEach(() => {
+      // Observable, as the real manager's shared model map is, so views see the added table.
+      linked = observable.array([model]);
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: true,
+        addTileSharedModel: (_self: any, sm: any) => linked.push(sm),
+        getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+          ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }]
+          : type === SharedDataSet ? linked : [],
+      } as any);
+      content = TimelineContentModel.create();
+      content.fitToData();
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    });
+
+    it("does nothing until a type is chosen", () => {
+      content.saveStudentEvent("uid");
+      expect(linked).toHaveLength(1);
+      expect(content.pendingEvent).toBeDefined();
+    });
+
+    it("creates the Student Events table once and adds the row to it", () => {
+      content.setPendingEventType("Manmade");
+      content.saveStudentEvent("uid");
+      expect(linked).toHaveLength(2);
+      expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(1);
+
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T20:00:00.000Z"));
+      content.setPendingEventType(kUnknownEventType);
+      content.saveStudentEvent("uid");
+      expect(linked).toHaveLength(2);
+      expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(2);
+    });
+
+    it("numbers the new event in time order, selects it, and ends creation", () => {
+      content.setPendingEventType("Manmade");
+      content.saveStudentEvent("uid");
+      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Manmade", "Earthquake"]);
+      expect(content.selectedEventLabel).toBe("Event 2");
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
   });
 });

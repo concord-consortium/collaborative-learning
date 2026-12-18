@@ -467,6 +467,32 @@ export const TimelineContentModel = TileContentModel
       const shownBefore = self.shownEvents(hiddenEventTypes).filter(e => e.index < self.selectedEventIndex);
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);
+    },
+    getOrCreateStudentEventsDataSet(): SharedDataSetType | undefined {
+      if (self.studentEventsDataSet) return self.studentEventsDataSet;
+      const smm = getSharedModelManager(self);
+      if (!smm?.isReady) return undefined;
+      const sharedDataSet = SharedDataSet.create({ dataSet: createStudentEventsDataSet() });
+      smm.addTileSharedModel(self, sharedDataSet);
+      return sharedDataSet as SharedDataSetType;
+    }
+  }))
+  .actions(self => ({
+    saveStudentEvent(createdBy: string) {
+      const pending = self.pendingEvent;
+      const station = self.sharedSeismogram?.station;
+      if (!pending?.eventType || !station) return;
+      const dataSet = self.getOrCreateStudentEventsDataSet()?.dataSet;
+      if (!dataSet) return;
+      addCasesToDataSet(dataSet, [studentEventCase({
+        windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
+        station, createdBy, createdAtMs: Date.now()
+      })]);
+      const saved = self.events.find(e => e.source === "student" && e.windowStart.toMillis() === pending.startMs);
+      if (saved) self.selectedEventIndex = saved.index;
+      self.pendingEvent = undefined;
+      self.viewBeforePending = undefined;
+      self.isCreatingEvent = false;
     }
   }));
 
