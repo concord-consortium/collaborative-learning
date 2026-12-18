@@ -322,6 +322,25 @@ describe("FlowchartToolComponent", () => {
       expect(onRegisterTileApi).not.toHaveBeenCalled();
     });
 
+    it("names each shape by its type and text for a screen reader, and says whether it is selected", () => {
+      const { shape } = renderTile();
+      expect(shapeNode(shape, rectId)).toHaveAttribute("role", "button");
+      expect(shapeNode(shape, rectId)).toHaveAttribute("aria-label", "Rectangle (empty)");
+      expect(shapeNode(shape, rectId)).toHaveAttribute("aria-pressed", "false");
+      act(() => {
+        content.setNodeLabel(diamondId, "Is x\n> 5?", { width: 120, height: 60 });
+        content.setSelectedIds([diamondId]);
+      });
+      expect(shapeNode(shape, diamondId)).toHaveAttribute("aria-label", "Diamond: Is x > 5?");
+      expect(shapeNode(shape, diamondId)).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("leaves out the screen reader role where Tab doesn't reach the shapes", () => {
+      const { shape } = renderTile({ readOnly: true });
+      expect(shapeNode(shape, rectId)).not.toHaveAttribute("role");
+      expect(shapeNode(shape, rectId)).not.toHaveAttribute("aria-pressed");
+    });
+
     it.each(["Enter", " "])("%p on a focused shape selects it alone, cancelling the key's default action", key => {
       const { shape, textBox } = renderLabeled();
       act(() => { content.setSelectedIds([diamondId]); });
@@ -382,8 +401,14 @@ describe("FlowchartToolComponent", () => {
 
     it("Escape on a shape clears the selection, or leaves the tile when nothing is selected", () => {
       const { onRegisterTileApi } = renderWithApi();
-      const escape = () => onRegisterTileApi.mock.calls[0][0].getFocusableElements().escapeHandlers.content(
-        new KeyboardEvent("keydown", { key: "Escape" }));
+      const escape = () => {
+        let result: string | undefined;
+        act(() => {
+          result = onRegisterTileApi.mock.calls[0][0].getFocusableElements().escapeHandlers.content(
+            new KeyboardEvent("keydown", { key: "Escape" }));
+        });
+        return result;
+      };
       act(() => { content.setSelectedIds([rectId]); });
       expect(escape()).toBe("handled");
       expect(content.hasSelection).toBe(false);

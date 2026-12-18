@@ -211,6 +211,14 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
   return <LabelEditor text={text} editor={editor} ariaLabel="Shape label" layout={layout} />;
 }
 
+const kShapeNames: Record<FlowchartShape, string> = { rectangle: "Rectangle", diamond: "Diamond" };
+
+/** What a screen reader calls a shape: its type and its text, as the Drawing tile names its objects. */
+export function shapeAriaLabel(shape: FlowchartShape, text: string) {
+  const words = text.replace(/\s+/g, " ").trim();
+  return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
+}
+
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
@@ -219,9 +227,13 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
     IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
+  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.
+  const a11yProps = focusable
+    ? { tabIndex: 0, role: "button", "aria-label": shapeAriaLabel(shape, text), "aria-pressed": selected }
+    : {};
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
-        data-testid={`flowchart-node-${shape}`} style={{ width, height }} tabIndex={focusable ? 0 : undefined}>
+        data-testid={`flowchart-node-${shape}`} style={{ width, height }} {...a11yProps}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />
