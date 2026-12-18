@@ -5,6 +5,8 @@ import { useReadOnlyContext } from "../../../components/document/read-only-conte
 import { kTileIdAttr, kTileSelector } from "../../../components/tiles/tile-dom";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useTimelineContent } from "../hooks/use-timeline-content";
+import { addClassEvent } from "../../../models/stores/seismic/class-event-edits";
+import { useClassEventEditContext } from "./class-event-editor";
 import { describeView, formatTime } from "./describe-view";
 
 import "./timeline-plot.scss";
@@ -19,6 +21,8 @@ interface IDragState {
   startViewStartMs: number;
   msPerPx: number;
   moved: boolean;
+  /** Set when the press started in add mode: the time under the press, where the new event starts. */
+  addStartMs?: number;
 }
 
 interface IProps {
@@ -37,11 +41,15 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
   const [isDragging, setIsDragging] = useState(false);
   const [isShiftDown, setIsShiftDown] = useState(false);
   const { announcerRef, announce } = useLiveAnnouncer();
+  const editCtx = useClassEventEditContext();
+  const isAdding = !!editCtx && content.isAddingClassEvent;
 
   // Save a drag that is still in progress when the plot goes away or becomes read-only. Removing
   // the plot's element sends its lost pointer capture to the document, not to the plot.
   useEffect(() => () => {
-    if (dragRef.current?.moved) content.endViewPreview();
+    const drag = dragRef.current;
+    if (drag?.addStartMs !== undefined) content.setAddPreview(undefined);
+    else if (drag?.moved) content.endViewPreview();
     dragRef.current = null;
     setIsDragging(false);
   }, [content, readOnly]);
@@ -68,6 +76,13 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     return viewStartTime.plus({ milliseconds: (e.clientX - rect.left) / rect.width * viewRangeMs });
   };
 
+  // Unlike timeAtClientX, clamped to the loaded data, so an added event stays where there is data.
+  const dataTimeMsAtClientX = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return undefined;
+    return content.viewPctToTime((e.clientX - rect.left) / rect.width * 100)?.toMillis();
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const { viewStartMs, viewRangeMs } = content;
     const width = e.currentTarget.getBoundingClientRect().width;
@@ -79,8 +94,16 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       startY: e.clientY,
       startViewStartMs: viewStartMs,
       msPerPx: viewRangeMs / width,
-      moved: false
+      moved: false,
+      addStartMs: isAdding ? dataTimeMsAtClientX(e) : undefined
     };
+  };
+
+  /** The range between where an add-mode press started and the pointer, in time order. */
+  const addRange = (drag: IDragState, e: React.PointerEvent<HTMLDivElement>) => {
+    const endMs = dataTimeMsAtClientX(e);
+    if (drag.addStartMs === undefined || endMs === undefined || endMs === drag.addStartMs) return undefined;
+    return { windowStart: Math.min(drag.addStartMs, endMs), windowEnd: Math.max(drag.addStartMs, endMs) };
   };
 
   // Escape cancels placement, but only while focus is in this tile or its toolbar: the listener is
@@ -89,7 +112,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
   // is consumed so the tile's focus trap and the toolbar, which also act on Escape, don't exit the
   // tile in the same press.
   useEffect(() => {
-    if (readOnly || !content.isPlacingMarker) return;
+    if (readOnly || (!content.isPlacingMarker && !content.isAddingClassEvent)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const tile = plotRef.current?.closest(kTileSelector);
@@ -99,12 +122,16 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
         focused?.closest("[data-tile-id]")?.getAttribute("data-tile-id") === tile.getAttribute(kTileIdAttr);
       if (!inTile && !inToolbar) return;
       e.stopPropagation();
+      if (content.isAddingClassEvent) {
+        content.setAddingClassEvent(false);
+        return;
+      }
       content.stopPlacingMarker();
       announce("Marker placement cancelled.");
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [announce, content, content.isPlacingMarker, readOnly]);
+  }, [announce, content, content.isPlacingMarker, content.isAddingClassEvent, readOnly]);
 
   // Without this the dashed preview and its time label stay where the pointer left the plot,
   // looking like a marker that has already been placed.
@@ -124,8 +151,16 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     if (!drag.moved) {
       if (Math.hypot(dx, e.clientY - drag.startY) <= kDragThresholdPx) return;
       drag.moved = true;
+      if (drag.addStartMs !== undefined) {
+        content.setAddPreview(addRange(drag, e));
+        return;
+      }
       setIsDragging(true);
       content.beginViewPreview();
+    }
+    if (drag.addStartMs !== undefined) {
+      content.setAddPreview(addRange(drag, e));
+      return;
     }
     // Pan relative to where the drag started, so the view stays under the pointer.
     const targetStartMs = drag.startViewStartMs - dx * drag.msPerPx;
@@ -136,7 +171,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     const drag = dragRef.current;
     dragRef.current = null;
     setIsDragging(false);
-    if (drag?.moved) content.endViewPreview();
+    if (drag?.moved && drag.addStartMs === undefined) content.endViewPreview();
     if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -146,6 +181,17 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     endDrag(e);
+    if (drag.addStartMs !== undefined) {
+      // A click in add mode does nothing, so a slip doesn't zoom the view away from the event being drawn.
+      const range = drag.moved ? addRange(drag, e) : undefined;
+      content.setAddPreview(undefined);
+      if (range && editCtx) {
+        const eventType = content.newClassEventType;
+        content.setAddingClassEvent(false);
+        content.runClassEventEdit(editCtx, target => addClassEvent(target, range, eventType));
+      }
+      return;
+    }
     if (drag.moved) {
       const dx = e.clientX - drag.startX;
       let result = "View unchanged.";
@@ -190,7 +236,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
 
   const cursorClass = content.isPlacingMarker
     ? "placing"
-    : isDragging ? "grabbing" : isShiftDown ? "zoom-out" : "zoom-in";
+    : isAdding ? "adding" : isDragging ? "grabbing" : isShiftDown ? "zoom-out" : "zoom-in";
 
   return (
     <>

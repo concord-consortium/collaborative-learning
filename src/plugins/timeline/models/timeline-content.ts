@@ -58,6 +58,10 @@ export const TimelineContentModel = TileContentModel
     /** The record the last edit says now stands for the edited event, selected once the refresh draws it. */
     pendingSelectionRecordId: undefined as string | undefined,
     isAddingClassEvent: false,
+    /** The type an event added by dragging gets. */
+    newClassEventType: "Earthquake",
+    /** The range being dragged out while adding an event. */
+    addPreview: undefined as TimeWindow | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -528,6 +532,13 @@ export const TimelineContentModel = TileContentModel
     },
     setAddingClassEvent(adding: boolean) {
       self.isAddingClassEvent = adding;
+      if (!adding) self.addPreview = undefined;
+    },
+    setNewClassEventType(eventType: string) {
+      self.newClassEventType = eventType;
+    },
+    setAddPreview(window?: TimeWindow) {
+      self.addPreview = window;
     }
   }))
   .actions(self => ({

@@ -1,5 +1,6 @@
 import classNames from "classnames";
 import { observer } from "mobx-react-lite";
+import { DateTime } from "luxon";
 import React from "react";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
 import { useTimelineContent } from "../hooks/use-timeline-content";
@@ -17,7 +18,7 @@ export const EventOverlay = observer(function EventOverlay() {
                           .filter(event => !hiddenEventTypes.types.includes(event.eventType));
   const colorWords = content.eventTypeColorWords;
 
-  function getEventPosition(event: TimelineEvent) {
+  function getEventPosition(event: Pick<TimelineEvent, "windowStart" | "windowEnd">) {
     const startPct = content.timeToViewPct(event.windowStart);
     const endPct = content.timeToViewPct(event.windowEnd);
     if (startPct === undefined || endPct === undefined) return null;
@@ -28,8 +29,19 @@ export const EventOverlay = observer(function EventOverlay() {
     return { leftPct, widthPct };
   }
 
+  const { addPreview } = content;
+  const previewPos = addPreview && getEventPosition({
+    windowStart: DateTime.fromMillis(addPreview.windowStart), windowEnd: DateTime.fromMillis(addPreview.windowEnd)
+  });
+
   return (
     <>
+      {previewPos && (
+        <div
+          className="event-overlay add-preview"
+          style={{ left: `${previewPos.leftPct}%`, width: `${previewPos.widthPct}%` }}
+        />
+      )}
       {visibleEvents.map(event => {
         const pos = getEventPosition(event);
         if (!pos) return null;
@@ -45,7 +57,11 @@ export const EventOverlay = observer(function EventOverlay() {
 
         return (
           <React.Fragment key={event.index}>
-            <div className={classNames("event-overlay", colorClass)} style={overlayStyle} />
+            <div
+              className={classNames("event-overlay", colorClass,
+                { selected: event.index === content.selectedEventIndex })}
+              style={overlayStyle}
+            />
             {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
                 Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
             <button
