@@ -35,7 +35,7 @@ export const kEventColorWords = kEventStyles.map(s => s.colorWord);
 const allColorWords = new Set(kEventColorWords);
 
 export function getEventColorClass(colorWord?: string): string {
-  const word = colorWord && allColorWords.has(colorWord) ? colorWord : "default";
+  const word = colorWord && allColorWords.has(colorWord) ? colorWord : kDefaultColorWord;
   return `${word}-event`;
 }
 

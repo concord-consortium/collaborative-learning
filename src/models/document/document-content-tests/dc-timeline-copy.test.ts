@@ -34,6 +34,7 @@ describe("DocumentContentModel -- copying a Timeline tile --", () => {
     const sourceId = document.addTile("timeline")!.tileId;
     const source = content.getTile(sourceId)!.content as TimelineContentModelType;
     const student = source.getOrCreateStudentEventsDataSet()!;
+    expect(student.providerId).toBe(sourceId);
     addCasesToDataSet(student.dataSet, [studentEventCase({
       windowStartMs: Date.UTC(2026, 1, 1, 0, 0, 0), windowEndMs: Date.UTC(2026, 1, 1, 0, 1, 30),
       eventType: "Noise", station: { network: "AK", station: "K204", location: "", channel: "HNZ" },
@@ -48,6 +49,7 @@ describe("DocumentContentModel -- copying a Timeline tile --", () => {
     expect(copy.studentEventsDataSet).not.toBe(student);
     expect(copy.studentEventsDataSet!.dataSet.name).not.toBe(student.dataSet.name);
     expect(copy.studentEventsDataSet!.dataSet.cases).toHaveLength(1);
+    expect(copy.studentEventsDataSet!.providerId).toBe(copyId);
     expect(copy.sharedDataSet).toBeUndefined();
   });
 });

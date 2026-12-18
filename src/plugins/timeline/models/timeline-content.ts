@@ -4,6 +4,7 @@ import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
+import { getTileIdFromContent } from "../../../models/tiles/tile-model";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
@@ -472,7 +473,9 @@ export const TimelineContentModel = TileContentModel
       if (self.studentEventsDataSet) return self.studentEventsDataSet;
       const smm = getSharedModelManager(self);
       if (!smm?.isReady) return undefined;
-      const sharedDataSet = SharedDataSet.create({ dataSet: createStudentEventsDataSet() });
+      const sharedDataSet = SharedDataSet.create({
+        providerId: getTileIdFromContent(self), dataSet: createStudentEventsDataSet()
+      });
       smm.addTileSharedModel(self, sharedDataSet);
       return sharedDataSet as SharedDataSetType;
     }
@@ -489,7 +492,8 @@ export const TimelineContentModel = TileContentModel
         windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
         station, createdBy, createdAtMs: Date.now()
       })]);
-      const saved = self.events.find(e => e.source === "student" && e.windowStart.toMillis() === pending.startMs);
+      const saved = self.events.find(e => e.source === "student"
+        && e.windowStart.toMillis() === pending.startMs && e.windowEnd.toMillis() === pending.endMs);
       if (saved) self.selectedEventIndex = saved.index;
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;

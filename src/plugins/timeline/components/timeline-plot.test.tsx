@@ -524,7 +524,8 @@ describe("TimelinePlot", () => {
       expect(content.pendingEvent).toBeUndefined();
     });
 
-    it("shows the placing cursor only until the event is pending", () => {
+    // Clicks are ignored while the event is pending, so no cursor should promise a zoom.
+    it("shows the placing cursor until the event is pending, then a neutral one", () => {
       const { content, plot } = renderPlot(dataStart, dataEnd);
       act(() => { content.startCreatingEvent(); });
       expect(plot).toHaveClass("placing");
@@ -532,6 +533,8 @@ describe("TimelinePlot", () => {
       click(plot, 500);
 
       expect(plot).not.toHaveClass("placing");
+      expect(plot).not.toHaveClass("zoom-in");
+      expect(plot).toHaveClass("pending");
     });
   });
 });

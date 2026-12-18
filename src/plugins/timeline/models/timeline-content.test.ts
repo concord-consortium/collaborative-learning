@@ -1160,5 +1160,17 @@ describe("creating an event", () => {
       expect(content.isCreatingEvent).toBe(false);
       expect(content.pendingEvent).toBeUndefined();
     });
+
+    it("selects the saved event, not an earlier one that starts at the same time", () => {
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+      const { startMs, endMs } = content.pendingEvent!;
+      content.setPendingEventWindow(startMs, endMs - 10_000);
+      content.setPendingEventType("Traffic");
+      content.saveStudentEvent("uid");
+      expect(content.selectedEvent?.eventType).toBe("Traffic");
+    });
   });
 });

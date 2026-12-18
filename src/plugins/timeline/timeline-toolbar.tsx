@@ -9,9 +9,9 @@ import { useLiveAnnouncer } from "../../hooks/use-live-announcer";
 import { useTileModelContext } from "../../components/tiles/hooks/use-tile-model-context";
 import { tileSelector } from "../../components/tiles/tile-dom";
 import { useTimelineContent } from "./hooks/use-timeline-content";
-import { formatTime } from "./components/describe-view";
+import { describeEventStarted, formatTime, kEventCreationCancelled } from "./components/describe-view";
 import { kMarkerStemTestId } from "./components/time-marker-overlay";
-import { kPendingEventTypeTestId } from "./components/pending-event-overlay";
+import { kPendingEventTypeHeaderSelector } from "./components/pending-event-overlay";
 
 import ZoomInIcon from "./assets/toolbar/zoom-in-icon.svg";
 import ZoomOutIcon from "./assets/toolbar/zoom-out-icon.svg";
@@ -163,16 +163,16 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
     if (!time) return;
     content.startCreatingEvent();
     content.beginPendingEvent(time);
-    announce(`Event started at ${formatTime(time)}. Choose its type, adjust its edges, then Save Event.`);
+    announce(describeEventStarted(time));
     if (!tile?.id) return;
     requestAnimationFrame(() => document.querySelector<HTMLElement>(
-      `${tileSelector(tile.id)} [data-testid="${kPendingEventTypeTestId}-header"]`)?.focus());
+      `${tileSelector(tile.id)} ${kPendingEventTypeHeaderSelector}`)?.focus());
   };
 
   const handleClick = (e: React.MouseEvent) => {
     if (content?.isCreatingEvent) {
       content.cancelEventCreation();
-      announce("Event creation cancelled.");
+      announce(kEventCreationCancelled);
     } else if (e.detail === 0) {
       startFromKeyboard();
     } else {

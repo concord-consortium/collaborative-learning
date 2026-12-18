@@ -15,8 +15,9 @@ import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./pending-event-overlay.scss";
 
-/** The toolbar hands keyboard focus to this picker's header. */
 export const kPendingEventTypeTestId = "pending-event-type";
+/** The toolbar hands keyboard focus to this picker's header. */
+export const kPendingEventTypeHeaderSelector = ".pending-event-type .header";
 
 // A keyboard nudge of an edge, as a fraction of the visible view.
 const kKeyboardStepFraction = 0.02;

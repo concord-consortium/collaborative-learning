@@ -5,7 +5,7 @@ import { useReadOnlyContext } from "../../../components/document/read-only-conte
 import { kTileIdAttr, kTileSelector } from "../../../components/tiles/tile-dom";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useTimelineContent } from "../hooks/use-timeline-content";
-import { describeView, formatTime } from "./describe-view";
+import { describeEventStarted, describeView, formatTime, kEventCreationCancelled } from "./describe-view";
 import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./timeline-plot.scss";
@@ -111,7 +111,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
           focusFirstContentControl(focused);
         }
         content.cancelEventCreation();
-        announce("Event creation cancelled.");
+        announce(kEventCreationCancelled);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -171,12 +171,12 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     }
     const time = timeAtClientX(e);
     if (!time) return;
-    // While creating, the first click opens the event and any later one is ignored: zooming would
-    // move the view out from under its handles.
+    // The first click while creating opens the event. Later ones are ignored: while an event is
+    // open, a click on the graph belongs to it, not to zoom.
     if (content.isCreatingEvent) {
       if (!content.pendingEvent) {
         content.beginPendingEvent(time);
-        announce(`Event started at ${formatTime(time)}. Choose its type, adjust its edges, then Save Event.`);
+        announce(describeEventStarted(time));
       }
       return;
     }
@@ -210,9 +210,10 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
   }
 
   const isArmed = content.isPlacingMarker || (content.isCreatingEvent && !content.pendingEvent);
-  const cursorClass = isArmed
-    ? "placing"
-    : isDragging ? "grabbing" : isShiftDown ? "zoom-out" : "zoom-in";
+  const cursorClass = isArmed ? "placing"
+    : isDragging ? "grabbing"
+    : content.pendingEvent ? "pending"
+    : isShiftDown ? "zoom-out" : "zoom-in";
 
   return (
     <>
