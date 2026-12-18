@@ -32,8 +32,9 @@ function useCardAction() {
   return {content, isDisabled};
 }
 
-export const DuplicateCardButton = () => {
-  const {content, isDisabled} = useCardAction();
+export const DuplicateCardButton = observer(function DuplicateCardButton() {
+  const {content, isDisabled: noAttributes} = useCardAction();
+  const isDisabled = noAttributes || !!content?.dataSet.readOnly;
 
   return (
     <TileToolbarButton
@@ -45,9 +46,9 @@ export const DuplicateCardButton = () => {
       <DuplicateCardIcon />
     </TileToolbarButton>
   );
-};
+});
 
-export const DeleteAttrButton = () => {
+export const DeleteAttrButton = observer(function DeleteAttrButton() {
   const content = useModelContent();
   const context = useContext(DataCardToolbarContext);
   const isEditingValue = !!context?.currEditAttrId && context?.currEditFacet === "value";
@@ -64,12 +65,12 @@ export const DeleteAttrButton = () => {
       className="delete-value-button"
       onClick={handleClick}
       title="Delete value"
-      isDisabled={!isEditingValue}
+      isDisabled={!isEditingValue || !!content?.dataSet.readOnly}
     >
       <DeleteSelectionIcon />
     </TileToolbarButton>
   );
-};
+});
 
 
 interface ILinkTileButtonProps {
@@ -152,11 +153,11 @@ export function DataCardLinkTileButton () {
   return <LinkTileButton isDisabled={isDisabled} />;
 }
 
-export function DataCardMergeInButton () {
-  const { isDisabled } = useCardAction();
+export const DataCardMergeInButton = observer(function DataCardMergeInButton() {
+  const { content, isDisabled } = useCardAction();
 
-  return <MergeInButton isDisabled={isDisabled} />;
-}
+  return <MergeInButton isDisabled={isDisabled || !!content?.dataSet.readOnly} />;
+});
 
 export function DataCardLinkGraphButton () {
   const { isDisabled } = useCardAction();

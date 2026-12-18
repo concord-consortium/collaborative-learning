@@ -6,6 +6,8 @@ ML models running in the browser (or on a server pipeline) detect seismic events
 
 This document describes the Firestore-based event database that stores ML-detected events and tracks which time ranges have been processed (coverage).
 
+Human labels are not stored here; class-wide labels live in the CLUE Firestore root and are described in [class-labels.md](class-labels.md).
+
 Related: [CLUE-463](https://concord-consortium.atlassian.net/browse/CLUE-463)
 
 ## Firestore Structure

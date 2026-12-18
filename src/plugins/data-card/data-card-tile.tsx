@@ -42,11 +42,13 @@ export const DataCardToolComponent: React.FC<ITileProps> = observer(function Dat
   const [currEditFacet, setCurrEditFacet] = useState<EditFacet>("");
   const [imageUrlToAdd, setImageUrlToAdd] = useState<string>("");
 
-  const shouldShowAddCase = !readOnly && isTileSelected;
-  const shouldShowDeleteCase = !readOnly && isTileSelected && dataSet.cases.length > 1;
+  // The tile itself stays movable and deletable when only its dataset is read-only.
+  const dataReadOnly = !!readOnly || !!dataSet.readOnly;
+  const shouldShowAddCase = !dataReadOnly && isTileSelected;
+  const shouldShowDeleteCase = !dataReadOnly && isTileSelected && dataSet.cases.length > 1;
   const displaySingle = !content.selectedSortAttributeId;
-  const shouldShowAddField = !readOnly && isTileSelected && displaySingle;
-  const attrIdsNames = content.existingAttributesWithNames();
+  const shouldShowAddField = !dataReadOnly && isTileSelected && displaySingle;
+  const attrIdsNames = content.visibleAttributesWithNames();
   const cardOf = `Card ${content.caseIndexNumber + 1 } of `;
 
   // When a highlighted case or cell is set, show it
@@ -69,7 +71,7 @@ export const DataCardToolComponent: React.FC<ITileProps> = observer(function Dat
     currEditAttrId: currEditAttrId ?? "",
     modelId: model.id,
     documentId,
-    readOnly: readOnly ?? false,
+    readOnly: dataReadOnly,
     onRequestRowHeight,
     attrCount: content.attributes.length,
     isSingleView: displaySingle
@@ -239,7 +241,7 @@ export const DataCardToolComponent: React.FC<ITileProps> = observer(function Dat
                     <button className={ previousButtonClasses } onClick={handlePreviousCase}></button>
                     <button className={ nextButtonClasses } onClick={handleNextCase}></button>
                   </div>
-                  { !readOnly &&
+                  { !dataReadOnly &&
                     <div className="add-remove-card-buttons">
                       <AddIconButton className={addCardClasses} onClick={handleAddNewCase} />
                       <RemoveIconButton className={removeCardClasses} onClick={handleDeleteCardClick} />
@@ -252,7 +254,7 @@ export const DataCardToolComponent: React.FC<ITileProps> = observer(function Dat
                       caseIndex={content.caseIndexNumber}
                       model={model}
                       totalCases={content.totalCases}
-                      readOnly={readOnly}
+                      readOnly={dataReadOnly}
                       currEditAttrId={currEditAttrId}
                       currEditFacet={currEditFacet}
                       setCurrEditAttrId={setCurrEditAttrId}
@@ -264,7 +266,7 @@ export const DataCardToolComponent: React.FC<ITileProps> = observer(function Dat
                 </div>
               </div>
             }
-            { shouldShowAddField && !readOnly &&
+            { shouldShowAddField && !dataReadOnly &&
               <AddIconButton className="add-field" onClick={handleAddField} />
             }
             { !displaySingle &&

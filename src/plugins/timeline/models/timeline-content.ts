@@ -1,4 +1,4 @@
-import { getSnapshot, types, Instance } from "mobx-state-tree";
+import { getSnapshot, isAlive, types, Instance } from "mobx-state-tree";
 import { DateTime, Duration } from "luxon";
 import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
@@ -7,9 +7,52 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
+import {
+  applyLabelsToDataSet, createClassEventsDataSet, getClassEventRecord, getRecordId, isClassEventsDataSet, kClassSource,
+  kKindAttrName, kModelEventIdAttrName, kModelSource, kSourceAttrName
+} from "../../shared-seismogram/class-events-dataset";
+import { getTileModel } from "../../../models/document/shared-model-document-manager";
+import { asBackground } from "../../../models/history/without-undo";
+import {
+  ClassLabel, datasetIdForClass, IClassLabelContext, isModelEventHidden, LabelForHiding, LabelKind, StationKey,
+  stationKeyFor, TimeWindow
+} from "../../../models/stores/seismic/class-labels";
+import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
+import {
+  ClassEditOutcome, ClassEditStatus, ClassEventEditTarget, ClassEventRecord, editStatusForError
+} from "../../../models/stores/seismic/class-event-edits";
+import { IDataSet } from "../../../models/data/data-set";
 import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
 
 export const kMinViewRangeSeconds = 2;
+
+/** How long an edit may wait for the refresh to show it before it is reported saved anyway. */
+export const kClassEditSettleTimeoutMs = 15000;
+
+/** An edit that has been written and that the refresh hasn't shown yet. */
+interface PendingClassEdit {
+  /** The record edited; undefined for an added event. */
+  record?: ClassEventRecord;
+  /** The record that now stands for the event; undefined after a delete. */
+  recordId?: string;
+}
+
+/** Whether the dataset shows a written edit: its new label, the label's next version, or the deletion. */
+function isClassEditShown(dataSet: IDataSet, events: TimelineEvent[], { record, recordId }: PendingClassEdit) {
+  const caseIdOf = (id: string) => dataSet.cases.find(c => getRecordId(dataSet, c.__id__) === id)?.__id__;
+  if (record?.source === "class") {
+    const caseId = caseIdOf(record.labelId);
+    if (!recordId) return !caseId;
+    const current = caseId ? getClassEventRecord(dataSet, caseId) : undefined;
+    return current?.source === "class" && current.version > record.version;
+  }
+  if (recordId) return !!caseIdOf(recordId);
+  // A deleted model event stays in the dataset; the label written over it hides it.
+  return !!record && !events.some(event => event.recordId === record.eventId);
+}
+
+/** Event types offered for class events whatever the dataset holds. */
+export const kStandardClassEventTypes = ["Earthquake", "Manmade", "Unknown"];
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
@@ -24,6 +67,8 @@ export const TimelineContentModel = TileContentModel
     hiddenEventTypes: types.array(types.string),
     markerTimeISO: types.maybe(types.string),
     selectedEventIndex: types.optional(types.number, 0),
+    /** The class dataset whose labels keep this Timeline's events dataset up to date. */
+    classDatasetId: types.maybe(types.string),
   })
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
@@ -34,6 +79,20 @@ export const TimelineContentModel = TileContentModel
       startISO?: string, endISO?: string, savedStartISO?: string, savedEndISO?: string
     } | undefined,
     viewPreviewDepth: 0,
+    /** How the last edit of a class event went; see `runClassEventEdit`. */
+    classEditStatus: { state: "idle" } as ClassEditStatus,
+    /** The edit being saved, until the refresh shows it; see `runClassEventEdit`. */
+    pendingClassEdit: undefined as PendingClassEdit | undefined,
+    /**
+     * The record that now stands for the event being edited, selected once the refresh shows the edit,
+     * unless the user selects another event first.
+     */
+    pendingSelectionRecordId: undefined as string | undefined,
+    isAddingClassEvent: false,
+    /** The type an event added by dragging gets. */
+    newClassEventType: "Earthquake",
+    /** The range being dragged out while adding an event. */
+    addPreview: undefined as TimeWindow | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -93,6 +152,11 @@ export const TimelineContentModel = TileContentModel
       if (!self.viewStartTime || !self.viewEndTime) return undefined;
       return self.viewEndTime.diff(self.viewStartTime).milliseconds;
     },
+    /**
+     * The events to draw. In a class events dataset, that is every "is" label and every model event
+     * that no live label hides (see `isModelEventHidden`); "isNot" labels aren't drawn. A dataset
+     * without a source column draws every row.
+     */
     get events(): TimelineEvent[] {
       const ds = self.sharedDataSet?.dataSet;
       if (!ds) return [];
@@ -104,18 +168,49 @@ export const TimelineContentModel = TileContentModel
           { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
         return [];
       }
+      const sourceAttr = ds.attrFromName(kSourceAttrName);
+      const kindAttr = ds.attrFromName(kKindAttrName);
+      const modelEventIdAttr = ds.attrFromName(kModelEventIdAttrName);
 
-      const events: TimelineEvent[] = [];
+      const rows: Array<{ event: TimelineEvent, kind: string, modelEventId: string }> = [];
       for (const c of ds.cases) {
         const startStr = ds.getStrValue(c.__id__, windowStartAttr.id);
         const endStr = ds.getStrValue(c.__id__, windowEndAttr.id);
         const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
         const windowStart = DateTime.fromISO(startStr);
         const windowEnd = DateTime.fromISO(endStr);
-        if (windowStart.isValid && windowEnd.isValid && eventType) {
-          events.push({ index: 0, windowStart, windowEnd, eventType });
-        }
+        if (!windowStart.isValid || !windowEnd.isValid || !eventType) continue;
+        const event: TimelineEvent = {
+          index: 0, caseId: c.__id__, recordId: getRecordId(ds, c.__id__), windowStart, windowEnd, eventType
+        };
+        const source = sourceAttr && ds.getStrValue(c.__id__, sourceAttr.id);
+        if (source === kModelSource || source === kClassSource) event.source = source;
+        rows.push({
+          event,
+          kind: kindAttr ? ds.getStrValue(c.__id__, kindAttr.id) : "",
+          modelEventId: modelEventIdAttr ? ds.getStrValue(c.__id__, modelEventIdAttr.id) : ""
+        });
       }
+
+      // The dataset holds only live labels, so every class row counts.
+      const labels: LabelForHiding[] = rows
+        .filter(({ event, kind }) => event.source === kClassSource && (kind === "is" || kind === "isNot"))
+        .map(({ event, kind, modelEventId }) => ({
+          windowStart: event.windowStart.toMillis(), windowEnd: event.windowEnd.toMillis(),
+          eventType: event.eventType, kind: kind as LabelKind, modelEventId: modelEventId || null
+        }));
+      const isDrawn = ({ event, kind }: typeof rows[number]) => {
+        if (event.source === kClassSource) return kind !== "isNot";
+        if (event.source === kModelSource) {
+          return !isModelEventHidden({
+            eventId: event.recordId, eventType: event.eventType,
+            windowStart: event.windowStart.toMillis(), windowEnd: event.windowEnd.toMillis()
+          }, labels);
+        }
+        return true;
+      };
+
+      const events = rows.filter(isDrawn).map(row => row.event);
       events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
       events.forEach((e, i) => e.index = i);
       return events;
@@ -126,6 +221,40 @@ export const TimelineContentModel = TileContentModel
       const attr = ds.attrFromName("modelLabel");
       if (!attr || ds.cases.length === 0) return "";
       return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
+    },
+    /**
+     * What the class label refresh listens to: the seismogram's station and time range. Undefined while
+     * the refresh can't run: with no station or valid range, with a dataset that isn't a class events
+     * dataset, or with no dataset while the shared model manager can't link one yet.
+     */
+    get classLabelRefreshKey(): string | undefined {
+      const { station, startTime, endTime } = self.sharedSeismogram ?? {};
+      if (!station || !startTime?.isValid || !endTime?.isValid) return undefined;
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (dataSet ? !isClassEventsDataSet(dataSet) : !getSharedModelManager(self)?.isReady) return undefined;
+      return `${station.id} ${startTime.toMillis()} ${endTime.toMillis()}`;
+    },
+    /** Whether this Timeline's events are class events it can edit: it knows its class dataset and station. */
+    get canEditClassEvents(): boolean {
+      return isClassEventsDataSet(self.sharedDataSet?.dataSet) && !!self.classDatasetId
+        && !!self.sharedSeismogram?.station;
+    },
+    classEventRecord(event: TimelineEvent): ClassEventRecord | undefined {
+      const ds = self.sharedDataSet?.dataSet;
+      return ds ? getClassEventRecord(ds, event.caseId) : undefined;
+    },
+    /** Every event type in the dataset, drawn or not, and the standard ones, sorted. */
+    get classEventTypes(): string[] {
+      const eventTypes = new Set(kStandardClassEventTypes);
+      const ds = self.sharedDataSet?.dataSet;
+      const attrId = ds?.attrFromName("eventType")?.id;
+      if (ds && attrId) {
+        ds.cases.forEach(c => {
+          const type = ds.getStrValue(c.__id__, attrId);
+          if (type) eventTypes.add(type);
+        });
+      }
+      return [...eventTypes].sort();
     },
     get eventTypeColorWords(): Map<string, string> {
       const ds = self.sharedDataSet?.dataSet;
@@ -383,6 +512,7 @@ export const TimelineContentModel = TileContentModel
       if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
     },
     selectEvent(index: number) {
+      self.pendingSelectionRecordId = undefined;
       const events = self.events;
       if (events.length === 0) return;
       self.selectedEventIndex = Math.max(0, Math.min(index, events.length - 1));
@@ -407,7 +537,165 @@ export const TimelineContentModel = TileContentModel
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);
     }
-  }));
+  }))
+  .actions(self => ({
+    setClassEditStatus(status: ClassEditStatus) {
+      self.classEditStatus = status;
+    },
+    startWaitingForClassEdit(pending: PendingClassEdit) {
+      self.pendingClassEdit = pending;
+      self.pendingSelectionRecordId = pending.recordId;
+    },
+    /**
+     * Ends a save once the dataset shows the edit, or regardless when `force` is set: reports it saved
+     * and selects the record that now stands for the event. The selection follows from the edit, so
+     * this isn't undoable on its own.
+     */
+    settleClassEdit(force = false) {
+      const pending = self.pendingClassEdit;
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (!pending || (!force && !(dataSet && isClassEditShown(dataSet, self.events, pending)))) return;
+      // Called from the refresh, this is already part of its background entry.
+      asBackground({ producerTileId: getTileModel(self)?.id, unlessChildAction: true });
+      self.pendingClassEdit = undefined;
+      self.classEditStatus = { state: "saved" };
+      const selectId = self.pendingSelectionRecordId;
+      self.pendingSelectionRecordId = undefined;
+      const index = selectId ? self.events.findIndex(event => event.recordId === selectId) : -1;
+      if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
+    }
+  }))
+  .actions(self => ({
+    /**
+     * Brings the label rows of the events dataset in line with a snapshot of the class's live labels.
+     * The selection is an index into the drawn events, so it is moved to wherever the selected event
+     * ends up; if that event is no longer drawn, the index stays and is clamped as usual. Recorded as a
+     * background history entry, which isn't undoable; a snapshot that changes nothing leaves no entry.
+     */
+    applyClassLabels(labels: ClassLabel[]) {
+      asBackground({ producerTileId: getTileModel(self)?.id });
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (!dataSet || !isClassEventsDataSet(dataSet)) return;
+      const selectedRecordId = self.selectedEvent?.recordId;
+      if (!applyLabelsToDataSet(dataSet, labels)) return;
+      const index = self.events.findIndex(event => event.recordId === selectedRecordId);
+      if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
+      self.settleClassEdit();
+    },
+    setAddingClassEvent(adding: boolean) {
+      self.isAddingClassEvent = adding;
+      if (!adding) self.addPreview = undefined;
+    },
+    setNewClassEventType(eventType: string) {
+      self.newClassEventType = eventType;
+    },
+    setAddPreview(window?: TimeWindow) {
+      self.addPreview = window;
+    }
+  }))
+  .actions(self => ({
+    /**
+     * Runs one edit of `record` (none for an added event) and reports it in `classEditStatus`. The edit
+     * writes labels and nothing else: the change reaches the dataset through the refresh. So the status
+     * stays saving, and a second edit is dropped, until the dataset shows the change (or, failing that,
+     * for `kClassEditSettleTimeoutMs`); an edit made from a stale copy would otherwise conflict with the
+     * user's own write. Then it is saved, and the record that now stands for the event is selected. An
+     * edit that writes nothing leaves the status idle; a failed one reports why.
+     */
+    async runClassEventEdit(
+      ctx: IClassLabelContext, edit: (target: ClassEventEditTarget) => Promise<ClassEditOutcome>,
+      record?: ClassEventRecord
+    ) {
+      const station = self.sharedSeismogram?.station;
+      const datasetId = self.classDatasetId;
+      if (!self.canEditClassEvents || !station || !datasetId || self.classEditStatus.state === "saving") return;
+      self.setClassEditStatus({ state: "saving" });
+      let outcome: ClassEditOutcome;
+      try {
+        outcome = await edit({ ctx, datasetId, station: stationKeyFor(station) });
+      } catch (err) {
+        if (isAlive(self)) self.setClassEditStatus(editStatusForError(err));
+        return;
+      }
+      if (!isAlive(self)) return;
+      if (!outcome.changed) {
+        self.setClassEditStatus({ state: "idle" });
+        return;
+      }
+      const pending: PendingClassEdit = { record, recordId: outcome.recordId };
+      self.startWaitingForClassEdit(pending);
+      self.settleClassEdit();
+      setTimeout(() => {
+        if (isAlive(self) && self.pendingClassEdit === pending) self.settleClassEdit(true);
+      }, kClassEditSettleTimeoutMs);
+    }
+  }))
+  .actions(self => {
+    let refreshCount = 0;
+    let unsubscribe: (() => void) | undefined;
+    /** The refresh key and context the current listener was started with. */
+    let listeningFor: string | undefined;
+    // Changes whenever listening starts or stops, so a start still waiting on Firestore can tell
+    // that it was stopped meanwhile.
+    let listenerGeneration = 0;
+
+    function stopListening() {
+      listenerGeneration++;
+      listeningFor = undefined;
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+
+    function listen(ctx: IClassLabelContext, station: StationKey, range: TimeWindow) {
+      const generation = ++listenerGeneration;
+      ensureClassDataset(ctx)
+        .then(defaultDatasetId => {
+          if (generation !== listenerGeneration || !isAlive(self)) return;
+          unsubscribe = subscribeToLabels(ctx, self.classDatasetId ?? defaultDatasetId, station, range,
+            labels => { if (isAlive(self)) self.applyClassLabels(labels); },
+            err => console.warn("Timeline: stopped listening for class labels", err));
+        })
+        .catch(err => console.warn("Timeline: can't listen for class labels", err));
+    }
+
+    return {
+      /**
+       * Keeps the events dataset up to date with the class's labels on this Timeline's station and
+       * time range. Calls are counted, and listening stops once each has been matched by
+       * `stopClassLabelRefresh`. Callers start it once `classLabelRefreshKey` is defined, and stop and
+       * start it again when the key changes; a start with a new key or context moves the listener to
+       * them. A Timeline with no dataset gets an empty class events dataset. Failures are logged; the
+       * dataset then stays as it was saved.
+       */
+      startClassLabelRefresh(ctx: IClassLabelContext) {
+        asBackground({ producerTileId: getTileModel(self)?.id });
+        refreshCount++;
+
+        const key = self.classLabelRefreshKey;
+        const { station, startTime, endTime } = self.sharedSeismogram ?? {};
+        if (!key || !station || !startTime || !endTime) return;
+        const target = [key, ctx.firestoreRoot, ctx.userId, ctx.classHash].join(" ");
+        if (target === listeningFor) return;
+        stopListening();
+
+        if (!self.sharedDataSet) {
+          getSharedModelManager(self)?.addTileSharedModel(self,
+            SharedDataSet.create({ dataSet: createClassEventsDataSet() }));
+        }
+        if (!self.classDatasetId) self.classDatasetId = datasetIdForClass(ctx.classHash);
+
+        listeningFor = target;
+        listen(ctx, stationKeyFor(station), { windowStart: startTime.toMillis(), windowEnd: endTime.toMillis() });
+      },
+      stopClassLabelRefresh() {
+        if (refreshCount === 0) return;
+        if (--refreshCount === 0) stopListening();
+      },
+      beforeDestroy() {
+        stopListening();
+      }
+    };
+  });
 
 export interface TimelineContentModelType extends Instance<typeof TimelineContentModel> {}
 

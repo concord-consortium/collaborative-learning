@@ -20,6 +20,11 @@ import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { kMinViewRangeSeconds, TimelineContentModel, TimelineContentModelType } from "../models/timeline-content";
 import { TimelinePlot } from "./timeline-plot";
+import { ClassEventEditContext } from "./class-event-editor";
+import { SharedDataSet } from "../../../models/shared/shared-data-set";
+import { addLabels } from "../../../models/stores/seismic/class-label-service";
+import { IClassLabelContext } from "../../../models/stores/seismic/class-labels";
+import { createClassEventsDataSet } from "../../shared-seismogram/class-events-dataset";
 
 // The timeline tile needs to be registered so TileModel.create
 // knows it is a supported tile type
@@ -30,7 +35,13 @@ jest.mock("../../../models/tiles/tile-environment", () => ({
   getSharedModelManager: jest.fn()
 }));
 
+jest.mock("../../../models/stores/seismic/class-label-service", () => ({
+  ...jest.requireActual("../../../models/stores/seismic/class-label-service"),
+  addLabels: jest.fn()
+}));
+
 const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction<typeof getSharedModelManager>;
+const mockedAddLabels = addLabels as jest.MockedFunction<typeof addLabels>;
 
 beforeAll(mockPointerEvents);
 
@@ -59,12 +70,16 @@ describe("TimelinePlot", () => {
     mockedGetSharedModelManager.mockReset();
   });
 
-  function renderPlot(viewStart: DateTime, viewEnd: DateTime, { left = 0, readOnly = false } = {}) {
-    const content = TimelineContentModel.create();
+  function renderPlot(
+    viewStart: DateTime, viewEnd: DateTime,
+    { left = 0, readOnly = false, editCtx }: { left?: number, readOnly?: boolean, editCtx?: IClassLabelContext } = {}
+  ) {
+    const content = TimelineContentModel.create({ classDatasetId: editCtx ? "class-abc" : undefined });
     content.setViewRange(viewStart, viewEnd);
     const model = TileModel.create({ content });
     const tree = (isReadOnly: boolean) => (
       <ReadOnlyContext.Provider value={isReadOnly}>
+        <ClassEventEditContext.Provider value={editCtx}>
         <TileModelContext.Provider value={model}>
           {/* The plot scopes its Escape handling to the tile it is in, which TileComponent marks
               with this class and attribute (see tile-dom.ts), and to the tile's toolbar, which
@@ -77,6 +92,7 @@ describe("TimelinePlot", () => {
             <button type="button" data-testid="toolbar-button">Add Time Marker</button>
           </div>
         </TileModelContext.Provider>
+        </ClassEventEditContext.Provider>
       </ReadOnlyContext.Provider>
     );
     const result = render(tree(readOnly));
@@ -483,6 +499,74 @@ describe("TimelinePlot", () => {
       const { content, plot } = renderPlot(dataStart, dataEnd);
       fireEvent.pointerMove(plot, { clientX: 500 });
       expect(content.hoverTime).toBeUndefined();
+    });
+  });
+
+  describe("adding a class event", () => {
+    const editCtx: IClassLabelContext = { firestoreRoot: "/demo/x/", userId: "1", classHash: "abc" };
+
+    beforeEach(() => {
+      const sharedSeismogram = {
+        station: { network: "AK", station: "K204", location: "", channel: "HNZ" },
+        startTime: dataStart,
+        endTime: dataEnd,
+      };
+      const sharedDataSet = SharedDataSet.create({ dataSet: createClassEventsDataSet() });
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: true,
+        getTileSharedModelsByType: (_self: any, type: any) => {
+          if (type === SharedSeismogram) return [sharedSeismogram];
+          if (type === SharedDataSet) return [sharedDataSet];
+          return [];
+        },
+      } as any);
+      mockedAddLabels.mockReset().mockResolvedValue(["new-1"]);
+    });
+
+    it("adds an event over the dragged range instead of panning, then leaves the mode", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd, { editCtx });
+      act(() => { content.setAddingClassEvent(true); content.setNewClassEventType("Manmade"); });
+      drag(plot, 500, 250);
+
+      expect(mockedAddLabels).toHaveBeenCalledWith(editCtx, "class-abc", [expect.objectContaining({
+        windowStart: day(1).toMillis(), windowEnd: day(2).toMillis(), eventType: "Manmade", kind: "is"
+      })]);
+      expect(content.viewStartTime?.toMillis()).toBe(dataStart.toMillis());
+      expect(content.isAddingClassEvent).toBe(false);
+      expect(content.addPreview).toBeUndefined();
+    });
+
+    it("shows the dragged range as a preview until the release", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd, { editCtx });
+      act(() => { content.setAddingClassEvent(true); });
+      fireEvent.pointerDown(plot, { button: 0, clientX: 250 });
+      fireEvent.pointerMove(plot, { button: 0, clientX: 500 });
+      expect(content.addPreview).toEqual({ windowStart: day(1).toMillis(), windowEnd: day(2).toMillis() });
+    });
+
+    it("adds nothing on a click, and neither zooms nor leaves the mode", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd, { editCtx });
+      act(() => { content.setAddingClassEvent(true); });
+      click(plot, 500);
+
+      expect(mockedAddLabels).not.toHaveBeenCalled();
+      expect(content.viewRangeSeconds).toBe(4 * 24 * 3600);
+      expect(content.isAddingClassEvent).toBe(true);
+    });
+
+    it("pans as usual without an edit context", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.setAddingClassEvent(true); });
+      drag(plot, 500, 250);
+      expect(mockedAddLabels).not.toHaveBeenCalled();
+    });
+
+    it("leaves the mode on Escape", () => {
+      const { content } = renderPlot(dataStart, dataEnd, { editCtx });
+      act(() => { content.setAddingClassEvent(true); });
+      screen.getByTestId("tile-control").focus();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(content.isAddingClassEvent).toBe(false);
     });
   });
 });

@@ -863,3 +863,19 @@ test("DataSet sortCases even if data is already in that order", () => {
   expect(dataset.sortDirection).toBe("ASC");
   expect(dataset.cases.map(c => c.__id__)).toEqual(["1", "2", "3"]);
 });
+
+describe("DataSet readOnly", () => {
+  it("is undefined by default and stays out of the serialized snapshot", () => {
+    const dataset = DataSet.create({ name: "data" } as any);
+    expect(dataset.readOnly).toBeUndefined();
+    expect(JSON.stringify(getSnapshot(dataset))).not.toContain("readOnly");
+  });
+
+  it("can be set and survives a snapshot round trip", () => {
+    const dataset = DataSet.create({ name: "data" } as any);
+    dataset.setReadOnly(true);
+    expect(dataset.readOnly).toBe(true);
+    const copy = DataSet.create(getSnapshot(dataset));
+    expect(copy.readOnly).toBe(true);
+  });
+});

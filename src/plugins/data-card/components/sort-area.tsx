@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { observer } from "mobx-react";
 import { uniq, orderBy } from "lodash";
 import { ITileModel } from "../../../models/tiles/tile-model";
 import { DataCardContentModelType } from "../data-card-content";
@@ -11,8 +12,20 @@ interface IProps {
   model: ITileModel;
 }
 
-export const DataCardSortArea: React.FC<IProps> = ({ model }) => {
+/**
+ * Gives a card the value of the stack it was dropped on. A read-only dataset's values can't be
+ * changed this way.
+ */
+export const moveCardToStack = (
+  content: DataCardContentModelType, caseId: string, attrId: string, stackValue: string
+) => {
+  if (content.dataSet.readOnly) return;
+  content.setAttValue(caseId, attrId, stackValue);
+};
+
+export const DataCardSortArea: React.FC<IProps> = observer(function DataCardSortArea({ model }) {
   const content = model.content as DataCardContentModelType;
+  const dataReadOnly = !!content.dataSet.readOnly;
   const sortById = content.selectedSortAttributeId;
 
   const attribute = sortById ? content.dataSet.attrFromID(sortById) : undefined;
@@ -39,7 +52,7 @@ export const DataCardSortArea: React.FC<IProps> = ({ model }) => {
         const attrId = e.active?.data?.current?.sortedByAttrId;
         const draggedToValue = e.over?.data?.current?.stackValue;
         if (draggedToValue !== undefined) {
-          content.setAttValue(draggingId, attrId, draggedToValue);
+          moveCardToStack(content, draggingId, attrId, draggedToValue);
         }
         setSortDragActive(false);
       }
@@ -49,7 +62,7 @@ export const DataCardSortArea: React.FC<IProps> = ({ model }) => {
 
   return (
     <>
-      <div className="help-text">Drag a card above another stack to update</div>
+      {!dataReadOnly && <div className="help-text">Drag a card above another stack to update</div>}
       <div className="sort-area-grid">
         {uniqueOrderedValues.length > 0 && sortById &&
           uniqueOrderedValues.map((value, i) => {
@@ -68,4 +81,4 @@ export const DataCardSortArea: React.FC<IProps> = ({ model }) => {
       </div>
     </>
   );
-};
+});
