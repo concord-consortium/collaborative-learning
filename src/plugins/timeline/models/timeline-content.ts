@@ -472,13 +472,18 @@ export const TimelineContentModel = TileContentModel
   .actions(self => ({
     /**
      * Brings the label rows of the events dataset in line with a snapshot of the class's live labels.
-     * Recorded as a background history entry, which isn't undoable; a snapshot that changes nothing
-     * leaves no entry.
+     * The selection is an index into the drawn events, so it is moved to wherever the selected event
+     * ends up; if that event is no longer drawn, the index stays and is clamped as usual. Recorded as a
+     * background history entry, which isn't undoable; a snapshot that changes nothing leaves no entry.
      */
     applyClassLabels(labels: ClassLabel[]) {
       asBackground({ producerTileId: getTileModel(self)?.id });
       const dataSet = self.sharedDataSet?.dataSet;
-      if (dataSet && isClassEventsDataSet(dataSet)) applyLabelsToDataSet(dataSet, labels);
+      if (!dataSet || !isClassEventsDataSet(dataSet)) return;
+      const selectedRecordId = self.selectedEvent?.recordId;
+      if (!applyLabelsToDataSet(dataSet, labels) || !selectedRecordId) return;
+      const index = self.events.findIndex(event => event.recordId === selectedRecordId);
+      if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
     }
   }))
   .actions(self => {

@@ -1122,8 +1122,8 @@ describe("class label refresh", () => {
   // Lets ensureClassDataset's promise settle.
   const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-  function setupTimeline(options: { dataSet?: IDataSet, seismogram?: boolean } = {}) {
-    const { dataSet, seismogram = true } = options;
+  function setupTimeline(options: { dataSet?: IDataSet, seismogram?: boolean, selectedEventIndex?: number } = {}) {
+    const { dataSet, seismogram = true, selectedEventIndex } = options;
     const sharedModelMap: Record<string, any> = {};
     if (seismogram) {
       sharedModelMap.seismogram = {
@@ -1141,7 +1141,10 @@ describe("class label refresh", () => {
     }
     const document = createDocumentModel({
       uid: "student-1", type: ProblemDocument, key: "test",
-      content: { sharedModelMap, tileMap: { [kTileId]: { id: kTileId, content: { type: kTimelineTileType } } } } as any
+      content: {
+        sharedModelMap,
+        tileMap: { [kTileId]: { id: kTileId, content: { type: kTimelineTileType, selectedEventIndex } } }
+      } as any
     });
     document.treeMonitor!.enableMonitoring();
     const manager = document.treeManagerAPI as Instance<typeof TreeManager>;
@@ -1234,6 +1237,44 @@ describe("class label refresh", () => {
       expect(entry.producerTileId).toBe(kTileId);
     });
     expect(manager.undoStore.canUndo).toBe(false);
+  });
+
+  it("keeps the selection on its event when a label is added before it, in the same background entry",
+  async () => {
+    const dataSet = createClassEventsDataSet();
+    addModelEventRows(dataSet, [
+      makeModelEvent("quake-1", "01:00:00", "01:01:00"), makeModelEvent("quake-2", "03:00:00", "03:01:00")
+    ]);
+    const { manager, content } = setupTimeline({ dataSet, selectedEventIndex: 1 });
+    content.startClassLabelRefresh(kLabelContext);
+    await settle();
+    expect(content.selectedEvent?.recordId).toBe("quake-2");
+
+    onLabels!([makeLabel({ id: "added", windowStart: at("02:00:00"), windowEnd: at("02:01:00") })]);
+    expect(content.events.map(e => e.recordId)).toEqual(["quake-1", "added", "quake-2"]);
+    expect(content.selectedEventIndex).toBe(2);
+    expect(content.selectedEvent?.recordId).toBe("quake-2");
+
+    await waitForRefreshEntries(manager, 1);
+    const entries = refreshEntries(manager);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].undoable).toBe(false);
+    expect(manager.undoStore.canUndo).toBe(false);
+  });
+
+  it("leaves the selected index alone when a label hides the selected event", async () => {
+    const dataSet = createClassEventsDataSet();
+    addModelEventRows(dataSet, [
+      makeModelEvent("quake-1", "01:00:00", "01:01:00"), makeModelEvent("quake-2", "03:00:00", "03:01:00")
+    ]);
+    const { content } = setupTimeline({ dataSet, selectedEventIndex: 1 });
+    content.startClassLabelRefresh(kLabelContext);
+    await settle();
+
+    onLabels!([makeLabel({ id: "not-quake", kind: "isNot", windowStart: at("03:00:00"), windowEnd: at("03:01:00") })]);
+    expect(content.events.map(e => e.recordId)).toEqual(["quake-1"]);
+    expect(content.selectedEventIndex).toBe(1);
+    expect(content.selectedEvent?.recordId).toBe("quake-1");
   });
 
   it("never listens when its dataset is an editable one with no source column", async () => {
