@@ -23,7 +23,7 @@ export const useColumnHeaderCell = ({height, getSortDirection, onSort}: IUseColu
     const ColumnHeaderCell: React.FC<THeaderRendererProps> = (props) => {
       const column = props.column as unknown as TColumn;
       const cellTabIndex = props.tabIndex;
-      const { gridContext, readOnly, isEditing, isRemovable, showExpressions, hasData,
+      const { gridContext, readOnly, isEditing, isRemovable, showExpressions, hasData, sortable,
               onRemoveColumn } = column.appData || {};
       const direction = getSortDirection(column.key);
       useEffect(() => {
@@ -35,7 +35,7 @@ export const useColumnHeaderCell = ({height, getSortDirection, onSort}: IUseColu
       // always carry tabindex=-1 so RDG's focusCellOrCellContent finds exactly
       // one [tabindex="0"] (the .header-name in the selected cell).
       const showRemove = !isEditing && !!isRemovable;
-      const showSort = !!hasData;
+      const showSort = !!hasData && sortable !== false;
 
       const removeRef = useRef<HTMLButtonElement | null>(null);
       const nameRef = useRef<HTMLDivElement | null>(null);

@@ -58,6 +58,7 @@ export const useColumnExtensions = ({
       },
       onRemoveColumn,
       onShowExpressionsDialog,
+      sortable: !dataSet.readOnly,
       hasData: (() => {
         return rows.some((c: any) => {
           const value = c[column.key];

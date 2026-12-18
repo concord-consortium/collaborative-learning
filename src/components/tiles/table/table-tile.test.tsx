@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Provider } from "mobx-react";
 import { ModalProvider } from "@concord-consortium/react-modal-hook";
 import { IAnyType, types } from "mobx-state-tree";
@@ -86,7 +86,23 @@ describe("TableToolComponent with a dataset", () => {
     expect(screen.getByRole("button", { name: "Set expression" })).not.toHaveAttribute("aria-disabled");
   });
 
+  it("sorts a column from its header when the dataset isn't read-only", () => {
+    const { dataSet } = setup();
+    dataSet.addCanonicalCasesWithIDs([{ __id__: "c2", a1: "aardvark", a2: "three" }]);
+    act(() => dataSet.setSelectedAttributes(["a1"]));
+    fireEvent.click(screen.getByTestId("sort-indicator-a1"));
+    expect(dataSet.getSortDirection("a1")).toBe("ASC");
+    expect(dataSet.cases.map(c => c.__id__)).toEqual(["c2", "c1"]);
+  });
+
   describe("when the dataset is read-only", () => {
+    it("has no sort control, so the rows can't be reordered", () => {
+      setup({ readOnlyDataSet: true });
+      expect(screen.getByText("Alpha")).toBeInTheDocument();
+      expect(screen.queryByTestId("sort-indicator-a1")).toBeNull();
+      expect(document.querySelector(".sort-column-button")).toBeNull();
+    });
+
     it("doesn't open an editor on double-click", () => {
       setup({ readOnlyDataSet: true });
       fireEvent.doubleClick(screen.getByText("one"));

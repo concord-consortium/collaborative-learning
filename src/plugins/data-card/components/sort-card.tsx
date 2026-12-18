@@ -31,7 +31,9 @@ export const SortCard: React.FC<IProps> = observer( function SortCard({
 
   const {attributes, listeners, setNodeRef, transform} = useDraggable({
     id: `draggable-sort-card-${caseId}`,
-    data: { caseId, sortedByAttrId: content.selectedSortAttributeId, sortDrag: true }
+    data: { caseId, sortedByAttrId: content.selectedSortAttributeId, sortDrag: true },
+    // Dropping a card on another stack changes its value, so a read-only dataset's cards stay put.
+    disabled: !!content.dataSet.readOnly
   });
 
   const loadAsSingle = () => {
