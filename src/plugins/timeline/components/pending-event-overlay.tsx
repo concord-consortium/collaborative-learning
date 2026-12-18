@@ -1,12 +1,13 @@
 import classNames from "classnames";
 import { DateTime } from "luxon";
 import { observer } from "mobx-react-lite";
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { CustomSelect, ICustomDropdownItem } from "../../../clue/components/custom-select";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useStores } from "../../../hooks/use-stores";
 import { useTimelineContent } from "../hooks/use-timeline-content";
+import { kMinEventWindowSeconds } from "../models/timeline-content";
 import { getEventColorClass, kDefaultColorWord, kStudentEventTypes } from "../timeline-types";
 import { formatTime } from "./describe-view";
 import { EventShape } from "./event-shape";
@@ -19,7 +20,8 @@ export const kPendingEventTypeTestId = "pending-event-type";
 
 // A keyboard nudge of an edge, as a fraction of the visible view.
 const kKeyboardStepFraction = 0.02;
-const kMinGapMs = 1000;
+const kKeyboardLargeStepFraction = 0.2;
+const kMinGapMs = kMinEventWindowSeconds * 1000;
 
 type Edge = "start" | "end";
 interface IDrag { pointerId: number, edge: Edge, ms: number }
@@ -46,13 +48,19 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   };
 
   const pending = readOnly ? undefined : content.pendingEvent;
+
+  // A handle that unmounts while it holds the pointer, as on Escape mid-drag, never hears the
+  // pointerup or lostpointercapture that would end the drag.
+  useEffect(() => {
+    if (!pending && dragRef.current) setDrag(undefined);
+  }, [pending]);
   const startMs = drag?.edge === "start" ? drag.ms : pending?.startMs;
   const endMs = drag?.edge === "end" ? drag.ms : pending?.endMs;
   const pctOf = (ms?: number) => ms === undefined ? undefined : content.timeToViewPct(DateTime.fromMillis(ms));
   const startPct = pctOf(startMs);
   const endPct = pctOf(endMs);
 
-  // An edge can neither cross the other nor leave the view.
+  // An edge can't cross the other or close the window below the minimum.
   const constrain = (edge: Edge, ms: number) => edge === "start"
     ? Math.min(ms, (endMs ?? ms) - kMinGapMs)
     : Math.max(ms, (startMs ?? ms) + kMinGapMs);
@@ -84,7 +92,6 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     tabIndex: 0,
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0 || dragRef.current || edgeMs === undefined) return;
-      e.stopPropagation();
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
       setDrag({ pointerId: e.pointerId, edge, ms: edgeMs });
     },
@@ -102,19 +109,25 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     },
     onPointerCancel: dropDrag,
     onLostPointerCapture: dropDrag,
+    // In milliseconds from the edge's own time rather than from its clamped position, since a pan
+    // can leave an edge outside the view.
     onKeyDown: (e: React.KeyboardEvent) => {
-      if (edgePct === undefined) return;
-      let pct = edgePct;
+      const { viewStartMs, viewRangeMs } = content;
+      if (edgeMs === undefined || viewStartMs === undefined || viewRangeMs === undefined) return;
+      let ms = edgeMs;
       switch (e.key) {
-        case "ArrowLeft": case "ArrowDown": pct -= kKeyboardStepFraction * 100; break;
-        case "ArrowRight": case "ArrowUp": pct += kKeyboardStepFraction * 100; break;
+        case "ArrowLeft": case "ArrowDown": ms -= kKeyboardStepFraction * viewRangeMs; break;
+        case "ArrowRight": case "ArrowUp": ms += kKeyboardStepFraction * viewRangeMs; break;
+        case "PageDown": ms -= kKeyboardLargeStepFraction * viewRangeMs; break;
+        case "PageUp": ms += kKeyboardLargeStepFraction * viewRangeMs; break;
+        case "Home": ms = viewStartMs; break;
+        case "End": ms = viewStartMs + viewRangeMs; break;
         default: return;
       }
       e.preventDefault();
       // Keep the keys the slider uses from also acting on the tile, such as its ArrowUp exit.
       e.stopPropagation();
-      const ms = content.viewPctToTime(clampPct(pct))?.toMillis();
-      if (ms !== undefined) commit(edge, constrain(edge, ms));
+      commit(edge, constrain(edge, ms));
     }
   });
 
@@ -128,7 +141,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   const handleSave = (e: React.MouseEvent<HTMLButtonElement>) => {
     const button = e.currentTarget;
     const hadFocus = button === document.activeElement;
-    content.saveStudentEvent(user.id);
+    if (!content.saveStudentEvent(user.id)) return;
     announce(`Saved ${content.selectedEventLabel}.`);
     // The button goes with the pending event, taking focus with it.
     if (hadFocus) focusFirstContentControl(button);
@@ -158,7 +171,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
               titleIcon={<EventShape colorWord={pending.eventType
                 ? content.colorWordForType(pending.eventType) : kDefaultColorWord} />}
             />
-            <div className="pending-event-bubble" data-testid="pending-event-bubble">#</div>
+            <div className="pending-event-bubble" data-testid="pending-event-bubble" aria-hidden="true">#</div>
             <button type="button" className="save-event-button" disabled={!pending.eventType} onClick={handleSave}>
               Save Event
             </button>

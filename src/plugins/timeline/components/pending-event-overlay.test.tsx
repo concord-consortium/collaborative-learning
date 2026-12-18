@@ -14,6 +14,8 @@ import { Provider } from "mobx-react";
 import React from "react";
 import { ReadOnlyContext } from "../../../components/document/read-only-context";
 import { TileModelContext } from "../../../components/tiles/tile-api";
+import { kTileClass, tileDomAttributes } from "../../../components/tiles/tile-dom";
+import { kAnnounceDelayMs } from "../../../hooks/use-live-announcer";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { specStores } from "../../../models/stores/spec-stores";
 import { UserModel } from "../../../models/stores/user";
@@ -23,6 +25,7 @@ import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { TimelineContentModel } from "../models/timeline-content";
 import { PendingEventOverlay } from "./pending-event-overlay";
+import { TimelinePlot } from "./timeline-plot";
 
 // The timeline tile needs to be registered so TileModel.create
 // knows it is a supported tile type
@@ -79,6 +82,23 @@ describe("PendingEventOverlay", () => {
     );
     return { content, ...result };
   }
+
+  function stubOverlayRect(container: HTMLElement) {
+    const overlay = container.querySelector<HTMLElement>(".pending-event-overlay")!;
+    overlay.getBoundingClientRect = () => ({
+      left: 0, right: 1000, width: 1000, top: 0, bottom: 100, height: 100, x: 0, y: 0, toJSON: () => ({})
+    });
+  }
+
+  function dragTo(testName: string, fromX: number, toX: number) {
+    const handle = screen.getByRole("slider", { name: testName });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: fromX });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: toX });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: toX });
+  }
+
+  const viewPctOf = (content: ReturnType<typeof renderOverlay>["content"], ms: number) =>
+    content.timeToViewPct(DateTime.fromMillis(ms));
 
   function chooseType(type: string) {
     fireEvent.click(screen.getByTestId("pending-event-type-header"));
@@ -145,6 +165,44 @@ describe("PendingEventOverlay", () => {
       expect(content.pendingEvent!.endMs).toBeGreaterThan(before);
     });
 
+    // The view is 3 minutes, so a step is 3.6s and a large step 36s.
+    it("moves an edge by a large step on PageUp and PageDown", () => {
+      const { content } = renderOverlay();
+      const { startMs, endMs } = content.pendingEvent!;
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "PageUp" });
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "PageDown" });
+      expect(content.pendingEvent!.endMs).toBe(endMs + 36000);
+      expect(content.pendingEvent!.startMs).toBe(startMs - 36000);
+    });
+
+    it("moves an edge to the edge of the view on Home and End", () => {
+      const { content } = renderOverlay();
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "Home" });
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "End" });
+      expect(viewPctOf(content, content.pendingEvent!.startMs)).toBeCloseTo(0);
+      expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(100);
+    });
+
+    // After a pan the start can be outside the view. Stepping from where its handle is drawn,
+    // clamped to the view's edge, would jump it forward.
+    it("steps an edge outside the view from its own time", () => {
+      const { content } = renderOverlay();
+      act(() => { content.panBy(60); });
+      const before = content.pendingEvent!.startMs;
+      expect(viewPctOf(content, before)).toBeLessThan(0);
+
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowRight" });
+
+      expect(content.pendingEvent!.startMs).toBe(before + 3600);
+    });
+
+    it("never closes the window below the minimum", () => {
+      const { content } = renderOverlay();
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "Home" });
+      const { startMs, endMs } = content.pendingEvent!;
+      expect(endMs - startMs).toBe(1000);
+    });
+
     // The tile treats ArrowUp from inside it as a way out, so the handle has to keep its keys.
     it("keeps the keys it uses from reaching the tile", () => {
       const content = TimelineContentModel.create();
@@ -198,6 +256,103 @@ describe("PendingEventOverlay", () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
 
     expect(content.pendingEvent!.endMs).toBe(before);
+  });
+
+  it("drops a drag on pointer cancel", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const before = content.pendingEvent!.endMs;
+    const handle = screen.getByRole("slider", { name: "Event end" });
+
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
+    fireEvent.pointerCancel(handle, { pointerId: 1 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
+
+    expect(content.pendingEvent!.endMs).toBe(before);
+  });
+
+  it("keeps a dragged start from crossing the end", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    dragTo("Event start", 250, 950);
+    const { startMs, endMs } = content.pendingEvent!;
+    expect(endMs - startMs).toBeGreaterThanOrEqual(1000);
+  });
+
+  // The handle unmounts while it holds the pointer, so neither pointerup nor lostpointercapture
+  // reaches it.
+  it("leaves no drag behind when the event goes away mid-drag", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const handle = screen.getByRole("slider", { name: "Event end" });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
+
+    act(() => { content.cancelEventCreation(); });
+    act(() => {
+      content.startCreatingEvent();
+      content.beginPendingEvent(center);
+    });
+
+    expect(screen.getByTestId("pending-event-window").style.width).toBe("50%");
+    stubOverlayRect(container);
+    dragTo("Event end", 750, 900);
+    expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(90);
+  });
+
+  it("announces nothing and keeps the event when the save does not happen", () => {
+    jest.useFakeTimers();
+    try {
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: false,
+        getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+          ? [{ station, startTime: dataStart, endTime: dataEnd }] : [],
+      } as any);
+      const { container } = renderOverlay();
+      chooseType("Manmade");
+
+      fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
+      act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
+
+      expect(container.querySelector("[aria-live]")!.textContent).toBe("");
+      expect(screen.getByTestId("pending-event-window")).toBeInTheDocument();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // Escape removes the control that has focus, which would otherwise drop it to the page.
+  it("keeps focus in the tile when Escape cancels from a pending control", () => {
+    const content = TimelineContentModel.create();
+    content.fitToData();
+    content.startCreatingEvent();
+    content.beginPendingEvent(center);
+    const model = TileModel.create({ content });
+    render(
+      <Provider stores={specStores()}>
+        <ReadOnlyContext.Provider value={false}>
+          <TileModelContext.Provider value={model}>
+            <div className={kTileClass} {...tileDomAttributes(model.id)}>
+              <div className="timeline-container">
+                <div className="event-row">
+                  <button type="button" className="timeline-button">Prev</button>
+                </div>
+                <TimelinePlot><div /></TimelinePlot>
+                <PendingEventOverlay />
+              </div>
+            </div>
+          </TileModelContext.Provider>
+        </ReadOnlyContext.Provider>
+      </Provider>
+    );
+    const handle = screen.getByRole("slider", { name: "Event start" });
+    handle.focus();
+
+    fireEvent.keyDown(handle, { key: "Escape" });
+
+    expect(content.pendingEvent).toBeUndefined();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Prev" }));
   });
 
   // A read-only pane shares the document model, so a live control there would edit the student's event.

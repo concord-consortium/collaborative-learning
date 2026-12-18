@@ -1109,14 +1109,14 @@ describe("creating an event", () => {
     });
 
     it("does nothing until a type is chosen", () => {
-      content.saveStudentEvent("uid");
+      expect(content.saveStudentEvent("uid")).toBe(false);
       expect(linked).toHaveLength(1);
       expect(content.pendingEvent).toBeDefined();
     });
 
     it("creates the Student Events table once and adds the row to it", () => {
       content.setPendingEventType("Manmade");
-      content.saveStudentEvent("uid");
+      expect(content.saveStudentEvent("uid")).toBe(true);
       expect(linked).toHaveLength(2);
       expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(1);
 
@@ -1126,6 +1126,17 @@ describe("creating an event", () => {
       content.saveStudentEvent("uid");
       expect(linked).toHaveLength(2);
       expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(2);
+    });
+
+    it("reports no save, and keeps the event, when there is no table to add it to", () => {
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: false,
+        getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+          ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
+      } as any);
+      content.setPendingEventType("Manmade");
+      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.pendingEvent).toBeDefined();
     });
 
     it("numbers the new event in time order, selects it, and ends creation", () => {

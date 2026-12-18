@@ -39,7 +39,8 @@ interface IProps {
    *  label's id through `aria-labelledby` instead, alongside the header's own id, concatenates the
    *  two: the field's purpose AND its current value. */
   ariaLabelledBy?: string;
-  /** Leaves nothing selected while no item is marked `selected`, instead of the first item. */
+  /** Leaves nothing selected while no item is marked `selected`, instead of the first item. The
+   *  caller must mark the chosen item `selected`, or the choice reverts on the next render. */
   allowNoSelection?: boolean;
 }
 

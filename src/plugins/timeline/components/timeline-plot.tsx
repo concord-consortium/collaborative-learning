@@ -6,6 +6,7 @@ import { kTileIdAttr, kTileSelector } from "../../../components/tiles/tile-dom";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { describeView, formatTime } from "./describe-view";
+import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./timeline-plot.scss";
 
@@ -103,6 +104,10 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
         content.stopPlacingMarker();
         announce("Marker placement cancelled.");
       } else {
+        // The pending event's controls go with it, taking focus with them.
+        if (focused instanceof HTMLElement && focused.closest(".pending-event-overlay")) {
+          focusFirstContentControl(focused);
+        }
         content.cancelEventCreation();
         announce("Event creation cancelled.");
       }

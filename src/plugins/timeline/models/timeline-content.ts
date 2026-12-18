@@ -478,12 +478,13 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
-    saveStudentEvent(createdBy: string) {
+    /** Whether the event was saved: it needs a type, a station and a table to go in. */
+    saveStudentEvent(createdBy: string): boolean {
       const pending = self.pendingEvent;
       const station = self.sharedSeismogram?.station;
-      if (!pending?.eventType || !station) return;
+      if (!pending?.eventType || !station) return false;
       const dataSet = self.getOrCreateStudentEventsDataSet()?.dataSet;
-      if (!dataSet) return;
+      if (!dataSet) return false;
       addCasesToDataSet(dataSet, [studentEventCase({
         windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
         station, createdBy, createdAtMs: Date.now()
@@ -493,6 +494,7 @@ export const TimelineContentModel = TileContentModel
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
       self.isCreatingEvent = false;
+      return true;
     }
   }));
 
