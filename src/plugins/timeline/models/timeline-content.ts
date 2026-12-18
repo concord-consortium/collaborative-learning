@@ -555,7 +555,8 @@ export const TimelineContentModel = TileContentModel
       const pending = self.pendingClassEdit;
       const dataSet = self.sharedDataSet?.dataSet;
       if (!pending || (!force && !(dataSet && isClassEditShown(dataSet, self.events, pending)))) return;
-      asBackground({ producerTileId: getTileModel(self)?.id });
+      // Called from the refresh, this is already part of its background entry.
+      asBackground({ producerTileId: getTileModel(self)?.id, unlessChildAction: true });
       self.pendingClassEdit = undefined;
       self.classEditStatus = { state: "saved" };
       const selectId = self.pendingSelectionRecordId;

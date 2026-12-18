@@ -1471,6 +1471,19 @@ describe("class label refresh", () => {
       expect(content.classEditStatus).toEqual({ state: "saved" });
     });
 
+    it("settles from the refresh without a child action warning", async () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        const { content } = await editableTimeline();
+        await content.runClassEventEdit(kLabelContext, async () => wrote("L9"), quake1);
+        onLabels!([makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
+        expect(content.classEditStatus).toEqual({ state: "saved" });
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("called by a child action"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("a label update stays saving until the copy shows a newer version", async () => {
       const label = makeLabel({ id: "L1", windowStart: at("05:00:00"), windowEnd: at("05:01:00") });
       const { content } = await editableTimeline([label]);
