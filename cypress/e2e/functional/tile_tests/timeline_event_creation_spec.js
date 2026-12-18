@@ -2,8 +2,8 @@
  * Creating a student event on the Timeline, against an editable document holding one Timeline tile.
  *
  * These cover what jsdom cannot: jsdom computes no layout, so it cannot show that the 90-second
- * window is drawn across half of a 3-minute view, that dragging a handle moves an edge under the
- * pointer, or that the saved event lands among the model's marks in the right color.
+ * window is drawn across a quarter of a 6-minute view, that dragging a handle moves an edge under
+ * the pointer, or that the saved event lands among the model's marks in the right color.
  *
  * The fixture spans one day with three model events (Avalanche, Explosion, Avalanche), none near
  * noon, so an event made at the center of the full view overlaps none of them and replaces nothing.
@@ -76,15 +76,15 @@ context("Timeline student event creation", () => {
     addEventButton().should("be.enabled");
   });
 
-  it("opens a 90-second window in a 3-minute view, widens it by drag, and saves it in order", () => {
+  it("opens a 90-second window in a 6-minute view, widens it by drag, and saves it in order", () => {
     armAndOpenAtCenter();
-    tile().find(".range-duration").should("have.text", "3 minutes");
+    tile().find(".range-duration").should("have.text", "6 minutes");
 
-    cy.log("the window covers half the plot: 90 of 180 seconds");
+    cy.log("the window covers a quarter of the plot: 90 of 360 seconds");
     plot().then($plot => {
       const plotWidth = $plot[0].getBoundingClientRect().width;
       tile().find(".pending-event-window").then($win => {
-        expect($win[0].getBoundingClientRect().width).to.be.closeTo(plotWidth / 2, 2);
+        expect($win[0].getBoundingClientRect().width).to.be.closeTo(plotWidth / 4, 2);
       });
     });
 
@@ -119,7 +119,7 @@ context("Timeline student event creation", () => {
 
   it("cancels with Escape, restoring the view from before the zoom", () => {
     armAndOpenAtCenter();
-    tile().find(".range-duration").should("have.text", "3 minutes");
+    tile().find(".range-duration").should("have.text", "6 minutes");
 
     // Escape counts only with focus in the tile or its toolbar; the type picker is where the
     // keyboard path from Add Event puts it.

@@ -36,6 +36,12 @@ const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction
 
 beforeAll(mockPointerEvents);
 
+// The zoom into a new event animates; the model tests cover that. Here the view lands at once, as it
+// does for someone who asks for reduced motion.
+const realMatchMedia = window.matchMedia;
+beforeAll(() => { window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any; });
+afterAll(() => { window.matchMedia = realMatchMedia; });
+
 describe("TimelinePlot", () => {
   const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
   const dataEnd = DateTime.fromISO("2026-02-05T00:00:00.000Z");

@@ -40,6 +40,12 @@ const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction
 
 beforeAll(mockPointerEvents);
 
+// The zoom into a new event animates; the model tests cover that. Here the view lands at once, as it
+// does for someone who asks for reduced motion.
+const realMatchMedia = window.matchMedia;
+beforeAll(() => { window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any; });
+afterAll(() => { window.matchMedia = realMatchMedia; });
+
 describe("PendingEventOverlay", () => {
   const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
   const dataEnd = DateTime.fromISO("2026-02-02T00:00:00.000Z");
@@ -164,14 +170,14 @@ describe("PendingEventOverlay", () => {
       expect(content.pendingEvent!.endMs).toBeGreaterThan(before);
     });
 
-    // The view is 3 minutes, so a step is 3.6s and a large step 36s.
+    // The view is 6 minutes, so a step is 7.2s and a large step 72s.
     it("moves an edge by a large step on PageUp and PageDown", () => {
       const { content } = renderOverlay();
       const { startMs, endMs } = content.pendingEvent!;
       fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "PageUp" });
       fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "PageDown" });
-      expect(content.pendingEvent!.endMs).toBe(endMs + 36000);
-      expect(content.pendingEvent!.startMs).toBe(startMs - 36000);
+      expect(content.pendingEvent!.endMs).toBe(endMs + 72000);
+      expect(content.pendingEvent!.startMs).toBe(startMs - 72000);
     });
 
     it("moves an edge to the edge of the view on Home and End", () => {
@@ -186,13 +192,13 @@ describe("PendingEventOverlay", () => {
     // clamped to the view's edge, would jump it forward.
     it("steps an edge outside the view from its own time", () => {
       const { content } = renderOverlay();
-      act(() => { content.panBy(60); });
+      act(() => { content.panBy(150); });
       const before = content.pendingEvent!.startMs;
       expect(viewPctOf(content, before)).toBeLessThan(0);
 
       fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowRight" });
 
-      expect(content.pendingEvent!.startMs).toBe(before + 3600);
+      expect(content.pendingEvent!.startMs).toBe(before + 7200);
     });
 
     it("never closes the window below the minimum", () => {
@@ -233,7 +239,7 @@ describe("PendingEventOverlay", () => {
     fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
     expect(content.pendingEvent!.endMs).toBe(before);
-    expect(screen.getByTestId("pending-event-window").style.width).toBe("65%");
+    expect(screen.getByTestId("pending-event-window").style.width).toBe("52.5%");
 
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
     expect(content.pendingEvent!.endMs).toBeGreaterThan(before);
@@ -292,7 +298,7 @@ describe("PendingEventOverlay", () => {
       content.beginPendingEvent(center);
     });
 
-    expect(screen.getByTestId("pending-event-window").style.width).toBe("50%");
+    expect(screen.getByTestId("pending-event-window").style.width).toBe("25%");
     stubOverlayRect(container);
     dragTo("Event end", 750, 900);
     expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(90);

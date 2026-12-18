@@ -1,10 +1,11 @@
-import { getSnapshot, types, Instance } from "mobx-state-tree";
+import { getSnapshot, isAlive, types, Instance } from "mobx-state-tree";
 import { DateTime, Duration } from "luxon";
 import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { getTileIdFromContent } from "../../../models/tiles/tile-model";
+import { prefersReducedMotion } from "../../../utilities/dom-utils";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
@@ -15,7 +16,8 @@ import {
 import { createStudentEventsDataSet, isStudentEventsDataSet, studentEventCase } from "./student-events";
 
 export const kMinViewRangeSeconds = 2;
-export const kNewEventViewSeconds = 180;
+export const kNewEventViewSeconds = 360;
+export const kViewAnimationMs = 600;
 export const kNewEventWindowSeconds = 90;
 export const kMinEventWindowSeconds = 1;
 
@@ -276,6 +278,24 @@ export const TimelineContentModel = TileContentModel
   .views(self => ({
     get canFitToData() {
       return self.canZoomOut;
+    },
+    /** The view showing `seconds` of data centered on `center`, shifted as needed to stay within the data. */
+    zoomedRange(seconds: number, center: DateTime): { start: DateTime, end: DateTime } | undefined {
+      if (!self.dataStartTime || !self.dataEndTime || self.dataRangeSeconds == null) return undefined;
+      // Clamp to [kMinViewRangeSeconds, self.dataRangeSeconds], with the data range winning when
+      // the data is shorter than the minimum
+      const newRange = Math.min(Math.max(seconds, kMinViewRangeSeconds), self.dataRangeSeconds);
+      let start = center.minus({ seconds: newRange / 2 });
+      let end = center.plus({ seconds: newRange / 2 });
+      if (start < self.dataStartTime) {
+        start = self.dataStartTime;
+        end = start.plus({ seconds: newRange });
+      }
+      if (end > self.dataEndTime) {
+        end = self.dataEndTime;
+        start = end.minus({ seconds: newRange });
+      }
+      return { start, end };
     }
   }))
   .actions(self => ({
@@ -341,29 +361,75 @@ export const TimelineContentModel = TileContentModel
       if (preview.endISO !== self.viewEndTimeISO) self.viewEndTimeISO = preview.endISO;
     }
   }))
+  .actions(self => {
+    let frame: number | undefined;
+    let target: { start: DateTime, end: DateTime } | undefined;
+    return {
+      /**
+       * Move the view to [start, end] over kViewAnimationMs. The range changes by a constant ratio
+       * per frame about the one time that holds its place in the view, so a jump from days to
+       * minutes reads as one steady zoom rather than a snap at the end. It runs as a view preview,
+       * so it is saved and undone as one change; a second call takes over the running one's preview.
+       */
+      animateViewRange(start: DateTime, end: DateTime) {
+        const { viewStartMs: fromStart, viewRangeMs: fromRange } = self;
+        const toStart = start.toMillis();
+        const toRange = end.toMillis() - toStart;
+        if (fromStart === undefined || !fromRange || !(toRange > 0)) return;
+        const running = frame !== undefined;
+        if (running) cancelAnimationFrame(frame!);
+        frame = undefined;
+        target = undefined;
+        if (prefersReducedMotion()) {
+          self.setViewRange(start, end);
+          if (running) self.endViewPreview();
+          return;
+        }
+        if (!running) self.beginViewPreview();
+        target = { start, end };
+        const ratio = toRange / fromRange;
+        // Solving start(t) = anchor - (anchor - fromStart) * range(t) / fromRange at t = 1. With no
+        // change of scale there is no such time, and the view simply pans.
+        const anchor = Math.abs(Math.log(ratio)) < 1e-9
+          ? undefined
+          : (toStart * fromRange - fromStart * toRange) / (fromRange - toRange);
+        const began = performance.now();
+        const step = () => {
+          if (!isAlive(self)) return;
+          const t = Math.min(1, (performance.now() - began) / kViewAnimationMs);
+          if (t < 1) {
+            const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+            const range = fromRange * ratio ** eased;
+            const startMs = anchor === undefined
+              ? fromStart + (toStart - fromStart) * eased
+              : anchor - (anchor - fromStart) * range / fromRange;
+            self.setViewRange(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + range));
+            frame = requestAnimationFrame(step);
+          } else {
+            frame = undefined;
+            target = undefined;
+            self.setViewRange(start, end);
+            self.endViewPreview();
+          }
+        };
+        frame = requestAnimationFrame(step);
+      },
+      /** Where the view is headed: the end of a running animation, or the view itself. */
+      settledViewRange(): { startISO?: string, endISO?: string } {
+        if (target) return { startISO: target.start.toISO() ?? undefined, endISO: target.end.toISO() ?? undefined };
+        return { startISO: self.viewStartTimeISO, endISO: self.viewEndTimeISO };
+      }
+    };
+  })
   .actions(self => ({
     fitToData() {
       if (self.dataStartTime && self.dataEndTime) {
         self.setViewRange(self.dataStartTime, self.dataEndTime);
       }
     },
-    /** Show `seconds` of data centered on `center`, shifted as needed to stay within the data. */
     zoomToSeconds(seconds: number, center: DateTime) {
-      if (!self.dataStartTime || !self.dataEndTime || self.dataRangeSeconds == null) return;
-      // Clamp to [kMinViewRangeSeconds, self.dataRangeSeconds], with the data range winning when
-      // the data is shorter than the minimum
-      const newRange = Math.min(Math.max(seconds, kMinViewRangeSeconds), self.dataRangeSeconds);
-      let newStart = center.minus({ seconds: newRange / 2 });
-      let newEnd = center.plus({ seconds: newRange / 2 });
-      if (newStart < self.dataStartTime) {
-        newStart = self.dataStartTime;
-        newEnd = newStart.plus({ seconds: newRange });
-      }
-      if (newEnd > self.dataEndTime) {
-        newEnd = self.dataEndTime;
-        newStart = newEnd.minus({ seconds: newRange });
-      }
-      self.setViewRange(newStart, newEnd);
+      const range = self.zoomedRange(seconds, center);
+      if (range) self.setViewRange(range.start, range.end);
     },
     setPendingEventWindow(startMs: number, endMs: number) {
       if (!self.pendingEvent || !self.dataStartTime || !self.dataEndTime) return;
@@ -378,7 +444,7 @@ export const TimelineContentModel = TileContentModel
     cancelEventCreation() {
       const saved = self.viewBeforePending;
       if (saved?.startISO && saved.endISO) {
-        self.setViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
+        self.animateViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
       }
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
@@ -424,8 +490,9 @@ export const TimelineContentModel = TileContentModel
     },
     beginPendingEvent(center: DateTime) {
       if (!self.dataStartTime || !self.dataEndTime) return;
-      self.viewBeforePending = { startISO: self.viewStartTimeISO, endISO: self.viewEndTimeISO };
-      self.zoomToSeconds(kNewEventViewSeconds, center);
+      self.viewBeforePending = self.settledViewRange();
+      const range = self.zoomedRange(kNewEventViewSeconds, center);
+      if (range) self.animateViewRange(range.start, range.end);
       const halfMs = kNewEventWindowSeconds * 500;
       self.pendingEvent = {
         startMs: Math.max(center.toMillis() - halfMs, self.dataStartTime.toMillis()),

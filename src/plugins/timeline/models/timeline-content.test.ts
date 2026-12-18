@@ -2,7 +2,7 @@ import { DateTime } from "luxon";
 import { observable } from "mobx";
 import { IJsonPatch, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
 import {
-  TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds
+  TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds, kViewAnimationMs
 } from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
@@ -1067,8 +1067,13 @@ describe("creating an event", () => {
     } as any);
     content = TimelineContentModel.create();
     content.fitToData();
+    jest.useFakeTimers();
   });
-  afterEach(() => mockedGetSharedModelManager.mockReset());
+  afterEach(() => {
+    jest.useRealTimers();
+    mockedGetSharedModelManager.mockReset();
+  });
+  const finishAnimation = () => jest.advanceTimersByTime(kViewAnimationMs + 50);
 
   it("arming turns marker placement off, and placing a marker disarms it", () => {
     content.startPlacingMarker();
@@ -1079,10 +1084,11 @@ describe("creating an event", () => {
     expect(content.isCreatingEvent).toBe(false);
   });
 
-  it("a click zooms to 3 minutes around it and opens a 90-second window", () => {
+  it("a click zooms to 6 minutes around it and opens a 90-second window", () => {
     const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
     content.startCreatingEvent();
     content.beginPendingEvent(click);
+    finishAnimation();
     expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
     expect(content.viewStartTime!.toMillis() + kNewEventViewSeconds * 500).toBe(click.toMillis());
     expect(content.pendingEvent).toEqual({
@@ -1111,11 +1117,67 @@ describe("creating an event", () => {
     const { viewStartTimeISO, viewEndTimeISO } = content;
     content.startCreatingEvent();
     content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    finishAnimation();
     content.cancelEventCreation();
+    finishAnimation();
     expect(content.pendingEvent).toBeUndefined();
     expect(content.isCreatingEvent).toBe(false);
     expect(content.viewStartTime?.toMillis()).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
     expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
+  });
+
+  describe("the zoom to the new event", () => {
+    const click = DateTime.fromISO("2026-02-01T06:00:00.000Z");
+
+    it("passes through the scales between as one zoom about a single fixed time", () => {
+      const fromStart = content.viewStartMs!;
+      const fromRange = content.viewRangeMs!;
+      const toRange = kNewEventViewSeconds * 1000;
+      const toStart = click.toMillis() - toRange / 2;
+      // The time at the same place in the view before and after.
+      const fixed = (toStart * fromRange - fromStart * toRange) / (fromRange - toRange);
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      expect(content.viewRangeMs!).toBeLessThan(fromRange);
+      expect(content.viewRangeMs!).toBeGreaterThan(toRange);
+      const placeNow = (fixed - content.viewStartMs!) / content.viewRangeMs!;
+      expect(placeNow).toBeCloseTo((fixed - fromStart) / fromRange, 6);
+    });
+
+    it("saves only the view it ends on", () => {
+      const { viewStartTimeISO } = content;
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      expect(content.viewStartTimeISO).toBe(viewStartTimeISO);
+      finishAnimation();
+      expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+      expect(DateTime.fromISO(content.viewStartTimeISO!).toMillis()).toBe(content.viewStartMs);
+    });
+
+    it("cancelled midway, goes back to the view the student started from", () => {
+      const { viewStartTimeISO, viewEndTimeISO } = content;
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      content.cancelEventCreation();
+      finishAnimation();
+      expect(content.viewStartMs).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
+      expect(content.viewEndMs).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
+    });
+
+    it("jumps straight there for someone who asks for reduced motion", () => {
+      const matchMedia = window.matchMedia;
+      window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any;
+      try {
+        content.startCreatingEvent();
+        content.beginPendingEvent(click);
+        expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+      } finally {
+        window.matchMedia = matchMedia;
+      }
+    });
   });
 
   describe("saveStudentEvent", () => {
