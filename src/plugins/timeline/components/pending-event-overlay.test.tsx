@@ -321,8 +321,7 @@ describe("PendingEventOverlay", () => {
     }
   });
 
-  // Escape removes the control that has focus, which would otherwise drop it to the page.
-  it("keeps focus in the tile when Escape cancels from a pending control", () => {
+  function renderInTile() {
     const content = TimelineContentModel.create();
     content.fitToData();
     content.startCreatingEvent();
@@ -345,6 +344,12 @@ describe("PendingEventOverlay", () => {
         </ReadOnlyContext.Provider>
       </Provider>
     );
+    return { content };
+  }
+
+  // Escape removes the control that has focus, which would otherwise drop it to the page.
+  it("keeps focus in the tile when Escape cancels from a pending control", () => {
+    const { content } = renderInTile();
     const handle = screen.getByRole("slider", { name: "Event start" });
     handle.focus();
 
@@ -352,6 +357,24 @@ describe("PendingEventOverlay", () => {
 
     expect(content.pendingEvent).toBeUndefined();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Prev" }));
+  });
+
+  it("closes the open type list on Escape, keeping the event, and cancels on a second Escape", async () => {
+    const { content } = renderInTile();
+    fireEvent.click(screen.getByTestId("pending-event-type-header"));
+    // The list takes focus once it has opened.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    const list = screen.getByTestId("pending-event-type-list");
+    expect(list).toHaveClass("show");
+    expect(list).toContainElement(document.activeElement as HTMLElement);
+
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+
+    expect(content.pendingEvent).toBeDefined();
+    expect(list).not.toHaveClass("show");
+
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(content.pendingEvent).toBeUndefined();
   });
 
   // A read-only pane shares the document model, so a live control there would edit the student's event.

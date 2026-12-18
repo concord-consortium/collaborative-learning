@@ -99,6 +99,8 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       const inToolbar = !!tile &&
         focused?.closest("[data-tile-id]")?.getAttribute("data-tile-id") === tile.getAttribute(kTileIdAttr);
       if (!inTile && !inToolbar) return;
+      // Escape in the open type list is the list's, to close it.
+      if (focused?.closest(".pending-event-type .list.show")) return;
       e.stopPropagation();
       if (content.isPlacingMarker) {
         content.stopPlacingMarker();
