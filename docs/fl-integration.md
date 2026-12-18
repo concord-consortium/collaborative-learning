@@ -358,6 +358,12 @@ hosted FL reconciliation or teaching behavior.
   only once nothing is pinned to it and no saved request names it.
 - Do not roll Functions back to a build without Learn routing while any conversation is pinned to
   Learn or holds a saved Learn request.
+- Roll the Learn client forward, not back, to a build that accepts only one named release. Such a
+  build refuses, before contacting Learn, any saved request that names no release and any
+  conversation pinned to a release it does not list, and its Check for reply and Retry repeat the
+  refusal. It also requires a receipt with exactly seven keys, so a receipt with an added key
+  leaves the turn unconfirmed even on its own release. Fix forward instead, or roll back only once
+  no conversation is pinned to another release and no saved request is waiting.
 - Roll back only to a browser, rules and functions combination that still enforces ownership and
   handles recovery, never to a build without them and never with the rules alone. Old code cannot
   honor saved request identities or recovery fences, so reconcile outstanding saved requests and keep new
