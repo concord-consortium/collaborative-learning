@@ -92,9 +92,10 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   `settings/chatTutor.learnNewSessions` allows it; see "Runtime settings" in
   [functions-v2/README.md](../functions-v2/README.md#runtime-settings). The switch is global, and the
   Learn release describes every unit as computing and robotics with the Dataflow reference, so turn it
-  on only where the units taught are Dataflow units. It is not a kill switch under the `/dev` root,
-  whose documents any signed-in user may write, pin included; only removing the Learn credential
-  stops Learn turns there.
+  on only where the units taught are Dataflow units. It does not stop a conversation that already
+  has a Learn session. Under the `/dev`, `/qa` and `/test` roots a signed-in user may write a
+  conversation's pin and session id, so only removing the Learn credential stops Learn turns there,
+  but a pin with no session is refused, so no root can open a Learn session while the switch is off.
 - **The pin.** The first Learn reply commits `flProtocol: "learn-v1"` and `flLearnTarget` (base URL,
   assignment id, and the mode and composition hash of the release that answered) on the parent.
   Every later turn of that conversation, and every retry of a saved request, goes to that target

@@ -504,6 +504,18 @@ describe("dispatching a saved Learn request", () => {
   };
   const replaying = (saved: object) => ({reserve: async <T extends object>() => saved as T});
 
+  test("refuses a pin with no session, so no written pin opens a session while the switch is off", async () => {
+    const chat = replying(); const persistence = capturing();
+    const pin = {flProtocol: "learn-v1", flLearnTarget: target};
+    await expect(provider(chat, {learnNewSessions: off}).processTurn(pin, {text: "help"}, persistence))
+      .rejects.toThrow("Learn session pin missing");
+    expect(persistence.reserved).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
+    await provider(chat, {learnNewSessions: off})
+      .processTurn({...pin, flSessionId: "learn-session"}, {text: "help"}, persistence);
+    expect(chat.mock.calls[0][1]).toMatchObject({sessionId: "learn-session", learn: {target}});
+  });
+
   test("refuses a Learn conversation whose pinned target is missing, before reserving anything", async () => {
     const chat = replying(); const persistence = capturing();
     await expect(provider(chat, {learnNewSessions: on})

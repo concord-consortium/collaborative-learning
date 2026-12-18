@@ -75,9 +75,10 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
   return {
     async processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult> {
-      // A Learn conversation's saved target names the release of its current session: mode and hash.
-      if (parent.flProtocol === "learn-v1" &&
-          (!parent.flLearnTarget?.mode || !parent.flLearnTarget.compositionHash)) {
+      // A Learn conversation's saved target names the release of its current session: mode and hash. The
+      // pin is written with its session, so a pin alone was written by a client and must not open a session.
+      if (parent.flProtocol === "learn-v1" && (!parent.flSessionId ||
+          !parent.flLearnTarget?.mode || !parent.flLearnTarget.compositionHash)) {
         throw new Error("Learn session pin missing");
       }
       const prepare = async (): Promise<PreparedFlTurn> => {
