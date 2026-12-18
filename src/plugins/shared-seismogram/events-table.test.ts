@@ -11,7 +11,7 @@ const fields = {
 };
 
 describe("events table", () => {
-  it("adds a student event as a row marked with its source and author", () => {
+  it("adds a student event as a row labeled \"student\", with its author", () => {
     const ds = createEventsDataSet();
     addStudentEvent(ds, fields);
     const id = ds.cases[0].__id__;
@@ -19,7 +19,7 @@ describe("events table", () => {
     expect(value("windowStart")).toBe("2026-02-01T00:00:00.000Z");
     expect(value("windowEnd")).toBe("2026-02-01T00:01:30.000Z");
     expect(value("eventType")).toBe("Noise");
-    expect(value("source")).toBe("student");
+    expect(value("modelLabel")).toBe("student");
     expect(value("createdBy")).toBe("student-uid");
     expect(value("createdAt")).toBe("2026-12-18T12:00:00.000Z");
     expect(getEventSource(ds, id)).toBe("student");

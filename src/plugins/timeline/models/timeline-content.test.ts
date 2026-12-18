@@ -1024,6 +1024,19 @@ describe("student events", () => {
     ]);
   });
 
+  it("takes the model's name from its own events, never a student's", () => {
+    const table = withStudentEvents(createEventsDataSet([]), [
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" }
+    ]);
+    withDataSets(table);
+    const content = TimelineContentModel.create();
+    expect(content.modelLabel).toBe("");
+
+    addCasesToDataSet(table.dataSet, [{ eventType: "Earthquake", windowStart: "2026-02-01T01:00:00Z",
+      windowEnd: "2026-02-01T01:01:00Z", modelLabel: "Seismic CNN" }]);
+    expect(content.modelLabel).toBe("Seismic CNN");
+  });
+
   it("lists only the types that have events", () => {
     withDataSets(modelTable());
     const content = TimelineContentModel.create();

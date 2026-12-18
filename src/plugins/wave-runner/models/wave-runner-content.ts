@@ -15,7 +15,7 @@ import { getUncoveredRanges, loadEvents } from "../../../models/stores/seismic/s
 import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
 import { addCasesToDataSet } from "../../../models/data/data-set";
 import { addEventNumberColumn } from "../../shared-seismogram/event-number-column";
-import { createEventsDataSet, getEventSource, kEventSourceAttrName } from "../../shared-seismogram/events-table";
+import { createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
@@ -268,7 +268,6 @@ export const WaveRunnerContentModel = TileContentModel
           [kEventTypeAttributeName]: evt.eventType,
           confidence: evt.confidence,
           modelLabel,
-          [kEventSourceAttrName]: "model",
         })));
         // Adding it is all the Wave Runner ever does about the numbers: the formula keeps them in
         // step afterwards, including when a linked table it knows nothing about edits the events.

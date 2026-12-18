@@ -1,8 +1,11 @@
 import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../../models/data/data-set";
 import { addEventNumberColumn } from "./event-number-column";
 
-export const kEventSourceAttrName = "source";
 export type EventSource = "model" | "student";
+
+// A student's event is labeled "student" where a model's is labeled with the model's name.
+const kModelLabelAttrName = "modelLabel";
+const kStudentLabel = "student";
 
 // A student event's columns use the seismic event database's field names (see `writeEvents` in
 // seismic-event-service.ts). `createdBy` is the CLUE user id, where `writeEvents` stores the
@@ -12,15 +15,14 @@ const kStudentAttrNames = ["createdBy", "createdAt"];
 /** The events table the Wave Runner fills and the Timeline draws, before it has any rows. */
 export function createEventsDataSet(): IDataSet {
   const dataSet = DataSet.create();
-  ["eventType", "windowStart", "windowEnd", "confidence", "modelLabel", kEventSourceAttrName]
+  ["eventType", "windowStart", "windowEnd", "confidence", kModelLabelAttrName]
     .forEach(name => addAttributeToDataSet(dataSet, { name }));
   return dataSet;
 }
 
-/** Rows without a source predate the column, when every row came from the model. */
 export function getEventSource(dataSet: IDataSet, caseId: string): EventSource {
-  const attr = dataSet.attrFromName(kEventSourceAttrName);
-  return attr && dataSet.getStrValue(caseId, attr.id) === "student" ? "student" : "model";
+  const attr = dataSet.attrFromName(kModelLabelAttrName);
+  return attr && dataSet.getStrValue(caseId, attr.id) === kStudentLabel ? "student" : "model";
 }
 
 export interface IStudentEventFields {
@@ -33,7 +35,7 @@ export interface IStudentEventFields {
 
 export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields) {
   // A table made before student events existed has none of their columns.
-  [kEventSourceAttrName, ...kStudentAttrNames].forEach(name => {
+  [kModelLabelAttrName, ...kStudentAttrNames].forEach(name => {
     if (!dataSet.attrFromName(name)) addAttributeToDataSet(dataSet, { name });
   });
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -41,7 +43,7 @@ export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields) 
     windowStart: iso(fields.windowStartMs),
     windowEnd: iso(fields.windowEndMs),
     eventType: fields.eventType,
-    [kEventSourceAttrName]: "student",
+    [kModelLabelAttrName]: kStudentLabel,
     createdBy: fields.createdBy,
     createdAt: iso(fields.createdAtMs)
   }]);

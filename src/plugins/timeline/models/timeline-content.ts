@@ -139,12 +139,12 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .views(self => ({
+    /** The model's name, from its first event: a student's events are labeled "student". */
     get modelLabel(): string {
       const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return "";
-      const attr = ds.attrFromName("modelLabel");
-      if (!attr || ds.cases.length === 0) return "";
-      return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
+      const attr = ds?.attrFromName("modelLabel");
+      const modelCase = ds?.cases.find(c => getEventSource(ds, c.__id__) === "model");
+      return (attr && modelCase && ds?.getStrValue(modelCase.__id__, attr.id)) || "";
     },
     // A student event never hides a model event, even where they overlap: both are shown.
     get events(): TimelineEvent[] {
