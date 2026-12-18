@@ -71,6 +71,13 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
     };
   }, [stationInfo, startTime, endTime, pixelWidth, seismicQueryService, cacheVersion]);
 
+  // Let the service evict this panel's data once the panel stops showing the station
+  useEffect(() => {
+    if (!stationInfo) return;
+    const callerId = callerIdRef.current;
+    return () => seismicQueryService.releaseViewport(callerId);
+  }, [seismicQueryService, stationInfo]);
+
   // Query and render
   const queryResult = (stationInfo && pixelWidth > 0)
     ? seismicQueryService.query({

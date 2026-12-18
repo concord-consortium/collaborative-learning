@@ -93,4 +93,17 @@ describe("opfs-seismic-cache", () => {
     expect(await cache.readDayChunk(STA, d30)).toBeNull();
     expect(await cache.readDayChunk(STA, d1)).not.toBeNull();
   });
+
+  it("reports when a day file was written, and null for a missing or empty one", async () => {
+    const root = new FakeDirHandle();
+    const cache = createOpfsCache(async () => root as any);
+    const day = dayIndex(utcDay(2026, 1, 30));
+    const now = jest.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    await cache.writeDayChunk(STA, day, bytes(1));
+    await cache.writeDayChunk(STA, day + 1, new ArrayBuffer(0));
+    now.mockRestore();
+    expect(await cache.dayWrittenAt(STA, day)).toBe(1_800_000_000);
+    expect(await cache.dayWrittenAt(STA, day + 1)).toBeNull();
+    expect(await cache.dayWrittenAt(STA, day + 2)).toBeNull();
+  });
 });

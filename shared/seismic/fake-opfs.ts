@@ -1,8 +1,13 @@
 // Minimal in-memory implementation of the OPFS subset used by opfs-seismic-cache.
 
+interface FakeFile {
+  bytes: ArrayBuffer;
+  lastModified: number;
+}
+
 class FakeFileHandle {
   readonly kind = "file";
-  constructor(public name: string, private store: Map<string, ArrayBuffer>, private key: string) {}
+  constructor(public name: string, private store: Map<string, FakeFile>, private key: string) {}
   async createWritable() {
     const store = this.store, key = this.key;
     let buf = new Uint8Array(0);
@@ -12,12 +17,14 @@ class FakeFileHandle {
         const next = new Uint8Array(buf.length + bytes.length);
         next.set(buf); next.set(bytes, buf.length); buf = next;
       },
-      async close() { store.set(key, buf.buffer.slice(0) as ArrayBuffer); },
+      async close() {
+        store.set(key, { bytes: buf.buffer.slice(0) as ArrayBuffer, lastModified: Date.now() });
+      },
     };
   }
   async getFile() {
-    const bytes = this.store.get(this.key) ?? new ArrayBuffer(0);
-    return { size: bytes.byteLength, arrayBuffer: async () => bytes };
+    const { bytes, lastModified } = this.store.get(this.key) ?? { bytes: new ArrayBuffer(0), lastModified: 0 };
+    return { size: bytes.byteLength, lastModified, arrayBuffer: async () => bytes };
   }
 }
 
@@ -25,7 +32,7 @@ export class FakeDirHandle {
   readonly kind = "directory";
   private dirs = new Map<string, FakeDirHandle>();
   private files = new Set<string>();
-  constructor(private path = "", private store = new Map<string, ArrayBuffer>()) {}
+  constructor(private path = "", private store = new Map<string, FakeFile>()) {}
 
   async getDirectoryHandle(name: string, opts?: { create?: boolean }): Promise<FakeDirHandle> {
     let dir = this.dirs.get(name);
