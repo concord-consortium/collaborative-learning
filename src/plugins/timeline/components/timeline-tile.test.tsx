@@ -10,6 +10,7 @@ jest.mock("uplot", () => {
 import { FocusTrapController } from "@concord-consortium/accessibility-tools/hooks";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { DateTime } from "luxon";
+import { observable, runInAction } from "mobx";
 import { Provider } from "mobx-react";
 import React from "react";
 import { ModalProvider } from "react-modal-hook";
@@ -27,7 +28,8 @@ import { mockPointerEvents } from "../../../test/pointer-events";
 import "../../../models/tiles/table/table-registration";
 import "../../bar-graph/bar-graph-registration";
 import "../../data-card/data-card-registration";
-import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
+import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
+import { useClassLabelContext } from "../../shared-seismogram/use-class-label-context";
 import { defaultTimelineContent, TimelineContentModel, TimelineContentModelType } from "../models/timeline-content";
 import { TimelineComponent } from "./timeline-tile";
 
@@ -40,7 +42,12 @@ jest.mock("../../../models/tiles/tile-environment", () => ({
   getSharedModelManager: jest.fn()
 }));
 
+jest.mock("../../shared-seismogram/use-class-label-context", () => ({
+  useClassLabelContext: jest.fn()
+}));
+
 const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction<typeof getSharedModelManager>;
+const mockedUseClassLabelContext = useClassLabelContext as jest.MockedFunction<typeof useClassLabelContext>;
 
 describe("TimelineComponent", () => {
   const content = defaultTimelineContent();
@@ -517,6 +524,100 @@ describe("TimelineComponent", () => {
       fireEvent.click(inPane("my-work").getByRole("button", { name: "Next" }));
 
       expect(paneContent.selectedEventIndex).toBe(2);
+    });
+  });
+  describe("class label refresh", () => {
+    // Like the real hook, a new object on every render, and none for a read-only pane.
+    const contextFor = (_tileId: string | undefined, readOnly: boolean | undefined) =>
+      readOnly ? undefined : { firestoreRoot: "/authed/portal/", userId: "student-1", classHash: "class-hash" };
+    let start: jest.SpyInstance;
+    let stop: jest.SpyInstance;
+    // The seismogram linked to the tile, if any; observable, so linking one re-renders the tile.
+    const linkedSeismogram = observable.box<SharedSeismogramType | undefined>(undefined, { deep: false });
+
+    const makeSeismogram = () => SharedSeismogram.create({
+      station: { network: "AK", station: "K204", channel: "HNZ" },
+      startTimeISO: "2026-02-01T00:00:00.000Z", endTimeISO: "2026-02-02T00:00:00.000Z"
+    });
+
+    beforeEach(() => {
+      mockedUseClassLabelContext.mockImplementation(contextFor);
+      start = jest.spyOn(content, "startClassLabelRefresh").mockImplementation(() => undefined);
+      stop = jest.spyOn(content, "stopClassLabelRefresh").mockImplementation(() => undefined);
+      runInAction(() => linkedSeismogram.set(makeSeismogram()));
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: true,
+        getTileSharedModelsByType: (_self: any, type: any) => {
+          const seismogram = linkedSeismogram.get();
+          return type === SharedSeismogram && seismogram ? [seismogram] : [];
+        }
+      } as any);
+    });
+
+    afterEach(() => {
+      mockedUseClassLabelContext.mockReset();
+      mockedGetSharedModelManager.mockReset();
+      start.mockRestore();
+      stop.mockRestore();
+    });
+
+    function timeline(readOnly: boolean, docId = "") {
+      return (
+        <ModalProvider>
+          <Provider stores={stores}>
+            <TileModelContext.Provider value={model}>
+              <TimelineComponent {...defaultProps} {...{model, readOnly, docId}} />
+            </TileModelContext.Provider>
+          </Provider>
+        </ModalProvider>
+      );
+    }
+
+    it("keeps the events up to date while an editable pane shows the tile", () => {
+      const { rerender, unmount } = render(timeline(false));
+      expect(mockedUseClassLabelContext).toHaveBeenCalledWith(model.id, false);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith(
+        { firestoreRoot: "/authed/portal/", userId: "student-1", classHash: "class-hash" });
+
+      // A re-render brings a new context object with the same values, which mustn't restart it.
+      const contextCalls = mockedUseClassLabelContext.mock.calls.length;
+      rerender(timeline(false, "another-doc-id"));
+      expect(mockedUseClassLabelContext.mock.calls.length).toBeGreaterThan(contextCalls);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).not.toHaveBeenCalled();
+
+      unmount();
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts once a seismogram is linked to a Timeline that mounted without one", () => {
+      runInAction(() => linkedSeismogram.set(undefined));
+      const { unmount } = render(timeline(false));
+      expect(start).not.toHaveBeenCalled();
+
+      act(() => runInAction(() => linkedSeismogram.set(makeSeismogram())));
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).not.toHaveBeenCalled();
+      unmount();
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("restarts when the seismogram's range changes", () => {
+      render(timeline(false));
+      expect(start).toHaveBeenCalledTimes(1);
+
+      act(() => linkedSeismogram.get()!.setTimeRange("2026-02-03T00:00:00.000Z", "2026-02-04T00:00:00.000Z"));
+      expect(stop).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledTimes(2);
+    });
+
+    it("never starts the refresh in a read-only pane", () => {
+      const { unmount } = render(timeline(true));
+      expect(mockedUseClassLabelContext).toHaveBeenCalledWith(model.id, true);
+      unmount();
+      expect(start).not.toHaveBeenCalled();
+      expect(stop).not.toHaveBeenCalled();
     });
   });
 });
