@@ -72,7 +72,7 @@ A Wave Runner run produces one read-only dataset of events, built in [class-even
 
 Nothing is hidden in the dataset. A label that disagrees with a model event, such as an "isNot earthquake" over a model's earthquake, is a second row beside it.
 
-The case id of a row is the record's id: the model event's database id, or the label id. Rows keep their identity, and any selection or linked-tile state on them, as the class edits around them.
+Each row keeps the id of the record it came from in the hidden `recordId` column: the model event's database id, or the label id. A new row also gets that id as its case id, but copying the dataset gives every row a new case id, so code that matches rows to records reads `recordId` (`getRecordId`, which falls back to the case id in a dataset saved without the column). The refresh changes rows in place, so rows keep their identity, and any selection or linked-tile state on them, as the class edits around them.
 
 | Column | Model row | Class row | Shown in tables |
 |---|---|---|---|
@@ -87,15 +87,18 @@ The case id of a row is the record's id: the model event's database id, or the l
 | `modelId` | the model's id | empty | hidden |
 | `labelVersion` | empty | the label's `version` | hidden |
 | `modelEventId` | empty | the label's `modelEvent.eventId`, or empty | hidden |
+| `recordId` | the model event's id | the label id | hidden |
 
-The hidden columns are what a tile needs to turn a row back into a record. They are attributes with `hidden: true`, so tables, data cards and graphs leave them out.
+The hidden columns are what a tile needs to turn a row back into a record. They are attributes with `hidden: true`, so tables and data cards leave them out, and graphs leave them out of their attribute menus and the Add series button.
 
-The dataset's `readOnly` property is set. Table, Data Card and Graph treat their own `readOnly` as "tile read-only or dataset read-only": cell editing, the input row, column changes, paste, card add and delete, and dragging graph points are off. The flag is checked in the tiles and not in the dataset's actions, so the Wave Runner and the Timeline can still write. Datasets made without the flag stay editable and are never refreshed. `isClassEventsDataSet` tells the two apart: read-only and has a `source` column.
+The Event Number column counts every row whose times are valid and that has a type, in time order. The Timeline numbers only the events it draws (see below), so once the dataset holds class labels, Event 3 on the Timeline and Event Number 3 in a table can be different rows.
+
+The dataset's `readOnly` property is set. Table, Data Card and Graph treat their own `readOnly` as "tile read-only or dataset read-only": cell editing, the input row, column changes, paste, sorting a table column, card add and delete, dragging a card to another sort stack, dragging graph points, and clearing graph values are off. The flag is checked in the tiles and not in the dataset's actions, so the Wave Runner and the Timeline can still write. Datasets made without the flag stay editable and are never refreshed. `isClassEventsDataSet` tells the two apart: read-only and has a `source` column.
 
 ## Who writes the dataset
 
 - **The Wave Runner fills it once.** A run starts by clearing the old events dataset. When it has processed every day it fetches the class's live labels for the station and range, one time, and `recordDetectedEvents` writes the model's event rows and then the label rows. If the labels can't be fetched (no Firestore, a rules failure, a tile with no shared model manager), the run still finishes with model rows only. The Wave Runner never writes the dataset again.
-- **The Timeline keeps it up to date.** The Timeline records which class dataset it uses in `classDatasetId`, set to the class's default dataset when the refresh starts. It listens to the labels for its `SharedSeismogram`'s station and time range and calls `applyLabelsToDataSet`, which adds rows for new labels, updates changed values in place, and removes rows for labels that were deleted. It never touches model rows and never rebuilds the dataset. A change that alters nothing writes nothing. A Timeline with no events dataset creates one that holds only label rows.
+- **The Timeline keeps it up to date.** The Timeline records which class dataset it uses in `classDatasetId`, set to the class's default dataset when the refresh starts. It listens to the labels for its `SharedSeismogram`'s station and time range and calls `applyLabelsToDataSet`, which adds rows for new labels, updates changed values in place, and removes rows for labels that were deleted, matching rows to labels by `recordId`. It never touches model rows and never rebuilds the dataset. A change that alters nothing writes nothing. The Timeline's selection is an index into the events it draws, so the refresh moves the index to wherever the selected event ends up; if that event is no longer drawn, the index stays where it was. A Timeline with no events dataset creates one that holds only label rows.
 - **Table It** on the Wave Runner and on the Timeline show the same dataset. A table made from the Wave Runner shows the labels as they were at the end of the run, and starts updating once a Timeline is made from the same dataset.
 
 The refresh runs in the Timeline's content model (`startClassLabelRefresh`, `stopClassLabelRefresh`, `applyClassLabels`), driven from [timeline-tile.tsx](../../src/plugins/timeline/components/timeline-tile.tsx). `classLabelRefreshKey` is the station and range it listens to; it is undefined, so nothing runs, while there is no station or valid range, or when the dataset isn't a class events dataset. The tile stops and starts the refresh again when the key or the user's context changes. Starts and stops are counted, so listening stops once each start has been matched by a stop.
@@ -106,7 +109,7 @@ Every refresh write is recorded as a background history entry (`asBackground`): 
 
 Only the open editing view of a student's own individual document connects to Firestore. Every other view shows the dataset as it was last saved in the document: teacher views, history, published copies, a classmate's document, group and concurrent documents, and a student's own read-only view on the left. That view may differ from what the student sees once they open the document.
 
-A Timeline copied to another document carries its `classDatasetId` and the read-only dataset. Its refresh runs only if the current user owns that document and can read the dataset.
+A Timeline copied to another document carries its `classDatasetId` and the read-only dataset. The copy's rows get new case ids but keep their `recordId`, so the drawing rule still hides the model events that labels name, and a refresh updates the copy's rows in place. Its refresh runs only if the current user owns that document and can read the dataset.
 
 ## What the Timeline draws
 
@@ -114,7 +117,7 @@ The Timeline's `events` view applies a drawing rule to a class events dataset:
 
 - every `is` label is drawn;
 - `isNot` labels are not drawn;
-- a model event is left out when a label names it in `modelEvent` (matched by `modelEventId`), or when an `isNot` label of the same event type overlaps its window.
+- a model event is left out when a label names it in `modelEvent` (the label row's `modelEventId` matches the model row's `recordId`), or when an `isNot` label of the same event type overlaps its window.
 
 Windows are half-open (`[windowStart, windowEnd)`), so windows that only touch end to end don't overlap; any overlap beyond touching counts (`windowsOverlap` and `isModelEventHidden` in [class-labels.ts](../../src/models/stores/seismic/class-labels.ts)). A hand-drawn "isNot" that straddles two model windows hides both. Two overlapping "is" labels, or an "is" label over a model event of the same type, are both drawn. A dataset with no `source` column draws every row.
 
@@ -122,7 +125,7 @@ Windows are half-open (`[windowStart, windowEnd)`), so windows that only touch e
 
 The rules are in the `seismicDatasets` block of [firestore.rules](../../firestore.rules), tested in `firebase-test/`.
 
-- **Dataset record**: read by students whose class is in `classes` and by teachers of its `defaultForClass`. Any member of class `X` may create `class-X`, and only with the default fields (`ownerId` null, no teachers, `classes` and `defaultForClass` both the caller's class). A class member may read the path before it exists, so the check for the default dataset works. Datasets are not updated or deleted by clients.
+- **Dataset record**: read by students whose class is in `classes` and by teachers of its `defaultForClass`. A student or teacher in class `X` may create `class-X`, but a researcher may not. It is created only with the default fields (`ownerId` null, no teachers, `classes` and `defaultForClass` both the caller's class). A class member may read the path before it exists, so the check for the default dataset works. Datasets are not updated or deleted by clients.
 - **Labels**: read by anyone who can read the dataset. Created with `labeledBy` equal to the caller, `classHash` equal to the caller's class, `version` 1, nothing edited or deleted, a window that ends after it starts, and a valid `modelEvent`. Updated only with `version` up by exactly one, and either as a delete (only `deletedBy`, `deletedAt` and `version` change) or an edit of the window, type or notes with `editedBy` set to the caller. Station fields, `kind`, `labeledBy`, `classHash`, `createdAt` and `modelEvent` can't change, and a deleted label can't change. Labels are never removed.
 - Researchers may read but not write.
 
@@ -130,7 +133,7 @@ In `demo` mode and the other unsecured modes the rules are open, as for the rest
 
 ## Deploying
 
-The new client reads and writes these paths and needs the `labels` index for its query; the released client never touches them. The rules and the index therefore go out before the client release, or the labels reads fail (a run still finishes with model rows only).
+The client needs the `seismicDatasets` rules and the `labels` index deployed: it reads and writes these paths, and its label query needs the index. Without them the label reads fail, and a Wave Runner run finishes with model rows only.
 
 ## Not built yet
 
