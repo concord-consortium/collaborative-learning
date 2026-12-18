@@ -6,6 +6,7 @@ import { WaveformPanel } from "../../shared-seismogram/components/waveform-panel
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { EventOverlay } from "./event-overlay";
 import { FullTimeline } from "./full-timeline";
+import { PendingEventOverlay } from "./pending-event-overlay";
 import { TimeLabel } from "./time-label";
 import { TimeMarkerOverlay } from "./time-marker-overlay";
 import { TimelinePlot } from "./timeline-plot";
@@ -67,6 +68,7 @@ export const Timeline = observer(function Timeline() {
             </TimelinePlot>
             <EventOverlay />
             <TimeMarkerOverlay />
+            <PendingEventOverlay />
           </div>
           <div className="timeline-range-row">
             <div className="range-date range-start">

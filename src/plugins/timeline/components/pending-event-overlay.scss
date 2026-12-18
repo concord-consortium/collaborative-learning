@@ -1,0 +1,102 @@
+@import "../../../components/vars";
+@import "./timeline-event-colors.scss";
+@import "./timeline-button";
+@import "../../wave-runner/components/dropdown-appearance";
+
+$default: map-get($event-colors, "default");
+
+.pending-event-overlay {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+// Sits in the band above the graph where event numbers go: the picker over the left edge, the
+// bubble over the center, Save Event over the right edge. Only its controls take the pointer, so
+// the event numbers between them stay clickable.
+.pending-event-bar {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: -40px;
+  z-index: 1;
+
+  > * {
+    pointer-events: auto;
+  }
+}
+
+.pending-event-type {
+  @include wave-runner-dropdown-appearance;
+  width: 170px;
+}
+
+.pending-event-bubble {
+  background-color: map-get($default, base);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px #949494, 0 0 0 2px white;
+  color: #121212;
+  font-size: 12px;
+  left: 50%;
+  line-height: 20px;
+  min-width: 24px;
+  position: absolute;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.save-event-button {
+  @include timeline-button;
+  height: 26px;
+}
+
+.pending-event-window {
+  background-color: map-get($default, fill);
+  border: 1px dashed map-get($default, select);
+  height: 100%;
+  position: absolute;
+  top: 0;
+}
+
+.pending-event-handle {
+  cursor: ew-resize;
+  height: 100%;
+  pointer-events: auto;
+  position: absolute;
+  top: 0;
+  // The overlay is a sibling of .timeline-plot; see time-marker-overlay.scss.
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  width: 10px;
+
+  &.start {
+    left: -5px;
+  }
+
+  &.end {
+    right: -5px;
+  }
+
+  &::after {
+    background-color: white;
+    border: 1px solid map-get($default, select);
+    content: "";
+    height: 14px;
+    left: 2px;
+    position: absolute;
+    top: calc(50% - 7px);
+    width: 6px;
+  }
+
+  &:focus-visible {
+    outline: none;
+
+    &::after {
+      outline: $focus-ring-outer-width solid $focus-ring-color;
+      outline-offset: 1px;
+    }
+  }
+}
