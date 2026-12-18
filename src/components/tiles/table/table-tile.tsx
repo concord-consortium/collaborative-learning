@@ -86,6 +86,10 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
   // Set up user specified columns and function to measure a column
   const { measureColumnWidth, resizeColumn, resizeColumnWidth } = useMeasureColumnWidth({ content });
 
+  // Whether the data can be changed: the tile is read-only or its dataset is. The tile itself
+  // (position, deletion, column widths) is only governed by `readOnly`.
+  const dataReadOnly = !!readOnly || !!dataSet.readOnly;
+
   // Functions for determining the height of rows, including the header
   // These require knowledge of the column widths
   const { rowHeight, headerHeight, headerRowHeight } = useRowHeight({
@@ -176,11 +180,12 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
   // rows are required by ReactDataGrid and are used by other hooks as well
   // rowProps are expanded and passed to ReactDataGrid
   const { rows, ...rowProps } = useRowsFromDataSet({
-    dataSet, isLinked, readOnly: !!readOnly, inputRowId: inputRowId.current,
+    dataSet, isLinked, readOnly: dataReadOnly, inputRowId: inputRowId.current,
     rowChanges, context: gridContext, selectedCaseIds });
 
   const onSort = useCallback((columnKey: string, direction: TSortDirection) => {
-    if (dataSet) {
+    // Sorting reorders the dataset's cases, so it is a data change.
+    if (dataSet && !dataSet.readOnly) {
       dataSet.sortCases(columnKey, direction);
       // Force columns to regenerate so the sort indicator re-renders. Without this,
       // the columns useMemo deps don't change (sort state isn't tracked there), so
@@ -193,7 +198,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
 
   // columns are required by ReactDataGrid and are used by other hooks as well
   const { columns, controlsColumn, columnEditingName, handleSetColumnEditingName } = useColumnsFromDataSet({
-    gridContext, dataSet, isLinked, content, readOnly: !!readOnly, columnChanges, headerHeight, rowHeight,
+    gridContext, dataSet, isLinked, content, readOnly: !!readOnly, dataReadOnly, columnChanges, headerHeight, rowHeight,
     ...rowLabelProps, showRowLabels, measureColumnWidth, lookupImage, onSort,
   });
 
@@ -225,7 +230,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
 
   // The size of the title bar
   const { titleCellWidth, getTitleHeight } =
-    useTitleSize({ readOnly, columns, measureColumnWidth, dataSet, rowChanges });
+    useTitleSize({ readOnly: dataReadOnly, columns, measureColumnWidth, dataSet, rowChanges });
 
   // A function to update the height of the tile based on the content size
   const heightRef = useCurrent(height);
@@ -240,7 +245,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
 
   // Various callbacks to use when the table needs to be modified
   const changeHandlers = useContentChangeHandlers({
-    model, dataSet, rows, rowHeight, headerHeight, getTitleHeight,
+    model, dataSet, rows, readOnly: dataReadOnly, rowHeight, headerHeight, getTitleHeight,
     onRequestRowHeight: handleRequestRowHeight, triggerColumnChange, triggerRowChange
   });
   const { onSetTableTitle, requestRowHeight,
@@ -251,11 +256,11 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
     columns, content, requestRowHeight, resizeColumn, resizeColumnWidth, triggerRowChange
   });
   // Finishes setting up the controlsColumn with changeHandlers (which weren't defined when controlColumn was created)
-  useControlsColumn({ controlsColumn, readOnly: !!readOnly, onAddColumn, onRemoveRows, triggerColumnChange });
+  useControlsColumn({ controlsColumn, readOnly: dataReadOnly, onAddColumn, onRemoveRows, triggerColumnChange });
 
   // Functions for getting and modifying the title
   const { onBeginTitleEdit, onEndTitleEdit } = useTableTitle({
-    gridContext, model, content, readOnly,
+    gridContext, model, content, readOnly: dataReadOnly,
     onSetTableTitle, requestRowHeight
   });
 
@@ -289,7 +294,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
 
   // Expands the columns with additional data and callbacks
   useColumnExtensions({
-    gridContext, dataSet, readOnly, columns, rows, columnEditingName, changeHandlers,
+    gridContext, dataSet, readOnly: dataReadOnly, columns, rows, columnEditingName, changeHandlers,
     setColumnEditingName: handleSetColumnEditingName, onShowExpressionsDialog: handleShowExpressionsDialog
   });
 
@@ -298,10 +303,10 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
   // selectedCell tracks the currently selected cell position (used by keyboard-nav)
   const { deleteSelected, selectedCell: selectedCellRef, ...dataGridProps } = useDataSet({
     dataSet, triggerColumnChange, triggerRowChange,
-    readOnly: !!readOnly, changeHandlers, columns, onColumnResize, inputRowId, lookupImage });
+    readOnly: dataReadOnly, changeHandlers, columns, onColumnResize, inputRowId, lookupImage });
 
   const importData = (file: File) => {
-    if (file) {
+    if (file && !dataReadOnly) {
       const isCSV = file.type === "text/csv" || file.name.toLowerCase().endsWith('.csv');
 
       const addAttributesAndCases = (cases: Record<string, string>[]) => {
@@ -360,6 +365,12 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
 
   const handleDragEnd = (event: any) => {
     const { active, over } = event;
+    if (dataReadOnly) {
+      setActiveRow(null);
+      setDragOverRowId(null);
+      setHoveredRowId(null);
+      return;
+    }
     if (!over) {
       setActiveRow(null);
       setDragOverRowId(null);
@@ -402,7 +413,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
   const padding = 10 + (modelRef.current.display === "teacher" ? 20 : 0);
   const tableApi = useToolApi({
     columns, content: getContent(), dataSet, getTitleHeight, headerHeight,
-    measureColumnWidth, padding, readOnly, rowHeight, rows
+    measureColumnWidth, padding, readOnly: dataReadOnly, rowHeight, rows
   });
 
   // Keyboard-nav helpers for the focus trap content slot. The grid covers the
@@ -470,10 +481,11 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
   // the internal state of the component would be a better way to factor
   // all of the use* calls above.
   const uploadImage = useCallback((file: File) => {
+    if (dataReadOnly) return;
     uploadImageToCell(dataSet, caseValues => {
       writeCellValue(caseValues, inputRowId, changeHandlers);
     }, file);
-  }, [dataSet, changeHandlers, inputRowId]);
+  }, [dataSet, changeHandlers, inputRowId, dataReadOnly]);
 
   const toolbarContext = {
     canSetExpression: !content.isSelectedColumnFormulaHidden,
@@ -503,7 +515,7 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
             <EditableTableTitle
               model={model}
               className={`table-title ${showRowLabels ? "show-row-labels" : ""}`}
-              readOnly={readOnly}
+              readOnly={dataReadOnly}
               titleCellWidth={titleCellWidth}
               titleCellHeight={getTitleHeight()}
               onBeginEdit={onBeginTitleEdit}

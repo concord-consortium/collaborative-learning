@@ -50,7 +50,9 @@ export const DataSet = types.model("DataSet", {
   attributes: types.array(Attribute),
   cases: types.array(CaseID),
   sortByAttribute: types.maybe(types.string),
-  sortDirection: types.optional(SortDirection, "NONE")
+  sortDirection: types.optional(SortDirection, "NONE"),
+  /** When true, tiles don't let users change this dataset's data (cases, values, attributes). */
+  readOnly: types.maybe(types.boolean)
 })
 .volatile(self => ({
   // MobX-observable set of selected attribute IDs
@@ -644,6 +646,10 @@ export const DataSet = types.model("DataSet", {
       endTransaction() {
         --self.transactionCount;
       },
+      setReadOnly(readOnly: boolean) {
+        self.readOnly = readOnly;
+      },
+
       setName(name: string) {
         self.name = name;
       },
