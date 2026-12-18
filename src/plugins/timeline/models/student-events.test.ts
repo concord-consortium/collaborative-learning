@@ -16,7 +16,7 @@ describe("Student Events table", () => {
     addCasesToDataSet(ds, [studentEventCase({
       windowStartMs: Date.UTC(2026, 1, 1, 0, 0, 0),
       windowEndMs: Date.UTC(2026, 1, 1, 0, 1, 30),
-      eventType: "Manmade",
+      eventType: "Noise",
       station: { network: "AK", station: "K204", location: "", channel: "HNZ" },
       createdBy: "student-uid",
       createdAtMs: Date.UTC(2026, 11, 18, 12, 0, 0)
@@ -25,7 +25,7 @@ describe("Student Events table", () => {
     const value = (name: string) => ds.getStrValue(id, ds.attrFromName(name)!.id);
     expect(value("windowStart")).toBe("2026-02-01T00:00:00.000Z");
     expect(value("windowEnd")).toBe("2026-02-01T00:01:30.000Z");
-    expect(value("eventType")).toBe("Manmade");
+    expect(value("eventType")).toBe("Noise");
     expect(value("station")).toBe("AK_K204");
     expect(value("location")).toBe("--");
     expect(value("channel")).toBe("HNZ");

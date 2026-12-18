@@ -1,7 +1,9 @@
 import { DateTime } from "luxon";
 import { observable } from "mobx";
 import { IJsonPatch, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
-import { TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds } from "./timeline-content";
+import {
+  TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds
+} from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
@@ -983,11 +985,11 @@ describe("student events", () => {
 
   it("numbers student and model events together in time order", () => {
     withDataSets(model, createStudentDataSet([
-      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Manmade" }
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Noise" }
     ]));
     const content = TimelineContentModel.create();
     expect(content.events.map(e => [e.index, e.eventType, e.source])).toEqual([
-      [0, "Earthquake", "model"], [1, "Manmade", "student"], [2, "Earthquake", "model"]
+      [0, "Earthquake", "model"], [1, "Noise", "student"], [2, "Earthquake", "model"]
     ]);
   });
 
@@ -1001,12 +1003,12 @@ describe("student events", () => {
 
   it("colors student types after model types, with Unknown gray", () => {
     withDataSets(model, createStudentDataSet([
-      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Manmade" },
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" },
       { start: "2026-02-01T00:40:00Z", end: "2026-02-01T00:41:00Z", eventType: kUnknownEventType }
     ]));
     const content = TimelineContentModel.create();
     expect(Array.from(content.eventTypeColorWords.entries())).toEqual([
-      ["Earthquake", "blue"], ["Manmade", "orange"], [kUnknownEventType, "default"]
+      ["Earthquake", "blue"], ["Noise", "orange"], [kUnknownEventType, "default"]
     ]);
   });
 
@@ -1014,10 +1016,11 @@ describe("student events", () => {
     withDataSets(model);
     const content = TimelineContentModel.create();
     expect(content.colorWordForType("Earthquake")).toBe("blue");
-    expect(content.colorWordForType("Manmade")).toBe("orange");
+    expect(content.colorWordForType("Noise")).toBe("orange");
+    expect(content.colorWordForType("Aircraft")).toBe("magenta");
     expect(content.colorWordForType(kUnknownEventType)).toBe("default");
     // Predicted, not present: the Key lists only types that have events.
-    expect(content.eventTypeColorWords.has("Manmade")).toBe(false);
+    expect(content.eventTypeColorWords.has("Noise")).toBe(false);
   });
 });
 
@@ -1115,7 +1118,7 @@ describe("creating an event", () => {
     });
 
     it("creates the Student Events table once and adds the row to it", () => {
-      content.setPendingEventType("Manmade");
+      content.setPendingEventType("Noise");
       expect(content.saveStudentEvent("uid")).toBe(true);
       expect(linked).toHaveLength(2);
       expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(1);
@@ -1134,15 +1137,15 @@ describe("creating an event", () => {
         getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
           ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
       } as any);
-      content.setPendingEventType("Manmade");
+      content.setPendingEventType("Noise");
       expect(content.saveStudentEvent("uid")).toBe(false);
       expect(content.pendingEvent).toBeDefined();
     });
 
     it("numbers the new event in time order, selects it, and ends creation", () => {
-      content.setPendingEventType("Manmade");
+      content.setPendingEventType("Noise");
       content.saveStudentEvent("uid");
-      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Manmade", "Earthquake"]);
+      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Noise", "Earthquake"]);
       expect(content.selectedEventLabel).toBe("Event 2");
       expect(content.isCreatingEvent).toBe(false);
       expect(content.pendingEvent).toBeUndefined();

@@ -22,7 +22,7 @@ export interface TimelineEvent {
 
 export const kUnknownEventType = "Unknown";
 /** The types a student can give an event they create. */
-export const kStudentEventTypes = ["Earthquake", "Manmade", kUnknownEventType];
+export const kStudentEventTypes = ["Earthquake", "Noise", "Traffic", "Train", "Aircraft", kUnknownEventType];
 export const kDefaultColorWord = "default";
 
 export function eventsOverlap(

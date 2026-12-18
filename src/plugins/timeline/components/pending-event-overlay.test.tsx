@@ -121,14 +121,13 @@ describe("PendingEventOverlay", () => {
   it("offers the student event types and enables Save Event once one is chosen", () => {
     const { content } = renderOverlay();
     fireEvent.click(screen.getByTestId("pending-event-type-header"));
-    expect(screen.getByTestId("list-item-earthquake")).toBeInTheDocument();
-    expect(screen.getByTestId("list-item-manmade")).toBeInTheDocument();
-    expect(screen.getByTestId("list-item-unknown")).toBeInTheDocument();
+    ["earthquake", "noise", "traffic", "train", "aircraft", "unknown"].forEach(id =>
+      expect(screen.getByTestId(`list-item-${id}`)).toBeInTheDocument());
 
-    fireEvent.click(screen.getByTestId("list-item-manmade"));
+    fireEvent.click(screen.getByTestId("list-item-noise"));
 
-    expect(content.pendingEvent?.eventType).toBe("Manmade");
-    expect(screen.getByTestId("pending-event-type-header")).toHaveTextContent("Manmade");
+    expect(content.pendingEvent?.eventType).toBe("Noise");
+    expect(screen.getByTestId("pending-event-type-header")).toHaveTextContent("Noise");
     expect(screen.getByRole("button", { name: "Save Event" })).toBeEnabled();
   });
 
@@ -310,7 +309,7 @@ describe("PendingEventOverlay", () => {
           ? [{ station, startTime: dataStart, endTime: dataEnd }] : [],
       } as any);
       const { container } = renderOverlay();
-      chooseType("Manmade");
+      chooseType("Noise");
 
       fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
       act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
