@@ -167,7 +167,6 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
               items={items}
               allowNoSelection
               showItemIcons
-              showItemChecks={!!pending.eventType}
               title={pending.eventType ? undefined : "Choose event type"}
               titleIcon={<EventShape colorWord={pending.eventType
                 ? eventColorWord(pending.eventType) : kDefaultColorWord} />}

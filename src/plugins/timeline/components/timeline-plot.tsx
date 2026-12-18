@@ -99,8 +99,10 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       const inToolbar = !!tile &&
         focused?.closest("[data-tile-id]")?.getAttribute("data-tile-id") === tile.getAttribute(kTileIdAttr);
       if (!inTile && !inToolbar) return;
-      // Escape in the open type list is the list's, to close it.
-      if (focused?.closest(".pending-event-type .list.show")) return;
+      // Escape while the type list is open is the list's, to close it. After a click, focus is on
+      // the picker's header rather than in the list.
+      const picker = focused?.closest(".pending-event-type");
+      if (picker?.querySelector(".list.show")) return;
       e.stopPropagation();
       if (content.isPlacingMarker) {
         content.stopPlacingMarker();

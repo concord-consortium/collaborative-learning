@@ -1119,6 +1119,46 @@ describe("creating an event", () => {
     expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
   });
 
+  describe("panning with the event open", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    beforeEach(() => {
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      finishAnimation();
+    });
+
+    it("carries the window along, keeping its place in the view and its width", () => {
+      const { startMs, endMs } = content.pendingEvent!;
+      content.panRight();
+      const shiftMs = kNewEventViewSeconds * 1000 / 4;
+      expect(content.pendingEvent).toEqual({ startMs: startMs + shiftMs, endMs: endMs + shiftMs });
+
+      const viewStart = content.viewStartMs!;
+      content.panView(DateTime.fromMillis(viewStart - 60_000), DateTime.fromMillis(viewStart + 300_000));
+      expect(content.pendingEvent).toEqual({ startMs: startMs + shiftMs - 60_000, endMs: endMs + shiftMs - 60_000 });
+    });
+
+    it("keeps the chosen type", () => {
+      content.setPendingEventType("Train");
+      content.panLeft();
+      expect(content.pendingEvent!.eventType).toBe("Train");
+    });
+
+    it("stops with the view at the edge of the data", () => {
+      const widthMs = content.pendingEvent!.endMs - content.pendingEvent!.startMs;
+      content.panBy(-24 * 3600);
+      expect(content.viewStartMs).toBe(dataStart.toMillis());
+      expect(content.pendingEvent!.endMs - content.pendingEvent!.startMs).toBe(widthMs);
+      expect(content.pendingEvent!.startMs).toBeGreaterThanOrEqual(dataStart.toMillis());
+    });
+
+    it("stays put on a zoom", () => {
+      const pending = { ...content.pendingEvent };
+      content.zoom(2);
+      expect(content.pendingEvent).toEqual(pending);
+    });
+  });
+
   describe("the zoom to the new event", () => {
     const click = DateTime.fromISO("2026-02-01T06:00:00.000Z");
 

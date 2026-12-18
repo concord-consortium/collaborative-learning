@@ -64,7 +64,7 @@ const FullTimelineStrip = observer(function FullTimelineStrip({
   const handleViewChange = (start: number, end: number) => {
     // Whole milliseconds, so that rounding can't change the width of the view as it moves
     const startMs = Math.round(start);
-    content.setViewRange(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(end - start)));
+    content.panView(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(end - start)));
   };
   // Each scrub is saved, and undone, as a single change.
   const handleScrubStart = () => {

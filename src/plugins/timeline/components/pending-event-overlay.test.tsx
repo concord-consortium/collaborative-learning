@@ -192,13 +192,13 @@ describe("PendingEventOverlay", () => {
     // clamped to the view's edge, would jump it forward.
     it("steps an edge outside the view from its own time", () => {
       const { content } = renderOverlay();
-      act(() => { content.panBy(150); });
+      act(() => { content.zoom(0.2); });
       const before = content.pendingEvent!.startMs;
       expect(viewPctOf(content, before)).toBeLessThan(0);
 
       fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowRight" });
 
-      expect(content.pendingEvent!.startMs).toBe(before + 7200);
+      expect(content.pendingEvent!.startMs).toBeCloseTo(before + 0.02 * content.viewRangeMs!, 6);
     });
 
     it("never closes the window below the minimum", () => {
@@ -379,6 +379,18 @@ describe("PendingEventOverlay", () => {
 
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(content.pendingEvent).toBeUndefined();
+  });
+
+  it("keeps the event on Escape while the list is open with focus still on its header", async () => {
+    const { content } = renderInTile();
+    const header = screen.getByTestId("pending-event-type-header");
+    fireEvent.click(header);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    header.focus();
+
+    fireEvent.keyDown(header, { key: "Escape" });
+
+    expect(content.pendingEvent).toBeDefined();
   });
 
   // A read-only pane shares the document model, so a live control there would edit the student's event.

@@ -445,18 +445,19 @@ export const TimelineContentModel = TileContentModel
       self.viewBeforePending = undefined;
       self.isCreatingEvent = false;
     },
-    /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
-    panBy(seconds: number) {
-      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
-      if (!self.dataStartTime || !self.dataEndTime) return;
-
-      const range = self.viewRangeSeconds;
-      let newStart = self.viewStartTime.plus({ seconds });
-      const latestStart = self.dataEndTime.minus({ seconds: range });
-      if (newStart > latestStart) newStart = latestStart;
-      if (newStart < self.dataStartTime) newStart = self.dataStartTime;
-
-      self.setViewRange(newStart, newStart.plus({ seconds: range }));
+    /**
+     * A pan takes a pending event's window along at the same place in the view, so a student can
+     * slide it over the data to find where the event begins and ends.
+     */
+    panView(start: DateTime, end: DateTime) {
+      const shiftMs = self.viewStartMs === undefined ? 0 : start.toMillis() - self.viewStartMs;
+      self.setViewRange(start, end);
+      const pending = self.pendingEvent;
+      if (!pending || !shiftMs || !self.dataStartTime || !self.dataEndTime) return;
+      const widthMs = pending.endMs - pending.startMs;
+      const startMs = Math.max(self.dataStartTime.toMillis(),
+        Math.min(pending.startMs + shiftMs, self.dataEndTime.toMillis() - widthMs));
+      self.pendingEvent = { ...pending, startMs, endMs: startMs + widthMs };
     },
     focusEvent() {
       const event = self.selectedEvent;
@@ -477,6 +478,19 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
+    /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
+    panBy(seconds: number) {
+      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      if (!self.dataStartTime || !self.dataEndTime) return;
+
+      const range = self.viewRangeSeconds;
+      let newStart = self.viewStartTime.plus({ seconds });
+      const latestStart = self.dataEndTime.minus({ seconds: range });
+      if (newStart > latestStart) newStart = latestStart;
+      if (newStart < self.dataStartTime) newStart = self.dataStartTime;
+
+      self.panView(newStart, newStart.plus({ seconds: range }));
+    },
     /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
     zoom(factor: number, center?: DateTime) {
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
@@ -503,12 +517,6 @@ export const TimelineContentModel = TileContentModel
       if (self.isCreatingEvent) self.cancelEventCreation();
       self.isPlacingMarker = true;
     },
-    panLeft() {
-      if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
-    },
-    panRight() {
-      if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
-    },
     selectEvent(index: number) {
       const events = self.events;
       if (events.length === 0) return;
@@ -517,6 +525,12 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
+    panLeft() {
+      if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
+    },
+    panRight() {
+      if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
+    },
     toggleEventType(eventType: string) {
       if (self.hiddenEventTypes.includes(eventType)) {
         // Every match, not the first: a hand-edited document could hold the type twice.

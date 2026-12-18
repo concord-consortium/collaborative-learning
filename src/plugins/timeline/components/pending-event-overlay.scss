@@ -31,7 +31,28 @@ $default: map-get($event-colors, "default");
 
 .pending-event-type {
   @include wave-runner-dropdown-appearance;
+  position: relative;
   width: 170px;
+
+  .title-icon {
+    display: flex;
+    margin-left: 8px;
+  }
+
+  .header .title-icon + .item {
+    margin-left: 6px;
+  }
+
+  // As wide as the picker whatever is chosen, and tall enough for every type without scrolling.
+  .list {
+    max-height: none;
+    width: 100%;
+  }
+
+  .list-item .item-icon {
+    display: flex;
+    margin-right: 6px;
+  }
 }
 
 .pending-event-bubble {
