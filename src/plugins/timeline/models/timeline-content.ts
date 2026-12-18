@@ -9,11 +9,9 @@ import { prefersReducedMotion } from "../../../utilities/dom-utils";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
-import { IDataSet, addCasesToDataSet } from "../../../models/data/data-set";
-import {
-  TimelineEvent, TimelineEventSource, eventColorWord, kTimelineTileType
-} from "../timeline-types";
-import { createStudentEventsDataSet, isStudentEventsDataSet, studentEventCase } from "./student-events";
+import { IDataSet } from "../../../models/data/data-set";
+import { TimelineEvent, eventColorWord, kTimelineTileType } from "../timeline-types";
+import { addStudentEvent, createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
 
 export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 360;
@@ -25,7 +23,7 @@ export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
 }
 
-function readEvents(ds: IDataSet | undefined, source: TimelineEventSource): TimelineEvent[] {
+function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
   if (!ds) return [];
   const windowStartAttr = ds.attrFromName("windowStart");
   const windowEndAttr = ds.attrFromName("windowEnd");
@@ -41,7 +39,7 @@ function readEvents(ds: IDataSet | undefined, source: TimelineEventSource): Time
     const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
     const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
     if (windowStart.isValid && windowEnd.isValid && eventType) {
-      events.push({ index: 0, windowStart, windowEnd, eventType, source });
+      events.push({ index: 0, windowStart, windowEnd, eventType, source: getEventSource(ds, c.__id__) });
     }
   }
   return events;
@@ -112,12 +110,9 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .views(self => ({
-    /** The model's events, from the Wave Runner. */
+    /** The events: the model's, from the Wave Runner, and the students' own. */
     get sharedDataSet(): SharedDataSetType | undefined {
-      return self.sharedDataSets.find(sds => !isStudentEventsDataSet(sds.dataSet));
-    },
-    get studentEventsDataSet(): SharedDataSetType | undefined {
-      return self.sharedDataSets.find(sds => isStudentEventsDataSet(sds.dataSet));
+      return self.sharedDataSets[0];
     },
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
@@ -153,17 +148,13 @@ export const TimelineContentModel = TileContentModel
     },
     // A student event never hides a model event, even where they overlap: both are shown.
     get events(): TimelineEvent[] {
-      const events = [
-        ...readEvents(self.sharedDataSet?.dataSet, "model"),
-        ...readEvents(self.studentEventsDataSet?.dataSet, "student")
-      ];
+      const events = readEvents(self.sharedDataSet?.dataSet);
       events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
       events.forEach((e, i) => e.index = i);
       return events;
     },
     get presentEventTypes(): string[] {
-      return [...typesInCaseOrder(self.sharedDataSet?.dataSet),
-              ...typesInCaseOrder(self.studentEventsDataSet?.dataSet)];
+      return typesInCaseOrder(self.sharedDataSet?.dataSet);
     }
   }))
   .views(self => ({
@@ -549,29 +540,29 @@ export const TimelineContentModel = TileContentModel
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);
     },
-    getOrCreateStudentEventsDataSet(): SharedDataSetType | undefined {
-      if (self.studentEventsDataSet) return self.studentEventsDataSet;
+    /** A Timeline made before the Wave Runner has run has no table until a student saves an event. */
+    getOrCreateEventsDataSet(): SharedDataSetType | undefined {
+      if (self.sharedDataSet) return self.sharedDataSet;
       const smm = getSharedModelManager(self);
       if (!smm?.isReady) return undefined;
       const sharedDataSet = SharedDataSet.create({
-        providerId: getTileIdFromContent(self), dataSet: createStudentEventsDataSet()
+        providerId: getTileIdFromContent(self), dataSet: createEventsDataSet()
       });
       smm.addTileSharedModel(self, sharedDataSet);
       return sharedDataSet as SharedDataSetType;
     }
   }))
   .actions(self => ({
-    /** Whether the event was saved: it needs a type, a station and a table to go in. */
+    /** Whether the event was saved: it needs a type and a table to go in. */
     saveStudentEvent(createdBy: string): boolean {
       const pending = self.pendingEvent;
-      const station = self.sharedSeismogram?.station;
-      if (!pending?.eventType || !station) return false;
-      const dataSet = self.getOrCreateStudentEventsDataSet()?.dataSet;
+      if (!pending?.eventType) return false;
+      const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (!dataSet) return false;
-      addCasesToDataSet(dataSet, [studentEventCase({
+      addStudentEvent(dataSet, {
         windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
-        station, createdBy, createdAtMs: Date.now()
-      })]);
+        createdBy, createdAtMs: Date.now()
+      });
       const saved = self.events.find(e => e.source === "student"
         && e.windowStart.toMillis() === pending.startMs && e.windowEnd.toMillis() === pending.endMs);
       if (saved) self.selectedEventIndex = saved.index;

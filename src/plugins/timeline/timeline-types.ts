@@ -1,4 +1,5 @@
 import { DateTime } from "luxon";
+import { EventSource } from "../shared-seismogram/events-table";
 import { kEventStyles } from "./timeline-event-styles";
 
 export const kTimelineTileType = "Timeline";
@@ -11,14 +12,12 @@ export const kTimelineDefaultHeight = 395;
 /** The space below the Event Key, matching the container's bottom margin. */
 export const kTimelineKeyBottomMargin = 15;
 
-export type TimelineEventSource = "model" | "student";
-
 export interface TimelineEvent {
   index: number;
   windowStart: DateTime;
   windowEnd: DateTime;
   eventType: string;
-  source: TimelineEventSource;
+  source: EventSource;
 }
 
 export const kUnknownEventType = "Unknown";

@@ -149,7 +149,7 @@ describe("PendingEventOverlay", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
 
-    const ds = content.studentEventsDataSet!.dataSet;
+    const ds = content.sharedDataSet!.dataSet;
     expect(ds.cases).toHaveLength(1);
     expect(ds.getStrValue(ds.cases[0].__id__, ds.attrFromName("createdBy")!.id)).toBe("student-7");
     expect(screen.queryByTestId("pending-event-window")).not.toBeInTheDocument();

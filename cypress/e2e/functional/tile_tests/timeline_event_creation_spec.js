@@ -115,6 +115,10 @@ context("Timeline student event creation", () => {
     tile().find(".event-label-button").eq(2).should("have.class", "red-event");
     tile().find(".event-overlay").eq(2).should("have.class", "red-event");
     tile().find(".event-overlay.red-event").should("have.length", 1);
+
+    cy.log("a table made from the Timeline holds the student's event with the model's");
+    cy.get(".tile-toolbar .toolbar-button.data-set-view").filter(":visible").first().click();
+    cy.get(".canvas-area .table-tool").should("contain.text", "Traffic").and("contain.text", "student");
   });
 
   it("ends the tile just under the Event Key, without scrolling", () => {

@@ -8,7 +8,7 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { DataSet, addAttributeToDataSet, addCasesToDataSet } from "../../../models/data/data-set";
-import { createStudentEventsDataSet, studentEventCase } from "./student-events";
+import { addStudentEvent } from "../../shared-seismogram/events-table";
 import { kUnknownEventType } from "../timeline-types";
 
 // Mock getSharedModelManager to return a fake shared model manager
@@ -969,13 +969,15 @@ describe("navigating with types hidden", () => {
 
 const kStation = { network: "AK", station: "K204", location: "", channel: "HNZ" };
 
-function createStudentDataSet(events: Array<{ start: string; end: string; eventType: string }>) {
-  const dataSet = createStudentEventsDataSet();
-  addCasesToDataSet(dataSet, events.map(e => studentEventCase({
+type StudentEventSpec = { start: string; end: string; eventType: string };
+
+/** A model's events table to which a student has added events. */
+function withStudentEvents(table: ReturnType<typeof createEventsDataSet>, events: StudentEventSpec[]) {
+  events.forEach(e => addStudentEvent(table.dataSet, {
     windowStartMs: Date.parse(e.start), windowEndMs: Date.parse(e.end), eventType: e.eventType,
-    station: kStation, createdBy: "uid", createdAtMs: 0
-  })));
-  return SharedDataSet.create({ dataSet });
+    createdBy: "uid", createdAtMs: 0
+  }));
+  return table;
 }
 
 function withDataSets(...dataSets: any[]) {
@@ -988,31 +990,13 @@ function withDataSets(...dataSets: any[]) {
 describe("student events", () => {
   afterEach(() => mockedGetSharedModelManager.mockReset());
 
-  const model = createEventsDataSet([
+  const modelTable = () => createEventsDataSet([
     { windowStart: "2026-02-01T00:00:00Z", windowEnd: "2026-02-01T00:01:00Z", eventType: "Earthquake" },
     { windowStart: "2026-02-01T01:00:00Z", windowEnd: "2026-02-01T01:01:00Z", eventType: "Earthquake" },
   ]);
 
-  it("tells the model's table from the student table, whichever is linked first", () => {
-    const student = createStudentDataSet([]);
-    withDataSets(student, model);
-    const content = TimelineContentModel.create();
-    expect(content.sharedDataSet).toBe(model);
-    expect(content.studentEventsDataSet).toBe(student);
-  });
-
-  // Duplicating the tile, or retitling a linked table, renames the student table.
-  it("still finds the student table after it is renamed", () => {
-    const student = createStudentDataSet([]);
-    student.dataSet.setName("Student Events 2");
-    withDataSets(student, model);
-    const content = TimelineContentModel.create();
-    expect(content.studentEventsDataSet).toBe(student);
-    expect(content.sharedDataSet).toBe(model);
-  });
-
   it("numbers student and model events together in time order", () => {
-    withDataSets(model, createStudentDataSet([
+    withDataSets(withStudentEvents(modelTable(), [
       { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Noise" }
     ]));
     const content = TimelineContentModel.create();
@@ -1022,7 +1006,7 @@ describe("student events", () => {
   });
 
   it("keeps a model event that a student event overlaps", () => {
-    withDataSets(model, createStudentDataSet([
+    withDataSets(withStudentEvents(modelTable(), [
       { start: "2026-02-01T00:00:30Z", end: "2026-02-01T00:02:00Z", eventType: kUnknownEventType }
     ]));
     const content = TimelineContentModel.create();
@@ -1030,7 +1014,7 @@ describe("student events", () => {
   });
 
   it("lists the model's types, then the student's, Unknown among them", () => {
-    withDataSets(model, createStudentDataSet([
+    withDataSets(withStudentEvents(modelTable(), [
       { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" },
       { start: "2026-02-01T00:40:00Z", end: "2026-02-01T00:41:00Z", eventType: kUnknownEventType }
     ]));
@@ -1041,7 +1025,7 @@ describe("student events", () => {
   });
 
   it("lists only the types that have events", () => {
-    withDataSets(model);
+    withDataSets(modelTable());
     const content = TimelineContentModel.create();
     expect(content.eventTypeColorWords.has("Noise")).toBe(false);
   });
@@ -1215,13 +1199,14 @@ describe("creating an event", () => {
 
   describe("saveStudentEvent", () => {
     let linked: any[];
-    const model = createEventsDataSet([
-      { windowStart: "2026-02-01T06:00:00Z", windowEnd: "2026-02-01T06:01:00Z", eventType: "Earthquake" },
-      { windowStart: "2026-02-01T18:00:00Z", windowEnd: "2026-02-01T18:01:00Z", eventType: "Earthquake" },
-    ]);
+    let model: ReturnType<typeof createEventsDataSet>;
 
     beforeEach(() => {
-      // Observable, as the real manager's shared model map is, so views see the added table.
+      model = createEventsDataSet([
+        { windowStart: "2026-02-01T06:00:00Z", windowEnd: "2026-02-01T06:01:00Z", eventType: "Earthquake" },
+        { windowStart: "2026-02-01T18:00:00Z", windowEnd: "2026-02-01T18:01:00Z", eventType: "Earthquake" },
+      ]);
+      // Observable, as the real manager's shared model map is, so views see an added table.
       linked = observable.array([model]);
       mockedGetSharedModelManager.mockReturnValue({
         isReady: true,
@@ -1242,18 +1227,26 @@ describe("creating an event", () => {
       expect(content.pendingEvent).toBeDefined();
     });
 
-    it("creates the Student Events table once and adds the row to it", () => {
+    // So that a table, data card or graph made from the Timeline shows every event.
+    it("adds the event to the model's events table", () => {
       content.setPendingEventType("Noise");
       expect(content.saveStudentEvent("uid")).toBe(true);
-      expect(linked).toHaveLength(2);
-      expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(1);
+      expect(linked).toHaveLength(1);
+      expect(model.dataSet.cases).toHaveLength(3);
+    });
 
+    it("makes an events table, once, when the Timeline has none", () => {
+      linked.splice(0);
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
       content.startCreatingEvent();
       content.beginPendingEvent(DateTime.fromISO("2026-02-01T20:00:00.000Z"));
       content.setPendingEventType(kUnknownEventType);
       content.saveStudentEvent("uid");
-      expect(linked).toHaveLength(2);
-      expect(content.studentEventsDataSet?.dataSet.cases).toHaveLength(2);
+      expect(linked).toHaveLength(1);
+      expect(content.events.map(e => [e.eventType, e.source])).toEqual([
+        ["Noise", "student"], [kUnknownEventType, "student"]
+      ]);
     });
 
     it("reports no save, and keeps the event, when there is no table to add it to", () => {
