@@ -5,6 +5,8 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { DataSet, addAttributeToDataSet, addCasesToDataSet } from "../../../models/data/data-set";
+import { createStudentEventsDataSet, studentEventCase } from "./student-events";
+import { kUnknownEventType } from "../timeline-types";
 
 // Mock getSharedModelManager to return a fake shared model manager
 jest.mock("../../../models/tiles/tile-environment", () => ({
@@ -941,5 +943,79 @@ describe("navigating with types hidden", () => {
 
   it("leaves a hidden event out of visibleEvents", () => {
     expect(content.shownEvents(["B"]).map(e => e.index)).toEqual([0, 2, 3, 4]);
+  });
+});
+
+const kStation = { network: "AK", station: "K204", location: "", channel: "HNZ" };
+
+function createStudentDataSet(events: Array<{ start: string; end: string; eventType: string }>) {
+  const dataSet = createStudentEventsDataSet();
+  addCasesToDataSet(dataSet, events.map(e => studentEventCase({
+    windowStartMs: Date.parse(e.start), windowEndMs: Date.parse(e.end), eventType: e.eventType,
+    station: kStation, createdBy: "uid", createdAtMs: 0
+  })));
+  return SharedDataSet.create({ dataSet });
+}
+
+function withDataSets(...dataSets: any[]) {
+  mockedGetSharedModelManager.mockReturnValue({
+    isReady: true,
+    getTileSharedModelsByType: (_self: any, type: any) => type === SharedDataSet ? dataSets : [],
+  } as any);
+}
+
+describe("student events", () => {
+  afterEach(() => mockedGetSharedModelManager.mockReset());
+
+  const model = createEventsDataSet([
+    { windowStart: "2026-02-01T00:00:00Z", windowEnd: "2026-02-01T00:01:00Z", eventType: "Earthquake" },
+    { windowStart: "2026-02-01T01:00:00Z", windowEnd: "2026-02-01T01:01:00Z", eventType: "Earthquake" },
+  ]);
+
+  it("tells the model's table from the student table, whichever is linked first", () => {
+    const student = createStudentDataSet([]);
+    withDataSets(student, model);
+    const content = TimelineContentModel.create();
+    expect(content.sharedDataSet).toBe(model);
+    expect(content.studentEventsDataSet).toBe(student);
+  });
+
+  it("numbers student and model events together in time order", () => {
+    withDataSets(model, createStudentDataSet([
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Manmade" }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(content.events.map(e => [e.index, e.eventType, e.source])).toEqual([
+      [0, "Earthquake", "model"], [1, "Manmade", "student"], [2, "Earthquake", "model"]
+    ]);
+  });
+
+  it("drops a model event that a student event overlaps", () => {
+    withDataSets(model, createStudentDataSet([
+      { start: "2026-02-01T00:00:30Z", end: "2026-02-01T00:02:00Z", eventType: kUnknownEventType }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(content.events.map(e => e.source)).toEqual(["student", "model"]);
+  });
+
+  it("colors student types after model types, with Unknown gray", () => {
+    withDataSets(model, createStudentDataSet([
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Manmade" },
+      { start: "2026-02-01T00:40:00Z", end: "2026-02-01T00:41:00Z", eventType: kUnknownEventType }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(Array.from(content.eventTypeColorWords.entries())).toEqual([
+      ["Earthquake", "blue"], ["Manmade", "orange"], [kUnknownEventType, "default"]
+    ]);
+  });
+
+  it("predicts the color a type would get, for the picker", () => {
+    withDataSets(model);
+    const content = TimelineContentModel.create();
+    expect(content.colorWordForType("Earthquake")).toBe("blue");
+    expect(content.colorWordForType("Manmade")).toBe("orange");
+    expect(content.colorWordForType(kUnknownEventType)).toBe("default");
+    // Predicted, not present: the Key lists only types that have events.
+    expect(content.eventTypeColorWords.has("Manmade")).toBe(false);
   });
 });

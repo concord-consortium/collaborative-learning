@@ -7,12 +7,44 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
-import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
+import { IDataSet } from "../../../models/data/data-set";
+import {
+  TimelineEvent, TimelineEventSource, assignEventColorWords, eventsOverlap, kStudentEventTypes, kTimelineTileType
+} from "../timeline-types";
+import { kStudentEventsDataSetName } from "./student-events";
 
 export const kMinViewRangeSeconds = 2;
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
+}
+
+function readEvents(ds: IDataSet | undefined, source: TimelineEventSource): TimelineEvent[] {
+  if (!ds) return [];
+  const windowStartAttr = ds.attrFromName("windowStart");
+  const windowEndAttr = ds.attrFromName("windowEnd");
+  const eventTypeAttr = ds.attrFromName("eventType");
+  if (!windowStartAttr || !windowEndAttr || !eventTypeAttr) {
+    console.warn("Timeline: SharedDataSet missing required attribute(s)",
+      { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
+    return [];
+  }
+  const events: TimelineEvent[] = [];
+  for (const c of ds.cases) {
+    const windowStart = DateTime.fromISO(ds.getStrValue(c.__id__, windowStartAttr.id));
+    const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
+    const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
+    if (windowStart.isValid && windowEnd.isValid && eventType) {
+      events.push({ index: 0, windowStart, windowEnd, eventType, source });
+    }
+  }
+  return events;
+}
+
+function typesInCaseOrder(ds: IDataSet | undefined): string[] {
+  const attr = ds?.attrFromName("eventType");
+  if (!ds || !attr) return [];
+  return ds.cases.map(c => ds.getStrValue(c.__id__, attr.id));
 }
 
 export const TimelineContentModel = TileContentModel
@@ -46,9 +78,9 @@ export const TimelineContentModel = TileContentModel
       const smm = getSharedModelManager(self);
       return smm?.getTileSharedModelsByType(self, SharedSeismogram)[0] as SharedSeismogramType | undefined;
     },
-    get sharedDataSet() {
+    get sharedDataSets() {
       const smm = getSharedModelManager(self);
-      return smm?.getTileSharedModelsByType(self, SharedDataSet)[0] as SharedDataSetType | undefined;
+      return (smm?.getTileSharedModelsByType(self, SharedDataSet) ?? []) as SharedDataSetType[];
     },
     get viewStartTime() {
       const iso = self.viewPreview ? self.viewPreview.startISO : self.viewStartTimeISO;
@@ -70,6 +102,13 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .views(self => ({
+    /** The model's events, from the Wave Runner. */
+    get sharedDataSet(): SharedDataSetType | undefined {
+      return self.sharedDataSets.find(sds => sds.dataSet.name !== kStudentEventsDataSetName);
+    },
+    get studentEventsDataSet(): SharedDataSetType | undefined {
+      return self.sharedDataSets.find(sds => sds.dataSet.name === kStudentEventsDataSetName);
+    },
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
     },
@@ -92,34 +131,9 @@ export const TimelineContentModel = TileContentModel
     get viewRangeMs() {
       if (!self.viewStartTime || !self.viewEndTime) return undefined;
       return self.viewEndTime.diff(self.viewStartTime).milliseconds;
-    },
-    get events(): TimelineEvent[] {
-      const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return [];
-      const windowStartAttr = ds.attrFromName("windowStart");
-      const windowEndAttr = ds.attrFromName("windowEnd");
-      const eventTypeAttr = ds.attrFromName("eventType");
-      if (!windowStartAttr || !windowEndAttr || !eventTypeAttr) {
-        console.warn("Timeline: SharedDataSet missing required attribute(s)",
-          { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
-        return [];
-      }
-
-      const events: TimelineEvent[] = [];
-      for (const c of ds.cases) {
-        const startStr = ds.getStrValue(c.__id__, windowStartAttr.id);
-        const endStr = ds.getStrValue(c.__id__, windowEndAttr.id);
-        const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
-        const windowStart = DateTime.fromISO(startStr);
-        const windowEnd = DateTime.fromISO(endStr);
-        if (windowStart.isValid && windowEnd.isValid && eventType) {
-          events.push({ index: 0, windowStart, windowEnd, eventType });
-        }
-      }
-      events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
-      events.forEach((e, i) => e.index = i);
-      return events;
-    },
+    }
+  }))
+  .views(self => ({
     get modelLabel(): string {
       const ds = self.sharedDataSet?.dataSet;
       if (!ds) return "";
@@ -127,22 +141,30 @@ export const TimelineContentModel = TileContentModel
       if (!attr || ds.cases.length === 0) return "";
       return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
     },
+    // A student event replaces any model event it overlaps: the student is saying what that
+    // stretch of signal really is.
+    get events(): TimelineEvent[] {
+      const student = readEvents(self.studentEventsDataSet?.dataSet, "student");
+      const model = readEvents(self.sharedDataSet?.dataSet, "model")
+        .filter(m => !student.some(s => eventsOverlap(s, m)));
+      const events = [...model, ...student];
+      events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
+      events.forEach((e, i) => e.index = i);
+      return events;
+    },
+    get presentEventTypes(): string[] {
+      return [...typesInCaseOrder(self.sharedDataSet?.dataSet),
+              ...typesInCaseOrder(self.studentEventsDataSet?.dataSet)];
+    }
+  }))
+  .views(self => ({
     get eventTypeColorWords(): Map<string, string> {
-      const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return new Map();
-      const eventTypeAttr = ds.attrFromName("eventType");
-      if (!eventTypeAttr) return new Map();
-
-      const colorMap = new Map<string, string>();
-      let colorIndex = 0;
-      for (const c of ds.cases) {
-        const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
-        if (eventType && !colorMap.has(eventType) && colorIndex < kEventColorWords.length) {
-          colorMap.set(eventType, kEventColorWords[colorIndex]);
-          colorIndex++;
-        }
-      }
-      return colorMap;
+      return assignEventColorWords(self.presentEventTypes);
+    },
+    // The student types go after the present ones, so a type already drawn keeps its color and an
+    // absent one shows the color it would get.
+    colorWordForType(type: string): string | undefined {
+      return assignEventColorWords([...self.presentEventTypes, ...kStudentEventTypes]).get(type);
     }
   }))
   .views(self => ({
