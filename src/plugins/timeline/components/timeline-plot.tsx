@@ -83,11 +83,11 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     };
   };
 
-  // Escape cancels placement or event creation, but only while focus is in this tile or its toolbar: the listener is
-  // on window, so Escape pressed anywhere else in CLUE would otherwise cancel it. The toolbar is in
-  // a portal outside the tile, and it is where focus is after a click on Add Time Marker. The key
-  // is consumed so the tile's focus trap and the toolbar, which also act on Escape, don't exit the
-  // tile in the same press.
+  // Escape cancels placement or event creation, but only while focus is in this tile or its toolbar:
+  // the listener is on window, so Escape pressed anywhere else in CLUE would otherwise cancel it.
+  // The toolbar is in a portal outside the tile, and it is where focus is after a click on Add Time
+  // Marker or Add Event. The key is consumed so the tile's focus trap and the toolbar, which also
+  // act on Escape, don't exit the tile in the same press.
   useEffect(() => {
     if (readOnly || (!content.isPlacingMarker && !content.isCreatingEvent)) return;
     const onKeyDown = (e: KeyboardEvent) => {
