@@ -11,13 +11,13 @@ $default: map-get($event-colors, "default");
   position: absolute;
 }
 
-// Sits in the band above the graph where event numbers go: the picker over the left edge, the
-// bubble over the center, Save Event over the right edge. Only its controls take the pointer, so
-// the event numbers between them stay clickable.
+// Sits in the band above the graph where event numbers go: the picker and Save Event together over
+// the left edge, the bubble over the center. Only its controls take the pointer, so the event
+// numbers around them stay clickable.
 .pending-event-bar {
   align-items: center;
   display: flex;
-  justify-content: space-between;
+  gap: 8px;
   left: 0;
   position: absolute;
   right: 0;
