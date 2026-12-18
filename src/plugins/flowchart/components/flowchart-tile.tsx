@@ -9,8 +9,10 @@ import { useContainerContext } from "../../../components/document/container-cont
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
+import { ClueTileAccessibilityBridge } from "../../../hooks/use-clue-accessibility";
 import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
+import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { layoutLabel, normalizeLabel } from "../flowchart-label";
 import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
@@ -49,7 +51,9 @@ const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(()
   return null;
 };
 
-export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
+export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
+  model, readOnly, tileElt, onRegisterTileApi, onUnregisterTileApi
+}) => {
   const content = model.content;
   if (!isFlowchartContentModel(content)) {
     throw new Error("FlowchartToolComponent must be used with Flowchart content");
@@ -156,7 +160,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         text: node.text,
         editor: editing ? editor : undefined,
         wireStart: shownWireStart?.node === node.id ? shownWireStart.point : undefined,
-        wiring: !!wireTool
+        wiring: !!wireTool,
+        focusable: !readOnly && !wireTool
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
       // otherwise show it too.
@@ -286,14 +291,17 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
   // button. Enter edits the label of the selected shape or wire, when there is just one. The keys are
-  // handled on the canvas, which takes focus when a shape or the canvas is clicked, so typing in
-  // the tile's title never reaches this.
+  // handled on the canvas, which takes focus when the empty canvas is clicked; a clicked shape takes
+  // focus itself. So typing in the tile's title or a label never reaches this.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Only when the canvas itself has focus, not a zoom button or link inside it.
-    if (e.target !== e.currentTarget || readOnly) return;
+    // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
+    const target = e.target as HTMLElement;
+    if ((target !== e.currentTarget && !target.classList.contains("flowchart-node")) || readOnly) return;
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
       e.preventDefault();
       content.deleteSelection();
+      // Deleting the shape that has focus would drop focus out of the tile.
+      if (target !== e.currentTarget) canvasRef.current?.focus();
     } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) {
       // Box-selecting a shape selects its wires too, so a wire is only edited when no shape is selected.
       const selectedIds = Array.from(content.selectedIds);
@@ -418,6 +426,20 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
             {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
             <CancelConnection cancelRef={cancelConnectionRef} />
           </ReactFlow>
+          {!readOnly &&
+            <ClueTileAccessibilityBridge
+              tileType="flowchart"
+              onRegisterTileApi={onRegisterTileApi}
+              onUnregisterTileApi={onUnregisterTileApi}
+              getTitleElement={() => getEditableTitleElement(tileElt)}
+              getContentElement={() => {
+                // Tab walks the shapes, and leaves out the zoom controls. The focus trap stalls on a
+                // slot with nothing focusable, so the shapes are only reported while there is one.
+                const shapes = canvasRef.current?.querySelector<HTMLElement>(".react-flow__nodes");
+                return shapes?.querySelector(".flowchart-node[tabindex='0']") ? shapes : undefined;
+              }}
+            />
+          }
         </div>
       </div>
     </FlowchartContentModelContext.Provider>

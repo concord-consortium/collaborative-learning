@@ -28,6 +28,8 @@ export interface IFlowchartNodeData extends ISize {
   wireStart?: FlowchartPoint;
   // Whether a wire tool is in use, which lets a wire be dragged from a point.
   wiring?: boolean;
+  // Whether Tab reaches the shape: not in a read-only copy, or while a wire tool is in use.
+  focusable?: boolean;
 }
 
 // React Flow centers a handle on its side of the node, which puts it where kFlowchartPoints says.
@@ -211,12 +213,13 @@ interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring }, selected }: IShapeNodeProps) {
+function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring, focusable }, selected }:
+    IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
-        data-testid={`flowchart-node-${shape}`} style={{ width, height }}>
+        data-testid={`flowchart-node-${shape}`} style={{ width, height }} tabIndex={focusable ? 0 : undefined}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />

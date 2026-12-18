@@ -268,6 +268,55 @@ describe("FlowchartToolComponent", () => {
       keyDown(container.querySelector(".react-flow__controls-zoomin")!, "Delete");
       expect(content.nodes.size).toBe(2);
     });
+
+    it("work on a shape that has focus, such as after it was clicked, and keep focus on the canvas", () => {
+      const { shape, canvas } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      const node = shape(rectId).querySelector<HTMLElement>(".flowchart-node")!;
+      node.focus();
+      keyDown(node, "Delete");
+      expect(content.nodeList.map(n => n.id)).toEqual([diamondId]);
+      expect(canvas()).toHaveFocus();
+    });
+  });
+
+  describe("Tab", () => {
+    const shapeNode = (shape: (id: string) => HTMLElement, id: string) =>
+      shape(id).querySelector(".flowchart-node")!;
+    // The content element the tile gives the focus trap, if any.
+    const renderWithApi = (props: Partial<ITileProps> = {}) => {
+      const onRegisterTileApi = jest.fn();
+      const result = renderTile({ onRegisterTileApi, ...props });
+      const contentElement = () => onRegisterTileApi.mock.calls[0]?.[0].getFocusableElements?.()?.contentElement;
+      return { ...result, onRegisterTileApi, contentElement };
+    };
+
+    it("reaches each shape, through the shapes the tile gives the focus trap, and not the zoom controls", () => {
+      const { shape, container, contentElement } = renderWithApi();
+      expect(shapeNode(shape, rectId)).toHaveAttribute("tabindex", "0");
+      expect(shapeNode(shape, diamondId)).toHaveAttribute("tabindex", "0");
+      expect(contentElement()).toContainElement(shapeNode(shape, rectId) as HTMLElement);
+      expect(contentElement()).not.toContainElement(container.querySelector(".react-flow__controls"));
+    });
+
+    it("gives the focus trap no content when there are no shapes", () => {
+      content.deleteNodes([rectId, diamondId]);
+      const { contentElement } = renderWithApi();
+      expect(contentElement()).toBeUndefined();
+    });
+
+    it("skips the shapes while a wire tool is in use", () => {
+      content.setWireTool("end");
+      const { shape, contentElement } = renderWithApi();
+      expect(shapeNode(shape, rectId)).not.toHaveAttribute("tabindex");
+      expect(contentElement()).toBeUndefined();
+    });
+
+    it("skips the shapes in a read-only copy, which has no focus trap", () => {
+      const { shape, onRegisterTileApi } = renderWithApi({ readOnly: true });
+      expect(shapeNode(shape, rectId)).not.toHaveAttribute("tabindex");
+      expect(onRegisterTileApi).not.toHaveBeenCalled();
+    });
   });
 
   describe("labels", () => {
