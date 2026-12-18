@@ -81,16 +81,16 @@
                 "units": "",
                 "formula": {},
                 "values": [
-                  "Avalanche",
                   "Earthquake",
-                  "Explosion",
-                  "Rockfall",
-                  "Tremor",
+                  "Noise",
+                  "Traffic",
+                  "Train",
+                  "Aircraft",
                   "Landslide",
-                  "Unclassified",
-                  "Avalanche",
+                  "Unknown",
                   "Earthquake",
-                  "Explosion"
+                  "Noise",
+                  "Traffic"
                 ],
                 "title": ""
               }

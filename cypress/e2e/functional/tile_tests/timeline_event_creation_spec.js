@@ -5,9 +5,9 @@
  * window is drawn across a quarter of a 6-minute view, that dragging a handle moves an edge under
  * the pointer, or that the saved event lands among the model's marks in the right color.
  *
- * The fixture spans one day with three model events (Avalanche, Explosion, Avalanche), none near
+ * The fixture spans one day with three model events (Earthquake, Noise, Earthquake), none near
  * noon, so an event made at the center of the full view overlaps none of them and replaces nothing.
- * Avalanche and Explosion take the first two color words, so Traffic gets the third, red.
+ * The new event is a Traffic, the only red one.
  *
  * The plot and the handles capture the pointer on pointerdown, so clicks and drags go through the
  * Chrome DevTools Protocol as real pointer input. That limits this spec to Chromium browsers.
@@ -107,7 +107,7 @@ context("Timeline student event creation", () => {
     tile().find(".save-event-button").should("be.enabled").click();
     tile().find(".pending-event-window").should("not.exist");
 
-    cy.log("in the full view the new event is third of four, between Explosion and Avalanche, in red");
+    cy.log("in the full view the new event is third of four, between Noise and Earthquake, in red");
     cy.get(".tile-toolbar .toolbar-button.view-all").filter(":visible").click();
     tile().find(".event-label-button").should("have.length", 4)
       .then($buttons => [...$buttons].map(b => b.textContent))

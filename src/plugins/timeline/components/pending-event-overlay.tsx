@@ -8,7 +8,7 @@ import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useStores } from "../../../hooks/use-stores";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { kMinEventWindowSeconds } from "../models/timeline-content";
-import { getEventColorClass, kDefaultColorWord, kStudentEventTypes } from "../timeline-types";
+import { eventColorWord, getEventColorClass, kDefaultColorWord, kStudentEventTypes } from "../timeline-types";
 import { formatTime } from "./describe-view";
 import { EventShape } from "./event-shape";
 import { focusFirstContentControl } from "./timeline-content-controls";
@@ -135,7 +135,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   const items: ICustomDropdownItem[] = kStudentEventTypes.map(type => ({
     text: type,
     selected: pending?.eventType === type,
-    itemIcon: <EventShape colorWord={content.colorWordForType(type)} />,
+    itemIcon: <EventShape colorWord={eventColorWord(type)} />,
     onClick: () => content.setPendingEventType(type)
   }));
 
@@ -170,7 +170,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
               showItemChecks={!!pending.eventType}
               title={pending.eventType ? undefined : "Choose event type"}
               titleIcon={<EventShape colorWord={pending.eventType
-                ? content.colorWordForType(pending.eventType) : kDefaultColorWord} />}
+                ? eventColorWord(pending.eventType) : kDefaultColorWord} />}
             />
             <div className="pending-event-bubble" data-testid="pending-event-bubble" aria-hidden="true">#</div>
             <button type="button" className="save-event-button" disabled={!pending.eventType} onClick={handleSave}>

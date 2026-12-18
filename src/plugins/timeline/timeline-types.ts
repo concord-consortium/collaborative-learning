@@ -39,20 +39,17 @@ export function getEventColorClass(colorWord?: string): string {
   return `${word}-event`;
 }
 
-/**
- * Color words by first appearance, six at most. Unknown is always the default gray and does not
- * use one up, so marking an event Unknown never shifts another type's color.
- */
-export function assignEventColorWords(types: Iterable<string>): Map<string, string> {
-  const map = new Map<string, string>();
-  let next = 0;
-  for (const type of types) {
-    if (!type || map.has(type)) continue;
-    if (type === kUnknownEventType) {
-      map.set(type, kDefaultColorWord);
-    } else if (next < kEventColorWords.length) {
-      map.set(type, kEventColorWords[next++]);
-    }
-  }
-  return map;
+// Each label keeps one icon everywhere, so an icon means the same thing in every class's Timeline.
+// Purple is free for a future label.
+const kEventTypeColorWords: Record<string, string> = {
+  Earthquake: "blue",
+  Noise: "orange",
+  Traffic: "red",
+  Train: "yellow",
+  Aircraft: "magenta"
+};
+
+/** Unknown, and any type outside the labels, is the default gray "?". */
+export function eventColorWord(eventType: string): string {
+  return kEventTypeColorWords[eventType] ?? kDefaultColorWord;
 }

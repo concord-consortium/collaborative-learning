@@ -508,15 +508,13 @@ describe("event views", () => {
     expect(events[1].eventType).toBe("Earthquake");
   });
 
-  it("assigns color words by order of first appearance in dataset", () => {
+  it("gives each type present its label's color word, whatever order it appears in", () => {
     mockSharedDataSet = createEventsDataSet([
-      { windowStart: "2026-01-30T12:00:00.000Z", windowEnd: "2026-01-30T13:00:00.000Z", eventType: "Earthquake" },
-      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Noise" },
-      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-01-30T12:00:00.000Z", windowEnd: "2026-01-30T13:00:00.000Z", eventType: "Train" },
+      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Avalanche" },
+      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Train" },
     ]);
-    const colors = content.eventTypeColorWords;
-    expect(colors.get("Earthquake")).toBe("blue");
-    expect(colors.get("Noise")).toBe("orange");
+    expect(Array.from(content.eventTypeColorWords.entries())).toEqual([["Train", "yellow"], ["Avalanche", "default"]]);
   });
 
   it("selectedEventIndex defaults to 0", () => {
@@ -1031,7 +1029,7 @@ describe("student events", () => {
     expect(content.events.map(e => e.source)).toEqual(["student", "model"]);
   });
 
-  it("colors student types after model types, with Unknown gray", () => {
+  it("lists the model's types, then the student's, Unknown among them", () => {
     withDataSets(model, createStudentDataSet([
       { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" },
       { start: "2026-02-01T00:40:00Z", end: "2026-02-01T00:41:00Z", eventType: kUnknownEventType }
@@ -1042,14 +1040,9 @@ describe("student events", () => {
     ]);
   });
 
-  it("predicts the color a type would get, for the picker", () => {
+  it("lists only the types that have events", () => {
     withDataSets(model);
     const content = TimelineContentModel.create();
-    expect(content.colorWordForType("Earthquake")).toBe("blue");
-    expect(content.colorWordForType("Noise")).toBe("orange");
-    expect(content.colorWordForType("Aircraft")).toBe("magenta");
-    expect(content.colorWordForType(kUnknownEventType)).toBe("default");
-    // Predicted, not present: the Key lists only types that have events.
     expect(content.eventTypeColorWords.has("Noise")).toBe(false);
   });
 });

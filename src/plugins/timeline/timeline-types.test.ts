@@ -1,7 +1,5 @@
 import { DateTime } from "luxon";
-import {
-  assignEventColorWords, eventsOverlap, kDefaultColorWord, kEventColorWords, kUnknownEventType
-} from "./timeline-types";
+import { eventColorWord, eventsOverlap, kDefaultColorWord, kUnknownEventType } from "./timeline-types";
 
 const t = (iso: string) => DateTime.fromISO(iso);
 const win = (start: string, end: string) => ({ windowStart: t(start), windowEnd: t(end) });
@@ -17,19 +15,13 @@ describe("eventsOverlap", () => {
   });
 });
 
-describe("assignEventColorWords", () => {
-  it("hands out color words in first-appearance order", () => {
-    const map = assignEventColorWords(["Earthquake", "Avalanche", "Earthquake"]);
-    expect(map.get("Earthquake")).toBe(kEventColorWords[0]);
-    expect(map.get("Avalanche")).toBe(kEventColorWords[1]);
+describe("eventColorWord", () => {
+  it("gives each label its own icon", () => {
+    expect(["Earthquake", "Noise", "Traffic", "Train", "Aircraft"].map(eventColorWord))
+      .toEqual(["blue", "orange", "red", "yellow", "magenta"]);
   });
-  it("gives Unknown the default gray without using up a color", () => {
-    const map = assignEventColorWords([kUnknownEventType, "Earthquake"]);
-    expect(map.get(kUnknownEventType)).toBe(kDefaultColorWord);
-    expect(map.get("Earthquake")).toBe(kEventColorWords[0]);
-  });
-  it("leaves types past the sixth color out", () => {
-    const types = ["a", "b", "c", "d", "e", "f", "g"];
-    expect(assignEventColorWords(types).has("g")).toBe(false);
+  it("gives Unknown, and any type outside the labels, the default gray", () => {
+    expect(eventColorWord(kUnknownEventType)).toBe(kDefaultColorWord);
+    expect(eventColorWord("Avalanche")).toBe(kDefaultColorWord);
   });
 });

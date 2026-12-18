@@ -11,7 +11,7 @@ import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { IDataSet, addCasesToDataSet } from "../../../models/data/data-set";
 import {
-  TimelineEvent, TimelineEventSource, assignEventColorWords, eventsOverlap, kStudentEventTypes, kTimelineTileType
+  TimelineEvent, TimelineEventSource, eventColorWord, eventsOverlap, kTimelineTileType
 } from "../timeline-types";
 import { createStudentEventsDataSet, isStudentEventsDataSet, studentEventCase } from "./student-events";
 
@@ -169,12 +169,7 @@ export const TimelineContentModel = TileContentModel
   }))
   .views(self => ({
     get eventTypeColorWords(): Map<string, string> {
-      return assignEventColorWords(self.presentEventTypes);
-    },
-    // The student types go after the present ones, so a type already drawn keeps its color and an
-    // absent one shows the color it would get.
-    colorWordForType(type: string): string | undefined {
-      return assignEventColorWords([...self.presentEventTypes, ...kStudentEventTypes]).get(type);
+      return new Map(self.presentEventTypes.filter(Boolean).map(type => [type, eventColorWord(type)]));
     }
   }))
   .views(self => ({

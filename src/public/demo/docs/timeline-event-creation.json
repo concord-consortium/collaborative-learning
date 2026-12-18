@@ -63,7 +63,7 @@
               "hidden": false,
               "units": "",
               "formula": {},
-              "values": ["Avalanche", "Explosion", "Avalanche"],
+              "values": ["Earthquake", "Noise", "Earthquake"],
               "title": ""
             }
           ],
