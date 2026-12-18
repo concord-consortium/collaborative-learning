@@ -60,4 +60,59 @@ describe("DataCardToolComponent", () => {
       );
       expect(getByText("Data Card Collection 1")).toBeInTheDocument();
   });
+
+  describe("with data", () => {
+    const renderWithData = ({ readOnlyDataSet, hiddenAttribute }:
+        { readOnlyDataSet?: boolean, hiddenAttribute?: boolean } = {}) => {
+      const dataStores = specStores();
+      const dataContent = defaultDataCardContent();
+      const dataModel = TileModel.create({ content: dataContent, title: "Cards" });
+      const { dataSet } = dataContent;
+      dataSet.addAttributeWithID({ id: "a1", name: "Alpha" });
+      dataSet.addAttributeWithID({ id: "a2", name: "Beta", hidden: !!hiddenAttribute });
+      dataSet.addCanonicalCasesWithIDs([{ __id__: "c1", a1: "one", a2: "two" }, { __id__: "c2", a1: "uno", a2: "dos" }]);
+      dataContent.setCaseIndex(0);
+      if (readOnlyDataSet) dataSet.setReadOnly(true);
+      dataStores.ui.setSelectedTile(dataModel);
+      return render(
+        <ModalProvider>
+          <Provider stores={dataStores}>
+            <TileModelContext.Provider value={dataModel}>
+              <DataCardToolComponent {...defaultProps} model={dataModel} />
+            </TileModelContext.Provider>
+          </Provider>
+        </ModalProvider>
+      );
+    };
+
+    it("offers adding and deleting cards and fields when the dataset isn't read-only", () => {
+      const { container } = renderWithData();
+      expect(container.querySelector(".add-card")).toBeInTheDocument();
+      expect(container.querySelector(".remove-card")).toBeInTheDocument();
+      expect(container.querySelector(".add-field")).toBeInTheDocument();
+      expect(container.querySelector<HTMLElement>("textarea.value-input")?.style.display).toBe("block");
+    });
+
+    describe("when the dataset is read-only", () => {
+      it("doesn't offer adding or deleting cards or adding fields", () => {
+        const { container } = renderWithData({ readOnlyDataSet: true });
+        expect(container.querySelector(".add-card")).toBeNull();
+        expect(container.querySelector(".remove-card")).toBeNull();
+        expect(container.querySelector(".add-field")).toBeNull();
+      });
+
+      it("shows values as text rather than as editable inputs", () => {
+        const { container } = renderWithData({ readOnlyDataSet: true });
+        expect(container.querySelector(".value-text")).toHaveTextContent("one");
+        expect(container.querySelector<HTMLElement>("textarea.value-input")?.style.display).toBe("none");
+      });
+    });
+
+    it("doesn't show a hidden attribute's field", () => {
+      const { container } = renderWithData({ hiddenAttribute: true });
+      const fieldNames = Array.from(container.querySelectorAll(".name-text")).map(el => el.textContent);
+      expect(fieldNames).toEqual(["Alpha"]);
+      expect(container.querySelectorAll("textarea.value-input")).toHaveLength(1);
+    });
+  });
 });
