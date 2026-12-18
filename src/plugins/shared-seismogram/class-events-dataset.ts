@@ -1,4 +1,5 @@
 import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../../models/data/data-set";
+import { ClassEventRecord } from "../../models/stores/seismic/class-event-edits";
 import { ClassLabel, isLiveLabel } from "../../models/stores/seismic/class-labels";
 import { addEventNumberColumn } from "./event-number-column";
 
@@ -67,6 +68,35 @@ export function getRecordId(dataSet: IDataSet, caseId: string): string {
 }
 
 const toIso = (ms: number) => new Date(ms).toISOString();
+
+/**
+ * The record a row was made from, as an edit needs it: the model event, or the label at the version the
+ * row shows. Undefined for a row of a dataset without a source column, or one missing an id or a time.
+ */
+export function getClassEventRecord(dataSet: IDataSet, caseId: string): ClassEventRecord | undefined {
+  const str = (name: string) => {
+    const attrId = dataSet.attrFromName(name)?.id;
+    return attrId ? dataSet.getStrValue(caseId, attrId) : "";
+  };
+  const windowStart = Date.parse(str(kWindowStartAttrName));
+  const windowEnd = Date.parse(str(kWindowEndAttrName));
+  const eventType = str(kEventTypeAttrName);
+  if (isNaN(windowStart) || isNaN(windowEnd) || !eventType) return;
+  const recordId = getRecordId(dataSet, caseId);
+  const source = str(kSourceAttrName);
+  if (source === kModelSource) {
+    const modelId = str(kModelIdAttrName);
+    if (!modelId) return;
+    return { source: "model", modelId, eventId: recordId, eventType, windowStart, windowEnd };
+  }
+  if (source === kClassSource) {
+    const version = Number(str(kLabelVersionAttrName));
+    if (!str(kLabelVersionAttrName) || isNaN(version)) return;
+    return {
+      source: "class", labelId: recordId, version, eventType, windowStart, windowEnd, notes: str(kNotesAttrName)
+    };
+  }
+}
 
 /** Adds one row per model event; the case id and the record id are the event id. */
 export function addModelEventRows(dataSet: IDataSet, rows: ModelEventRow[]) {

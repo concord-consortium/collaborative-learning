@@ -1,12 +1,12 @@
 import { getSnapshot } from "mobx-state-tree";
-import { DataSet, IDataSet } from "../../models/data/data-set";
+import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../../models/data/data-set";
 import {
   SharedDataSet, SharedDataSetSnapshotType, getSharedDataSetSnapshotWithUpdatedIds, getUpdatedSharedDataSetIds
 } from "../../models/shared/shared-data-set";
 import { ClassLabel } from "../../models/stores/seismic/class-labels";
 import {
-  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kKindAttrName,
-  kLabelVersionAttrName, kModelEventIdAttrName, kModelIdAttrName, kNotesAttrName, kRecordIdAttrName,
+  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, getClassEventRecord, isClassEventsDataSet,
+  kKindAttrName, kLabelVersionAttrName, kModelEventIdAttrName, kModelIdAttrName, kNotesAttrName, kRecordIdAttrName,
   kSourceAttrName, ModelEventRow
 } from "./class-events-dataset";
 
@@ -146,5 +146,41 @@ describe("applyLabelsToDataSet", () => {
     expect(applyLabelsToDataSet(ds, [label("a", { windowEnd: 3000, version: 2 })])).toBe(true);
     expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "a"]);
     expect(cell(ds, "a", "windowEnd")).toBe(new Date(3000).toISOString());
+  });
+});
+
+describe("getClassEventRecord", () => {
+  it("reads a model row as the model event it was made from", () => {
+    const ds = createClassEventsDataSet();
+    addModelEventRows(ds, [modelRow("e1")]);
+    expect(getClassEventRecord(ds, "e1")).toEqual({
+      source: "model", modelId: "m1", eventId: "e1", eventType: "noise", windowStart: 0, windowEnd: 500
+    });
+  });
+
+  it("reads a label row as its label, version and notes included", () => {
+    const ds = createClassEventsDataSet();
+    applyLabelsToDataSet(ds, [label("a", { version: 4, notes: "truck" })]);
+    expect(getClassEventRecord(ds, "a")).toEqual({
+      source: "class", labelId: "a", version: 4, eventType: "earthquake", windowStart: 1000, windowEnd: 2000,
+      notes: "truck"
+    });
+  });
+
+  it("reads the label id from the record id column in a copy with new case ids", () => {
+    const copy = copyOf((() => {
+      const ds = createClassEventsDataSet();
+      applyLabelsToDataSet(ds, [label("a")]);
+      return ds;
+    })());
+    expect(getClassEventRecord(copy, copy.cases[0].__id__)).toEqual(expect.objectContaining({ labelId: "a" }));
+  });
+
+  it("returns undefined for a row with no source", () => {
+    const ds = DataSet.create();
+    ["windowStart", "windowEnd", "eventType"].forEach(name => addAttributeToDataSet(ds, { name }));
+    addCasesToDataSet(ds, [{ __id__: "x", windowStart: "2026-01-01T00:00:00Z", windowEnd: "2026-01-01T00:01:00Z",
+      eventType: "Earthquake" }]);
+    expect(getClassEventRecord(ds, "x")).toBeUndefined();
   });
 });

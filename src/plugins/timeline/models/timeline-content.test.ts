@@ -19,7 +19,9 @@ import { createDocumentModel } from "../../../models/document/document";
 import { ProblemDocument } from "../../../models/document/document-types";
 import { TreeManager } from "../../../models/history/tree-manager";
 import { registerTileContentInfo } from "../../../models/tiles/tile-content-info";
-import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
+import {
+  ensureClassDataset, LabelConflictError, subscribeToLabels
+} from "../../../models/stores/seismic/class-label-service";
 import { ClassLabel, IClassLabelContext } from "../../../models/stores/seismic/class-labels";
 import {
   addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kRecordIdAttrName,
@@ -34,8 +36,12 @@ jest.mock("../../../models/tiles/tile-environment", () => ({
 }));
 
 jest.mock("../../../models/stores/seismic/class-label-service", () => ({
+  LabelConflictError: jest.requireActual("../../../models/stores/seismic/class-label-service").LabelConflictError,
   ensureClassDataset: jest.fn(),
-  subscribeToLabels: jest.fn()
+  subscribeToLabels: jest.fn(),
+  addLabels: jest.fn(),
+  updateLabel: jest.fn(),
+  deleteLabel: jest.fn()
 }));
 
 jest.mock("../../../models/document/log-document-event", () => ({
@@ -1417,5 +1423,104 @@ describe("class label refresh", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("class labels"), expect.any(Error));
     expect(content.events.map(e => e.caseId)).toEqual(["quake-1", "added"]);
     warn.mockRestore();
+  });
+
+  describe("class event edits", () => {
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+
+    async function editableTimeline() {
+      const timeline = setupTimeline({ dataSet: makeRunDataSet() });
+      timeline.content.startClassLabelRefresh(kLabelContext);
+      await settle();
+      return timeline;
+    }
+
+    it("hands an edit the Timeline's dataset and station", async () => {
+      const { content } = await editableTimeline();
+      const edit = jest.fn(async () => undefined);
+      await content.runClassEventEdit(kLabelContext, edit);
+      expect(edit).toHaveBeenCalledWith({
+        ctx: kLabelContext, datasetId: "class-class-hash",
+        station: { network: "AK", station: "K204", location: "--", channel: "HNZ" }
+      });
+    });
+
+    it("runClassEventEdit reports saving, then saved", async () => {
+      const { content } = await editableTimeline();
+      const write = deferred<string | undefined>();
+      const run = content.runClassEventEdit(kLabelContext, () => write.promise);
+      expect(content.classEditStatus).toEqual({ state: "saving" });
+      write.resolve("L1");
+      await run;
+      expect(content.classEditStatus).toEqual({ state: "saved" });
+    });
+
+    it("runClassEventEdit reports a conflict", async () => {
+      const { content } = await editableTimeline();
+      await content.runClassEventEdit(kLabelContext, async () => { throw new LabelConflictError("changed", "7"); });
+      expect(content.classEditStatus).toEqual({ state: "conflict", reason: "changed", by: "7" });
+    });
+
+    it("runClassEventEdit ignores a second edit while saving", async () => {
+      const { content } = await editableTimeline();
+      const write = deferred<string | undefined>();
+      const run = content.runClassEventEdit(kLabelContext, () => write.promise);
+      const second = jest.fn(async () => undefined);
+      await content.runClassEventEdit(kLabelContext, second);
+      expect(second).not.toHaveBeenCalled();
+      write.resolve(undefined);
+      await run;
+    });
+
+    it("runClassEventEdit does nothing without a class events dataset", async () => {
+      const dataSet = DataSet.create();
+      ["windowStart", "windowEnd", "eventType"].forEach(name => addAttributeToDataSet(dataSet, { name }));
+      const { content } = setupTimeline({ dataSet });
+      const edit = jest.fn(async () => undefined);
+      expect(content.canEditClassEvents).toBe(false);
+      await content.runClassEventEdit(kLabelContext, edit);
+      expect(edit).not.toHaveBeenCalled();
+      expect(content.classEditStatus).toEqual({ state: "idle" });
+    });
+
+    it("the selection follows the record an edit returns", async () => {
+      const { content } = await editableTimeline();
+      expect(content.selectedEvent?.recordId).toBe("quake-1");
+      await content.runClassEventEdit(kLabelContext, async () => "L9");
+      onLabels!([
+        makeLabel({ id: "early", windowStart: at("00:10:00"), windowEnd: at("00:11:00") }),
+        makeLabel({ id: "L9", eventType: "Manmade", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })
+      ]);
+      expect(content.events.map(e => e.recordId)).toEqual(["early", "L9"]);
+      expect(content.selectedEvent?.recordId).toBe("L9");
+    });
+
+    it("edits are not on the undo stack", async () => {
+      const { content, manager } = await editableTimeline();
+      await content.runClassEventEdit(kLabelContext, async () => "L9");
+      onLabels!([makeLabel({ id: "L9", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })]);
+      await waitForRefreshEntries(manager, 1);
+      expect(manager.undoStore.canUndo).toBe(false);
+    });
+
+    it("reads the record behind a drawn event", async () => {
+      const { content } = await editableTimeline();
+      expect(content.classEventRecord(content.events[0])).toEqual(expect.objectContaining({
+        source: "model", modelId: "compact-v1", eventId: "quake-1"
+      }));
+    });
+
+    it("offers the dataset's event types and the standard ones", async () => {
+      const { content } = await editableTimeline();
+      onLabels!([
+        makeLabel({ id: "truck", eventType: "Truck", windowStart: at("05:00:00"), windowEnd: at("05:01:00") })
+      ]);
+      expect(content.classEventTypes).toEqual(["Earthquake", "Manmade", "Truck", "Unknown"]);
+    });
   });
 });

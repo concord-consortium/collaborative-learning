@@ -8,8 +8,8 @@ import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import {
-  applyLabelsToDataSet, createClassEventsDataSet, getRecordId, isClassEventsDataSet, kClassSource, kKindAttrName,
-  kModelEventIdAttrName, kModelSource, kSourceAttrName
+  applyLabelsToDataSet, createClassEventsDataSet, getClassEventRecord, getRecordId, isClassEventsDataSet, kClassSource,
+  kKindAttrName, kModelEventIdAttrName, kModelSource, kSourceAttrName
 } from "../../shared-seismogram/class-events-dataset";
 import { getTileModel } from "../../../models/document/shared-model-document-manager";
 import { asBackground } from "../../../models/history/without-undo";
@@ -18,9 +18,15 @@ import {
   stationKeyFor, TimeWindow
 } from "../../../models/stores/seismic/class-labels";
 import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
+import {
+  ClassEditStatus, ClassEventEditTarget, ClassEventRecord, editStatusForError
+} from "../../../models/stores/seismic/class-event-edits";
 import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
 
 export const kMinViewRangeSeconds = 2;
+
+/** Event types offered for class events whatever the dataset holds. */
+export const kStandardClassEventTypes = ["Earthquake", "Manmade", "Unknown"];
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
@@ -47,6 +53,11 @@ export const TimelineContentModel = TileContentModel
       startISO?: string, endISO?: string, savedStartISO?: string, savedEndISO?: string
     } | undefined,
     viewPreviewDepth: 0,
+    /** How the last edit of a class event went; see `runClassEventEdit`. */
+    classEditStatus: { state: "idle" } as ClassEditStatus,
+    /** The record the last edit says now stands for the edited event, selected once the refresh draws it. */
+    pendingSelectionRecordId: undefined as string | undefined,
+    isAddingClassEvent: false,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -187,6 +198,28 @@ export const TimelineContentModel = TileContentModel
       const dataSet = self.sharedDataSet?.dataSet;
       if (dataSet ? !isClassEventsDataSet(dataSet) : !getSharedModelManager(self)?.isReady) return undefined;
       return `${station.id} ${startTime.toMillis()} ${endTime.toMillis()}`;
+    },
+    /** Whether this Timeline's events are class events it can edit: it knows its class dataset and station. */
+    get canEditClassEvents(): boolean {
+      return isClassEventsDataSet(self.sharedDataSet?.dataSet) && !!self.classDatasetId
+        && !!self.sharedSeismogram?.station;
+    },
+    classEventRecord(event: TimelineEvent): ClassEventRecord | undefined {
+      const ds = self.sharedDataSet?.dataSet;
+      return ds ? getClassEventRecord(ds, event.caseId) : undefined;
+    },
+    /** Every event type in the dataset, drawn or not, and the standard ones, sorted. */
+    get classEventTypes(): string[] {
+      const eventTypes = new Set(kStandardClassEventTypes);
+      const ds = self.sharedDataSet?.dataSet;
+      const attrId = ds?.attrFromName("eventType")?.id;
+      if (ds && attrId) {
+        ds.cases.forEach(c => {
+          const type = ds.getStrValue(c.__id__, attrId);
+          if (type) eventTypes.add(type);
+        });
+      }
+      return [...eventTypes].sort();
     },
     get eventTypeColorWords(): Map<string, string> {
       const ds = self.sharedDataSet?.dataSet;
@@ -481,9 +514,42 @@ export const TimelineContentModel = TileContentModel
       const dataSet = self.sharedDataSet?.dataSet;
       if (!dataSet || !isClassEventsDataSet(dataSet)) return;
       const selectedRecordId = self.selectedEvent?.recordId;
-      if (!applyLabelsToDataSet(dataSet, labels) || !selectedRecordId) return;
-      const index = self.events.findIndex(event => event.recordId === selectedRecordId);
+      if (!applyLabelsToDataSet(dataSet, labels)) return;
+      const events = self.events;
+      const pendingId = self.pendingSelectionRecordId;
+      const pendingIndex = pendingId ? events.findIndex(event => event.recordId === pendingId) : -1;
+      if (pendingIndex >= 0) self.pendingSelectionRecordId = undefined;
+      const index = pendingIndex >= 0 ? pendingIndex : events.findIndex(event => event.recordId === selectedRecordId);
       if (index >= 0 && index !== self.selectedEventIndex) self.selectedEventIndex = index;
+    },
+    setClassEditStatus(status: ClassEditStatus, pendingSelectionRecordId?: string) {
+      self.classEditStatus = status;
+      self.pendingSelectionRecordId = pendingSelectionRecordId;
+    },
+    setAddingClassEvent(adding: boolean) {
+      self.isAddingClassEvent = adding;
+    }
+  }))
+  .actions(self => ({
+    /**
+     * Runs one edit of class events and reports it in `classEditStatus`: saving, then saved or why not.
+     * Only one edit runs at a time; another started meanwhile is dropped. The edit writes labels and
+     * nothing else: the change reaches the dataset through the refresh, which selects the record the
+     * edit resolves with once it draws it.
+     */
+    async runClassEventEdit(
+      ctx: IClassLabelContext, edit: (target: ClassEventEditTarget) => Promise<string | undefined>
+    ) {
+      const station = self.sharedSeismogram?.station;
+      const datasetId = self.classDatasetId;
+      if (!self.canEditClassEvents || !station || !datasetId || self.classEditStatus.state === "saving") return;
+      self.setClassEditStatus({ state: "saving" });
+      try {
+        const recordId = await edit({ ctx, datasetId, station: stationKeyFor(station) });
+        if (isAlive(self)) self.setClassEditStatus({ state: "saved" }, recordId);
+      } catch (err) {
+        if (isAlive(self)) self.setClassEditStatus(editStatusForError(err));
+      }
     }
   }))
   .actions(self => {
