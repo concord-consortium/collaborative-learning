@@ -1,7 +1,13 @@
 // Public Learn stream verifier, pinned from examples/quest/quest.ts at 88692e7281ca37d1ccbcb25c70014494d6540fae.
 // Transport validation only; teaching text is preserved verbatim.
-// Two changes from that copy: a later safety_update can raise the level, and the receipt accepts keys added after
-// its seven, so a server that adds one does not stop every reply. Each of the seven is still checked.
+// Differences from that copy:
+// - questReceipt requires its seven keys and accepts keys added after them (upstream requires exactly the seven).
+// - A later safety_update for the same turn can raise the level, never lower it (upstream has no safety_update),
+//   so the level returned is the turn's final level: the highest of its safety_status and any safety_update.
+// - presentationPacket: a reply from CLUE's native releases carries only the display part, which holds the packet
+//   (upstream requires conversation and display).
+// - Only the stream verifier is vendored: upstream's parseQuestResponse, execute and main are left out.
+// - CRLF is normalized with replace(/\r\n/g) rather than replaceAll, with the same behavior.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 function questReceipt(q: Row) {
