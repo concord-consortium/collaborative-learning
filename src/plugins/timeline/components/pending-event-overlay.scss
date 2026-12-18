@@ -84,24 +84,24 @@ $dash-width: 2px;
   // The overlay is a sibling of .timeline-plot; see time-marker-overlay.scss.
   touch-action: pan-y pinch-zoom;
   user-select: none;
-  width: 40px;
+  width: 32px;
 
   &.start {
-    left: -20px;
+    left: -16px;
   }
 
   &.end {
-    right: -20px;
+    right: -16px;
   }
 
   &::after {
     border: 2px solid map-get($default, base);
     content: "";
-    height: 32px;
+    height: 24px;
     left: 4px;
     position: absolute;
-    top: calc(50% - 16px);
-    width: 32px;
+    top: calc(50% - 12px);
+    width: 24px;
   }
 
   &:focus-visible {
