@@ -10,11 +10,25 @@ export const kTimelineTileType = "Timeline";
 // scrolling.
 export const kTimelineDefaultHeight = 460;
 
+export type TimelineEventSource = "model" | "student";
+
 export interface TimelineEvent {
   index: number;
   windowStart: DateTime;
   windowEnd: DateTime;
   eventType: string;
+  source: TimelineEventSource;
+}
+
+export const kUnknownEventType = "Unknown";
+/** The types a student can give an event they create. */
+export const kStudentEventTypes = ["Earthquake", "Manmade", kUnknownEventType];
+export const kDefaultColorWord = "default";
+
+export function eventsOverlap(
+  a: Pick<TimelineEvent, "windowStart" | "windowEnd">, b: Pick<TimelineEvent, "windowStart" | "windowEnd">
+) {
+  return a.windowStart < b.windowEnd && b.windowStart < a.windowEnd;
 }
 
 export const kEventColorWords = kEventStyles.map(s => s.colorWord);
@@ -23,4 +37,22 @@ const allColorWords = new Set(kEventColorWords);
 export function getEventColorClass(colorWord?: string): string {
   const word = colorWord && allColorWords.has(colorWord) ? colorWord : "default";
   return `${word}-event`;
+}
+
+/**
+ * Color words by first appearance, six at most. Unknown is always the default gray and does not
+ * use one up, so marking an event Unknown never shifts another type's color.
+ */
+export function assignEventColorWords(types: Iterable<string>): Map<string, string> {
+  const map = new Map<string, string>();
+  let next = 0;
+  for (const type of types) {
+    if (!type || map.has(type)) continue;
+    if (type === kUnknownEventType) {
+      map.set(type, kDefaultColorWord);
+    } else if (next < kEventColorWords.length) {
+      map.set(type, kEventColorWords[next++]);
+    }
+  }
+  return map;
 }
