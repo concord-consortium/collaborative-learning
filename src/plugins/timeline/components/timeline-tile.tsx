@@ -44,14 +44,17 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
     getContentControls(timelineContainerRef.current)[0]?.focus();
   });
 
-  // Placement mode outlives the toolbar that armed it: deselecting the tile takes the button away
-  // but leaves the flag set, so a later click on the plot would place a marker instead of zooming.
+  // Placement and event-creation modes outlive the toolbar that armed them: deselecting the tile
+  // takes the button away but leaves the flag set, so a later click on the plot would place a
+  // marker or start an event instead of zooming.
   // Only the editable pane decides this. Selection is by tile id, so every pane showing the
   // document agrees on it -- one owner keeps them from racing over a flag they all share.
   const isSelected = ui.isSelectedTile(model);
   useEffect(() => {
-    if (!readOnly && !isSelected && content.isPlacingMarker) content.stopPlacingMarker();
-  }, [content, content.isPlacingMarker, isSelected, readOnly]);
+    if (readOnly || isSelected) return;
+    if (content.isPlacingMarker) content.stopPlacingMarker();
+    if (content.isCreatingEvent) content.cancelEventCreation();
+  }, [content, content.isPlacingMarker, content.isCreatingEvent, isSelected, readOnly]);
 
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;

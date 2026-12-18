@@ -416,6 +416,17 @@ describe("TimelineComponent", () => {
       return { plot, title, dragHandle, fullTimeline };
     }
 
+    it("cancels event creation when the tile is deselected", () => {
+      const timeline = model.content as TimelineContentModelType;
+      renderInTile();
+      act(() => { timeline.startCreatingEvent(); });
+      expect(timeline.isCreatingEvent).toBe(true);
+
+      act(() => { stores.ui.setSelectedTileId("other-tile"); });
+
+      expect(timeline.isCreatingEvent).toBe(false);
+    });
+
     it("leaves a press on the drag handle to the handle's own selection", () => {
       const { dragHandle } = renderInTile();
       fireEvent.pointerDown(dragHandle, { shiftKey: true });

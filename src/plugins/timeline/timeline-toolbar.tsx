@@ -11,12 +11,14 @@ import { tileSelector } from "../../components/tiles/tile-dom";
 import { useTimelineContent } from "./hooks/use-timeline-content";
 import { formatTime } from "./components/describe-view";
 import { kMarkerStemTestId } from "./components/time-marker-overlay";
+import { kPendingEventTypeTestId } from "./components/pending-event-overlay";
 
 import ZoomInIcon from "./assets/toolbar/zoom-in-icon.svg";
 import ZoomOutIcon from "./assets/toolbar/zoom-out-icon.svg";
 import ZoomToFitIcon from "./assets/toolbar/zoom-to-fit-icon.svg";
 import PanLeftIcon from "./assets/toolbar/pan-left-icon.svg";
 import AddMarkerIcon from "./assets/toolbar/add-marker-icon.svg";
+import AddEventIcon from "./assets/toolbar/add-event-icon.svg";
 
 const ZoomInButton = observer(function ZoomInButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
@@ -149,6 +151,51 @@ const AddMarkerButton = observer(function AddMarkerButton({ name }: IToolbarButt
   );
 });
 
+const AddEventButton = observer(function AddEventButton({ name }: IToolbarButtonComponentProps) {
+  const content = useTimelineContent();
+  const { tile } = useTileModelContext();
+  const { announcerRef, announce } = useLiveAnnouncer();
+
+  // Starting an event is a pointer gesture, so from the keyboard open one at the middle of the view
+  // and hand focus to its type picker, as Add Time Marker does with its stem.
+  const startFromKeyboard = () => {
+    const time = content?.viewPctToTime(50);
+    if (!time) return;
+    content.startCreatingEvent();
+    content.beginPendingEvent(time);
+    announce(`Event started at ${formatTime(time)}. Choose its type, adjust its edges, then Save Event.`);
+    if (!tile?.id) return;
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(
+      `${tileSelector(tile.id)} [data-testid="${kPendingEventTypeTestId}-header"]`)?.focus());
+  };
+
+  const handleClick = (e: React.MouseEvent) => {
+    if (content?.isCreatingEvent) {
+      content.cancelEventCreation();
+      announce("Event creation cancelled.");
+    } else if (e.detail === 0) {
+      startFromKeyboard();
+    } else {
+      content?.startCreatingEvent();
+      announce("Click the graph where the event is, or press Escape to cancel.");
+    }
+  };
+
+  return (
+    <TileToolbarButton
+      name={name}
+      title="Add Event"
+      onClick={handleClick}
+      selected={content?.isCreatingEvent}
+      disabled={!content?.dataStartTime}
+      disabledMessage="No data loaded"
+      extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
+    >
+      <AddEventIcon/>
+    </TileToolbarButton>
+  );
+});
+
 registerTileToolbarButtons("timeline",
 [
   {
@@ -160,6 +207,7 @@ registerTileToolbarButtons("timeline",
   { name: "zoom-out", component: ZoomOutButton },
   { name: "view-all", component: ViewAllButton },
   { name: "add-marker", component: AddMarkerButton },
+  { name: "add-event", component: AddEventButton },
   { name: "pan-left", component: PanLeftButton },
   { name: "pan-right", component: PanRightButton }
 ]);
