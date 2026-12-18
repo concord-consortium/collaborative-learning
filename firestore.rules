@@ -868,6 +868,106 @@ service cloud.firestore {
           (request.auth.token.class_hash == classHash || teacherIsInClass(classHash)) &&
           isValidCommentTagRequest(classHash, unit, tagId);
       }
+
+      // Seismic datasets: a set of class-wide event labels that classes add to and models are
+      // trained on. Each class has a default dataset, `class-{classHash}`, which the first member
+      // of the class to need it creates. Teachers reach a default dataset through its
+      // `defaultForClass` and the class record, because the class record that lists a class's
+      // teachers exists only once a teacher has launched CLUE in the class.
+      // See docs/seismic/class-labels.md.
+      match /seismicDatasets/{datasetId} {
+        function isCallersDefaultDatasetId() {
+          return datasetId == 'class-' + request.auth.token.class_hash;
+        }
+
+        function canReadDataset(data) {
+          return request.auth.token.class_hash in data.classes ||
+            (data.defaultForClass != null && teacherIsInClass(data.defaultForClass));
+        }
+
+        function isValidDefaultDatasetCreate() {
+          let d = request.resource.data;
+          return d.keys().hasOnly(['name', 'ownerId', 'teachers', 'classes', 'defaultForClass', 'createdAt']) &&
+            d.name is string &&
+            d.ownerId == null &&
+            d.teachers == [] &&
+            d.classes == [request.auth.token.class_hash] &&
+            d.defaultForClass == request.auth.token.class_hash &&
+            d.createdAt == request.time;
+        }
+
+        // A class member may check for its default dataset before it exists.
+        allow read: if isAuthed() &&
+          ((resource == null && isCallersDefaultDatasetId()) ||
+           (resource != null && canReadDataset(resource.data)));
+        allow create: if isAuthed() && isCallersDefaultDatasetId() && isValidDefaultDatasetCreate();
+        allow update, delete: if false;
+
+        match /labels/{labelId} {
+          function canUseDataset() {
+            let dataset = get(/databases/$(database)/documents/authed/$(portal)/seismicDatasets/$(datasetId));
+            return isAuthed() && dataset != null && canReadDataset(dataset.data);
+          }
+
+          function isValidModelEvent(value) {
+            return value == null ||
+              (value is map && value.keys().hasOnly(['modelId', 'eventId']) &&
+               value.modelId is string && value.eventId is string);
+          }
+
+          function isValidLabelCreate() {
+            let d = request.resource.data;
+            let fields = ['network', 'station', 'location', 'channel', 'windowStart', 'windowEnd',
+                          'eventType', 'kind', 'notes', 'labeledBy', 'classHash', 'createdAt', 'editedBy',
+                          'editedAt', 'deletedBy', 'deletedAt', 'version', 'modelEvent'];
+            return hasUserId() &&
+              d.keys().hasOnly(fields) && d.keys().hasAll(fields) &&
+              d.network is string && d.station is string && d.location is string && d.channel is string &&
+              d.windowStart is number && d.windowEnd is number &&
+              d.eventType is string &&
+              d.kind in ['is', 'isNot'] &&
+              d.notes is string &&
+              d.labeledBy == string(request.auth.token.platform_user_id) &&
+              d.classHash == request.auth.token.class_hash &&
+              d.createdAt == request.time &&
+              d.editedBy == null && d.editedAt == null &&
+              d.deletedBy == null && d.deletedAt == null &&
+              d.version == 1 &&
+              isValidModelEvent(d.modelEvent);
+          }
+
+          // Every change bumps `version` by exactly one, so a client writing from a stale copy
+          // fails. A change is either a delete, which sets only `deletedBy` and `deletedAt`, or
+          // an edit of the label's window, event type or notes. A deleted label can't be changed,
+          // which also means it can't be restored.
+          function isValidLabelUpdate() {
+            let before = resource.data;
+            let after = request.resource.data;
+            let changed = after.diff(before).affectedKeys();
+            let caller = string(request.auth.token.platform_user_id);
+            let isDelete = changed.hasOnly(['version', 'deletedBy', 'deletedAt']) &&
+              after.deletedBy == caller && after.deletedAt == request.time;
+            let isEdit = changed.hasOnly(['version', 'editedBy', 'editedAt', 'windowStart', 'windowEnd',
+                                          'eventType', 'notes']) &&
+              after.editedBy == caller && after.editedAt == request.time &&
+              after.deletedBy == null && after.deletedAt == null &&
+              after.windowStart is number && after.windowEnd is number &&
+              after.eventType is string && after.notes is string;
+            return hasUserId() &&
+              before.deletedBy == null &&
+              after.version == before.version + 1 &&
+              !changed.hasAny(['labeledBy', 'classHash', 'createdAt', 'network', 'station', 'location',
+                               'channel', 'kind', 'modelEvent']) &&
+              (isDelete || isEdit);
+          }
+
+          allow read: if canUseDataset();
+          allow create: if canUseDataset() && isValidLabelCreate();
+          allow update: if canUseDataset() && isValidLabelUpdate();
+          // Labels are never removed; a delete is an update that sets `deletedBy`.
+          allow delete: if false;
+        }
+      }
     }
 
     // The researcher dashboard's per-learner activity documents. The CLUE app writes the launched
