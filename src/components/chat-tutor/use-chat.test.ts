@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { ChatDelivery } from "../../../shared/chat-delivery";
+import { ChatDelivery, kLearnNetworkBudgetMs } from "../../../shared/chat-delivery";
 import { ChatStatus, ChatTransport, ChatTurn } from "./transport";
 import { ChatLogContext, kReplyDeadlineMs, useChat } from "./use-chat";
 import { Logger } from "../../lib/logger";
@@ -73,6 +73,16 @@ describe("useChat reply deadline", () => {
     advance(1);
     expect(result.current.pending).toBe(false);
     expect(result.current.timedOut).toBe(true);
+  });
+
+  it("does not call a reply late while the server can still be working on it", () => {
+    const t = stubTransport();
+    const { result } = renderChat(t.transport);
+
+    t.turns([userTurn("m1")]);
+    t.status("generating");
+    advance(kLearnNetworkBudgetMs);
+    expect(result.current.timedOut).toBe(false);
   });
 
   // The case a `waiting`-only dependency list gets wrong: the student would inherit the first

@@ -148,12 +148,9 @@ $chat-bubble-max-width: 85%;
       font-style: italic;
     }
 
-    // Persona greeting pinned at the top of the column (sticky so it stays in view as messages scroll).
-    // Visually distinct from real chat bubbles because it is not a conversation turn (never sent to
-    // the AI). Its solid background keeps scrolling messages from showing through.
+    // Persona greeting at the top of the column, which scrolls away with the conversation. Visually
+    // distinct from real chat bubbles because it is not a conversation turn (never sent to the AI).
     .chat-intro {
-      position: sticky;
-      top: 0;
       flex: 0 0 auto;
       padding: 8px 12px;
       border-radius: 8px;
@@ -203,6 +200,26 @@ $chat-bubble-max-width: 85%;
 
     &.pending { opacity: 0.6; }
     &.typing { padding: 10px 14px; }
+
+    &.formatted {
+      white-space: normal;
+
+      p, li, td, th { white-space: pre-line; }
+
+      p, ul, ol, pre, .reply-table, blockquote { margin: 0 0 0.6em; }
+      pre, code, .reply-fallback { white-space: pre-wrap; }
+      blockquote { padding-left: 0.6em; border-left: 3px solid $charcoal; }
+      .reply-table {
+        overflow-x: auto;
+        &:focus-visible { outline: 2px solid $focus-ring-color; outline-offset: 1px; }
+      }
+      table { border-collapse: collapse; }
+      th, td { padding: 2px 8px; border: 1px solid $charcoal; text-align: left; }
+      .align-center { text-align: center; }
+      .align-right { text-align: right; }
+      ul, ol { padding-left: 1.4em; }
+      > :last-child { margin-bottom: 0; }
+    }
   }
 
   .chat-highlights {

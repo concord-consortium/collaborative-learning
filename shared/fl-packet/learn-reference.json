@@ -1,0 +1,116 @@
+{
+  "version": "clue-dataflow-reference-2",
+  "provenance": "Concord dataflow nodes/{demo-output-node,live-output-node,logic-node,timer-node}.ts; model/utilities/node.ts; nodes/utilities/servo.ts",
+  "audience": "Tutor product reference, not evidence that the learner was taught these facts.",
+  "context_fields": {
+    "node_palette": "Names currently available for adding nodes. A saved node may exist even when absent from this menu.",
+    "outputConfig": "Application/unit configuration; these JSON field names are not controls the learner can inspect in the canvas.",
+    "allowedOutputTypes": "Restricts Live Device output choices; it is not the Demo Device choice list.",
+    "workspace": "Current named objects and edges. Existence and wiring do not prove that the learner tested them."
+  },
+  "tools": [
+    {
+      "stored_type": "Demo Output",
+      "visible_name": "Demo Device",
+      "location": "Dataflow palette, then its device dropdown",
+      "kind": "simulation",
+      "requires_hardware": false,
+      "choices": [
+        {
+          "id": "Light Bulb",
+          "label": "Light Bulb"
+        },
+        {
+          "id": "Grabber",
+          "label": "Gripper"
+        },
+        {
+          "id": "Advanced Grabber",
+          "label": "Advanced Gripper"
+        },
+        {
+          "id": "Fan",
+          "label": "Fan"
+        },
+        {
+          "id": "Humidifier",
+          "label": "Humidifier"
+        },
+        {
+          "id": "Servo",
+          "label": "Servo"
+        }
+      ],
+      "binary_choices": [
+        "Light Bulb",
+        "Fan",
+        "Humidifier"
+      ],
+      "binary_behavior": "Zero is off; nonzero input is on. Stored binary output is 0 or 1.",
+      "gripper_behavior": "Grabber and Advanced Grabber clamp the input to 0..1 and display percent closed.",
+      "servo": {
+        "configuration": "servoInputMode is supplied by unit configuration, not a student-controlled node setting.",
+        "stored_output": {
+          "quantity": "angle",
+          "unit": "degrees",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "proportion_mode": {
+          "input_quantity": "dimensionless proportion",
+          "input_minimum": 0,
+          "input_maximum": 1,
+          "angle_rule": "angle = min(max(input * 180, 0), 180)",
+          "display_rule": "round(angle / 180 * 100) followed by % rotation"
+        },
+        "degrees_mode": {
+          "input_quantity": "angle in degrees",
+          "angle_rule": "angle = min(max(input, 0), 180)",
+          "display_rule": "round(angle) followed by the degree symbol"
+        }
+      },
+      "servo_setting": "Input mode comes from unit configuration; it is not a mode control in the node."
+    },
+    {
+      "stored_type": "Live Output",
+      "visible_name": "Live Device",
+      "location": "Dataflow palette, then its output-type and source/hub controls",
+      "choices": "Use the current capability_context outputConfig.allowedOutputTypes for the restricted list, when supplied.",
+      "default_choices": [
+        "Gripper 2.0",
+        "Grabber",
+        "Humidifier",
+        "Fan",
+        "Heat Lamp",
+        "Servo"
+      ],
+      "saved_selection": "A retained saved selection is not evidence it is currently offered for new selection.",
+      "physical_evidence": "A program value alone is not proof that connected physical hardware moved."
+    },
+    {
+      "stored_type": "Logic",
+      "visible_name": "Compare",
+      "location": "Dataflow palette when listed",
+      "inputs": [
+        "Number1",
+        "Number2"
+      ],
+      "operation_control": "comparison dropdown",
+      "behavior": "Compare the two inputs with the selected comparison. The numeric output is 1 when true and 0 when false; missing input values propagate NaN.",
+      "current_operation": "Read the saved logicOperator; do not infer a cutoff or intended decision rule."
+    },
+    {
+      "stored_type": "Timer",
+      "visible_name": "Timer",
+      "location": "Standalone Dataflow node when listed in the current palette",
+      "controls": [
+        "time on",
+        "time off",
+        "units"
+      ],
+      "behavior": "Alternates on and off for the configured durations; the output is numeric 1/on or 0/off.",
+      "saved_values": "Read timeOn, timeOnUnits, timeOff and timeOffUnits from the saved node. Missing values are unknown; do not substitute constructor defaults.",
+      "placement": "Not an option inside Demo Device. A saved Timer can be discussed even if new Timer placement is unavailable."
+    }
+  ]
+}

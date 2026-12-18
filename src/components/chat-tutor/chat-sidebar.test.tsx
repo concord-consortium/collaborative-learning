@@ -7,6 +7,10 @@ import { IUnitSummary } from "../../../shared/unit-summary-types";
 import { ChatTutorSidebar } from "./chat-sidebar";
 import { ChatStatus, ChatTransport, ChatTurn } from "./transport";
 import { FirestoreTransport } from "./firestore-transport";
+import { hashString } from "../../../shared/hash-string";
+import { registerTileTypes } from "../../register-tile-types";
+import threeNodeDocument from "../../plugins/dataflow/test-docs/dataflow-1-three-node.json";
+import { DataflowContentModelType } from "../../plugins/dataflow/model/dataflow-content";
 import "../../models/tiles/text/text-registration";
 
 // The sidebar builds its transport (FirestoreTransport) inside a useMemo, so the only way to hand it
@@ -25,9 +29,18 @@ const fakeTurn: ChatTurn = {
   ],
 };
 
+// Replaced by a test that needs other turns or a conversation document; reset after each test.
+let mockTurns = [fakeTurn];
+let mockDocumentId: string | undefined;
+afterEach(() => {
+  mockTurns = [fakeTurn];
+  mockDocumentId = undefined;
+});
+
 class FakeTransport implements ChatTransport {
+  readonly documentId = mockDocumentId;
   subscribe(onTurns: (turns: ChatTurn[]) => void, onStatus: (status: ChatStatus) => void): () => void {
-    onTurns([fakeTurn]);
+    onTurns(mockTurns);
     onStatus("idle");
     return () => undefined;
   }
@@ -315,6 +328,52 @@ describe("ChatTutorSidebar as a highlight source", () => {
     renderSidebar(makeContent());
     expect(screen.queryByTestId("chat-highlights")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /the first block/ })).not.toBeInTheDocument();
+  });
+
+  describe("a highlight bound to a document", () => {
+    beforeAll(() => registerTileTypes(["Dataflow"]));
+    const bound = { tileId: "2cLNVyjzmhF5Mij-", objectId: "5haJQFkoaTjRcZTl", label: "the sensor block",
+      documentId: hashString("legacy-conversation"), basisRevision: "r1" };
+    const renderBound = (documentId: string) => {
+      mockTurns = [{ id: "turn-2", sender: "assistant", text: "Look here.", highlights: [bound] }];
+      mockDocumentId = documentId;
+      const content = DocumentContentModel.create(threeNodeDocument as any);
+      renderSidebar(content);
+      return content;
+    };
+
+    it("shows its button when the transport's conversation is the one it is bound to", () => {
+      renderBound("legacy-conversation");
+      expect(screen.getByRole("button", { name: /the sensor block/ })).toBeInTheDocument();
+    });
+
+    it("hides its button for another conversation document", () => {
+      renderBound("owned-conversation");
+      expect(screen.queryByRole("button", { name: /the sensor block/ })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("chat-highlights")).not.toBeInTheDocument();
+    });
+
+    it("hides its button and releases its pin once its node is deleted", () => {
+      const content = renderBound("legacy-conversation");
+      fireEvent.click(screen.getByRole("button", { name: /the sensor block/ }));
+      expect(content.pinnedHighlightRef).toBeDefined();
+      act(() => {
+        (content.getTile(bound.tileId)!.content as DataflowContentModelType).program.removeNode(bound.objectId);
+      });
+      expect(screen.queryByRole("button", { name: /the sensor block/ })).not.toBeInTheDocument();
+      expect(screen.queryByTestId("chat-highlights")).not.toBeInTheDocument();
+      expect(screen.getByText("Look here.")).toBeInTheDocument();
+      expect(content.pinnedHighlightRef).toBeUndefined();
+    });
+
+    it("hides an unpinned button once its node is deleted", () => {
+      const content = renderBound("legacy-conversation");
+      act(() => {
+        (content.getTile(bound.tileId)!.content as DataflowContentModelType).program.removeNode(bound.objectId);
+      });
+      expect(screen.queryByRole("button", { name: /the sensor block/ })).not.toBeInTheDocument();
+      expect(screen.getByText("Look here.")).toBeInTheDocument();
+    });
   });
 
   // FirestoreTransport is mocked, so the only way to see what conversation id the sidebar built is

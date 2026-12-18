@@ -34,7 +34,7 @@ Follow the recorded order:
 - **`after`:** don't deploy yet. Deploy it once Release Production has succeeded and
   `deployed-version.ts` shows production serving the tag.
 
-## Migration scripts [approve]
+## Migration scripts
 
 Run each migration script in the release (`scripts/migrations/`, listed under `migrations` in the
 deploy report) at its recorded timing. For a script, the timing says when to run it relative to
@@ -46,13 +46,72 @@ Release Production:
   release right after.
 - **`after`:** run it once Release Production has succeeded and `deployed-version.ts` shows
   production serving the tag, from the tag's checkout.
+- **`none`:** the PR changed the script without needing it run, for example only what it
+  reports. Nothing to run for it, unless another PR in the release gives the script a timing.
+
+The service-account keys are git-ignored, so they're only in the developer's main checkout. Run
+from there when `git diff <ref> -- scripts/` is empty, `<ref>` being the commit the timing names
+(the tag, or `origin/master` for `before`); don't copy a key into a worktree.
 
 Every script runs against staging first, then production, and on each a dry run comes first, then,
-once its report looks right, the run that writes. The developer runs them. For each one, give them
-the commands from the script's header. Scripts read `scripts/serviceAccountKey.json`, so to target
-staging the developer swaps in `scripts/serviceAccountKey.staging.json` for those runs ("Local
-Setup" in `scripts/README.md`). Record what each run changed or skipped in the release record. A
-script that skips documents still being edited needs a second run later; add it to the follow-ups.
+once its report looks right, the run that writes. The developer runs them, or asks Claude to. Each
+write run, and each run with the production key (dry runs and read-only helpers included), needs
+an approval that names it and its project; one approval can name a set of batches with the same
+flags. For each one, give the commands from the script's header. Record what each run changed or
+skipped in the release record.
+
+Run with the flags the plan recorded: the PR's callout, its review, and the migrations check in the
+release record. A script's default can check less than the plan asked for, so compare them. Using
+different flags is the developer's decision, so ask before the first run.
+
+**The key.** Target each project as "Local Setup" in `scripts/README.md` describes: a named copy of
+each project's key, copied over `serviceAccountKey.json` with its `project_id` checked in the same
+command, and the usual key put back in a `trap`. Before the first swap, list the
+`serviceAccountKey*.json` files and print each one's `project_id` (SKILL.md, "Never"), and make
+the named copies if they're missing. Check `project_id` against the project the approval named.
+While a run with another project's key is going, in the background too, run nothing else from that
+checkout: an approved staging write would hit production.
+
+**Roots:** a script that takes `--root` runs once per root. List the roots under both `authed/`
+and `demo/` (`firestore.collection("authed").listDocuments()`, and the same for `demo`); a project
+can hold other portals' roots besides its own. In 7.9.0 production's demo spaces had 51 of the 262
+documents its dry runs found to repair.
+
+**Size the run first.** Count the documents a run will check, per root. Don't time a `--limit` run
+to estimate the whole: the script takes documents in id order, oldest first, and in 7.9.0 the
+first 25 had no history at all. What a run costs depends on the history it reads (about 70,000
+entries a minute in 7.9.0). Production's portal root took about 1.5 h for 4,657 documents, and one
+demo document had a history of over 400,000 entries. For a split run, the first shuffled batch's
+time is a fair guide to the rest.
+
+**Long runs:** a script that takes `--doc` (repeatable) checks only those documents. Check whether
+it filters them further: `fix-out-of-order-history.ts` doesn't, skipping its tile-type filter for
+them. To split a long dry run, list the root's document ids once, the same ones the planned run
+would check (every id for `--any-tile-type`; for the default, only those whose `tools` include
+`Dataflow`), shuffle them so each batch mixes old and new, and write them to batch files in
+`scripts/output/`. Run each batch with
+`$(sed 's/^/--doc /' <batch file>)`; zsh splits the command substitution into arguments, and a
+batch of over 1,000 ids fits on the command line. Run them in the background, one at a time,
+swapping the key in for each run and back after it exits.
+
+**Write runs:** for every root, pass only the documents its dry run found to repair, plus those it
+skipped as recently edited. That's a fraction of what the dry run read: in 7.9.0, 211 of the
+portal root's 4,657. Afterward, dry run the repaired documents again by `--doc` to confirm nothing
+is left to repair. A script given no `--doc` checks the whole root, so a root whose dry run found
+nothing to repair and nothing skipped as recently edited gets no write run and no confirming dry
+run; say so in the record. Before a run from a batch
+file, check that the file has ids.
+
+**Skips:** a document skipped because it changed recently (still being edited) needs a second run
+later; add it to the follow-ups. A document the script refuses for its own reasons stays as it is;
+count it, with its reason, in the record; the S3 summary lists it.
+
+**Record the runs** that wrote, as "Recording a run" in `scripts/migrations/README.md` describes:
+upload the migration's logs to its S3 folder with `scripts/upload-migration-logs.ts`
+**[approve]**, the summary, the write runs' reports, and the sizing and confirming dry runs with
+their batch lists and logs, and add a row to `scripts/migrations/runs.md` for each project, in the
+release record's PR. Show the dry listing the script prints as the preview. The release record
+names the S3 folder rather than repeating its document lists.
 
 ## Release Production [approve]
 
@@ -90,7 +149,9 @@ Check the release list shows it as Latest, with no Pre-release badge.
   `GET /rest/api/3/project/CLUE/versions` to find the id, then
   `PUT /rest/api/3/version/<id>` with `{"released": true, "releaseDate": "YYYY-MM-DD"}`.
   `/version/<id>/unresolvedIssueCount` shows what's still open; read it after closing the release
-  story, which otherwise counts as open. Unlike the Jira UI, the API doesn't make you move
+  story, which otherwise counts as open. It can lag the transition by a minute or so. If it's off
+  by the story you just closed,
+  check with a JQL search (`fixVersion = "<X.Y.Z>" AND resolution is EMPTY`) and read it again. Unlike the Jira UI, the API doesn't make you move
   unresolved issues. Leave a story whose code shipped on this version. An open story nobody
   triaged may be a clone of one in the release, since cloning keeps the fix version: look at its
   comments and creation time, and ask the developer where it goes.
@@ -126,7 +187,12 @@ Check each of these before calling the release finished, and report any that are
 - [ ] Production and staging serve the tag (`deployed-version.ts`)
 - [ ] GitHub release promoted: Latest, not a pre-release
 - [ ] Production Firebase has what the deploy-timing decisions called for, `after` parts included
-- [ ] Each migration script in the release has been run against production at its timing
+- [ ] Each migration script in the release with a timing other than `none` has been run against
+  production at its timing, and the usual service-account key is back in
+  `scripts/serviceAccountKey.json`
+- [ ] Each of those scripts' runs that wrote has its logs in S3 and a row in
+  `scripts/migrations/runs.md`; a script that wrote nothing is said so in the release record
+- [ ] Worktrees made for `before` deploys removed
 - [ ] Release story Done; Jira version (and the previous one) released
 - [ ] #clue: "now live" reply in the pre-announcement's thread
 - [ ] #releases: announcement with the GitHub release link and notes

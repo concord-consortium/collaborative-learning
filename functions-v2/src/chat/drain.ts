@@ -13,8 +13,8 @@ import {
 
 import {TurnResult, TutorProvider} from "./provider";
 import {createTurnPersistence} from "./turn-persistence";
-import {prepareRecovery, recordDeliveryFailure, recordPendingDelivery} from "./delivery-recovery";
-import {RecordedDeliveryError} from "./fl-delivery-error";
+import {pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession} from "./delivery-recovery";
+import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
 class ChatOwnershipError extends Error {}
@@ -24,10 +24,9 @@ function requiresChatOwner(parentRef: DocumentReference, parent: DocumentData): 
 }
 
 // reclaim a lock whose owner crashed mid-drain, so a conversation can't wedge forever.
-// INVARIANT: STALE_LOCK_MS must exceed the function's configured timeout (default 60s, no
-// timeoutSeconds set), or a still-running slow drain could be reclaimed by a racing trigger →
-// two concurrent drains. If timeoutSeconds is ever raised, raise this above it.
-const STALE_LOCK_MS = 5 * 60 * 1000;
+// INVARIANT: STALE_LOCK_MS must exceed the trigger's configured timeoutSeconds, or a still-running
+// slow drain could be reclaimed by a racing trigger → two concurrent drains. A test asserts it.
+export const STALE_LOCK_MS = 5 * 60 * 1000;
 // One drain query page. NOTE: function-written assistant docs (kind filtered out in JS) carry a
 // later serverTimestamp() than still-queued older messages, so during a deep backlog they
 // accumulate ahead of the cursor and can fill the whole limit(DRAIN_BATCH) window — an empty
@@ -47,6 +46,9 @@ export interface DrainContext {
   // which tutor backend answers a turn; the drain itself is vendor-agnostic
   provider: TutorProvider;
   recoveryRef?: DocumentReference;
+  // Set by the trigger, whose network budget covers one turn: a later queued message is handed to a
+  // fresh invocation instead of starting with what is left of this one's.
+  handOffLaterTurns?: boolean;
 }
 
 // kChatOwnerFields (shared/chat-ownership.ts) feeds both pickOwnerFields and this guard, so a field
@@ -106,6 +108,7 @@ export function buildAssistantDoc(
     ...ownerFields,
   };
   if (result.highlights?.length) doc.highlights = result.highlights;
+  if (result.safetyLevel) doc.safetyLevel = result.safetyLevel;
   return doc;
 }
 
@@ -135,8 +138,7 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
   if (requiresChatOwner(parentRef, parent) && !sameChatOwner(parent, data)) {
     throw new ChatOwnershipError("CHAT_OWNER_MISMATCH");
   }
-  const persistence = createTurnPersistence(doc.ref, data,
-    (snapshot) => recordPendingDelivery(parentRef, doc, snapshot));
+  const persistence = createTurnPersistence(doc.ref, data, pendingDeliveryReceipt(parentRef, doc));
   const turnResult = await provider.processTurn(parent, data, persistence);
   const {parentUpdate} = turnResult;
   assertProviderOwnsFields(parentUpdate);
@@ -193,6 +195,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     if (cursorSnap.exists) lastSnap = cursorSnap as MsgSnap;
   }
 
+  let reopenedFor: string | undefined;
+  let answered = 0;
   for (let i = 0; i < MAX_DRAIN_TURNS; i++) {
     const batch = await afterCursorQuery(lastSnap).get();
     const pending = batch.docs.filter(isPending);
@@ -228,6 +232,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     }
 
     const next = pending[0];
+    // A message whose session was just reopened is finished in this invocation, as a saved request is.
+    if (ctx.handOffLaterTurns && answered > 0 && next.id !== reopenedFor && await handOff(parentRef, next)) return;
     try {
       const {assistant, parentUpdate, pendingRequestRef, sessionClosed} = await processUnit(ctx, next);
 
@@ -252,6 +258,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
         ...(sessionClosed ? {status: "idle", lockedAt: FieldValue.delete()} : {}),
       }, {merge: true});
       await writeBatch.commit();
+      answered++;
       if (sessionClosed) return;
     } catch (error) {
       if (error instanceof ChatOwnershipError) {
@@ -275,16 +282,26 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
         lastSnap = next;
         continue;
       }
+      // Once for each message: a second close in a row is recorded below as retryable, and each Retry
+      // can reopen once more.
+      if (error instanceof FlSessionClosedError && reopenedFor !== next.id) {
+        reopenedFor = next.id;
+        if (!await reopenClosedSession(parentRef, next, error.turnKey)) return;
+        continue; // the same message, now the first of a new session
+      }
       const parent = (await parentRef.get()).data();
       // A lost Firestore acknowledgement is not a failed turn if the atomic delivery batch landed.
       // A cursor already past this message means another invocation has taken over the drain.
       if (parent?.lastProcessedMessageId === next.id) {
         if (parent.delivery?.state === "closed") return;
+        answered++;
         continue;
       }
       if (cursorIsPast(parent, next)) return;
       if ((parent?.provider ?? next.get("provider")) === "foreverlearning") {
-        await recordDeliveryFailure(parentRef, next, error);
+        const recorded = error instanceof FlSessionClosedError ?
+          new FlDeliveryError("retryable", "FL_LEARN_SESSION_CLOSED", 403) : error;
+        await recordDeliveryFailure(parentRef, next, recorded);
         throw new RecordedDeliveryError(error);
       }
       throw error;
@@ -296,6 +313,20 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
   // continues in order. Self-healing assumes no recorded delivery; under ForeverLearning a recorded
   // delivery keeps the drain stopped until a recovery control.
   throw new Error("chat drain exceeded MAX_DRAIN_TURNS");
+}
+
+// Hands the next message to its own trigger (see "Durable FL requests" in docs/fl-integration.md).
+// False for a saved message or one another owner's lock would refuse: the caller drains those here.
+async function handOff(parentRef: ParentRef, next: MsgSnap): Promise<boolean> {
+  return getFirestore().runTransaction(async (tx) => {
+    const parent = (await tx.get(parentRef)).data() ?? {};
+    if (requiresChatOwner(parentRef, parent) && !sameChatOwner(parent, next.data())) return false;
+    const reserved = await tx.get(createTurnPersistence(next.ref, next.data()).ref);
+    if (reserved.exists) return false;
+    tx.update(next.ref, {drainHandedOffAt: FieldValue.serverTimestamp()});
+    tx.set(parentRef, {status: "idle", lockedAt: FieldValue.delete()}, {merge: true});
+    return true;
+  });
 }
 
 // acquire the per-conversation lock: compare-and-set idle→generating in a transaction,

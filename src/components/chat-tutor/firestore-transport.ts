@@ -91,9 +91,13 @@ export class FirestoreTransport implements ChatTransport {
 
   constructor(private readonly opts: FirestoreTransportOptions) {}
 
+  /** The parent document messages are written under: the owned id, or the pre-ownership id it resolved to. */
+  get documentId() {
+    return this.resolvedConversationId ?? this.opts.conversationId;
+  }
+
   private parentRef() {
-    return this.opts.firestore.collection(kChatTutorCollection).doc(
-      this.resolvedConversationId ?? this.opts.conversationId);
+    return this.opts.firestore.collection(kChatTutorCollection).doc(this.documentId);
   }
 
   private applyParent(data: Record<string, unknown> | undefined) {

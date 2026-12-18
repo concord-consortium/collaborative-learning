@@ -1,6 +1,13 @@
 import { turnFromDoc } from "./turn-from-doc";
 
 describe("turnFromDoc", () => {
+  it("retains Learn target binding on reload and refuses an incomplete binding", () => {
+    const highlight = { tileId: "t1", objectId: "n1", label: "Number", documentId: "doc", basisRevision: "r1" };
+    const doc = { kind: "assistant", userText: "Here it is.", highlights: [highlight] };
+    expect(turnFromDoc("learn", doc, false)?.highlights).toEqual([highlight]);
+    const unbound = { ...doc, highlights: [{ ...highlight, basisRevision: undefined }] };
+    expect(turnFromDoc("learn", unbound, false)?.highlights).toBeUndefined();
+  });
   it("maps a user message", () => {
     expect(turnFromDoc("d1", { kind: "user", text: "hello" }, true))
       .toEqual({ id: "d1", sender: "user", text: "hello", pending: true });
@@ -38,6 +45,13 @@ describe("turnFromDoc", () => {
       ]
     }, false);
     expect(turn?.highlights).toEqual([{ tileId: "t1", objectId: "n1", label: "ok" }]);
+  });
+
+  it("reads the safety level, and leaves it off when absent or not a known level", () => {
+    const doc = { kind: "assistant", userText: "Here it is." };
+    expect(turnFromDoc("d7", { ...doc, safetyLevel: "critical" }, false)?.safetyLevel).toBe("critical");
+    expect(turnFromDoc("d8", doc, false)).toEqual({ id: "d8", sender: "assistant", text: "Here it is." });
+    expect(turnFromDoc("d9", { ...doc, safetyLevel: "fine" }, false)?.safetyLevel).toBeUndefined();
   });
 
   it("returns undefined for a silent assistant reply", () => {

@@ -35,7 +35,8 @@
 // Options:
 //   --root <path>         Firestore root that holds the `documents` collection, e.g. authed/learn_concord_org,
 //                         demo/<name> or qa/<uid>. Required.
-//   --doc <id>            Check only this document (repeatable).
+//   --doc <id>            Check only this document (repeatable), whatever its tile types:
+//                         --tile-type doesn't apply to these.
 //   --tile-type <type>    Check only documents whose `tools` include this tile type. Default: Dataflow.
 //                         `tools` lists the tile types in the current content, so this misses a
 //                         document whose DataFlow tile was deleted after the entries were stored.
@@ -43,10 +44,13 @@
 //                         history; try it on a subset first, with --limit or --doc.
 //   --limit <n>           Stop after checking this many documents.
 //   --min-idle-minutes <n> Skip a document whose newest entry is younger than this. Default: 60.
-//   --apply               Write the changes. Without it, the script only reports them.
+//   --apply               Write the changes. Without it, the script only reports them. Refused
+//                         unless the commit is pushed and scripts/ has no uncommitted changes.
 //
-// It writes a JSON report to scripts/output/. It needs scripts/serviceAccountKey.json (see
-// scripts/README.md), and authenticates as a service account, so the Firestore rules don't apply.
+// It writes a JSON report to scripts/output/, with the project, the commit it ran from and the
+// run's times; record each run that writes as scripts/migrations/README.md describes. It needs
+// scripts/serviceAccountKey.json (see scripts/README.md), and authenticates as a service account,
+// so the Firestore rules don't apply.
 // Run it against staging first, by swapping in the staging key as "Local Setup" in
 // scripts/README.md describes.
 
@@ -467,14 +471,22 @@ async function main() {
   const admin = (await import("firebase-admin")).default;
   const fs = await import("fs");
   const { getScriptRootFilePath } = await import("../lib/script-utils.js");
+  const { getRunSource, writeRunRefusal } = await import("../lib/migration-run.js");
   const options = parseArgs(process.argv.slice(2));
-  admin.initializeApp({ credential: admin.credential.cert(getScriptRootFilePath("serviceAccountKey.json")) });
+  const source = getRunSource(getScriptRootFilePath("."));
+  const refusal = options.apply ? writeRunRefusal(source) : undefined;
+  if (refusal) throw new Error(refusal);
+  const keyPath = getScriptRootFilePath("serviceAccountKey.json");
+  const project = JSON.parse(fs.readFileSync(keyPath, "utf8")).project_id;
+  admin.initializeApp({ credential: admin.credential.cert(keyPath) });
+  const startedAt = new Date().toISOString();
   const results = await repairHistories(admin.firestore(), options);
   const outputDir = getScriptRootFilePath("output");
   fs.mkdirSync(outputDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const reportPath = `${outputDir}/fix-out-of-order-history-${stamp}.json`;
-  fs.writeFileSync(reportPath, JSON.stringify({ options, results }, null, 2));
+  const run = { project, source, startedAt, endedAt: new Date().toISOString() };
+  fs.writeFileSync(reportPath, JSON.stringify({ run, options, results }, null, 2));
   console.log(`report: ${reportPath}`);
   process.exit(0);
 }
