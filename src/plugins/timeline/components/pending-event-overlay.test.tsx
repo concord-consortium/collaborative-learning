@@ -112,6 +112,12 @@ describe("PendingEventOverlay", () => {
     expect(screen.getByRole("button", { name: "Save Event" })).toBeEnabled();
   });
 
+  it("marks no type as chosen before the student picks one", () => {
+    renderOverlay();
+    fireEvent.click(screen.getByTestId("pending-event-type-header"));
+    screen.getAllByRole("option").forEach(o => expect(o).not.toHaveAttribute("aria-selected"));
+  });
+
   it("saves the event as the current user's and stops drawing it", () => {
     const { content } = renderOverlay();
     chooseType("Earthquake");

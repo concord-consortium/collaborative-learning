@@ -151,6 +151,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
               dataTestId={kPendingEventTypeTestId}
               ariaLabelledBy={typeLabelId}
               items={items}
+              allowNoSelection
               showItemIcons
               showItemChecks={!!pending.eventType}
               title={pending.eventType ? undefined : "Choose event type"}

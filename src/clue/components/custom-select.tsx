@@ -39,13 +39,15 @@ interface IProps {
    *  label's id through `aria-labelledby` instead, alongside the header's own id, concatenates the
    *  two: the field's purpose AND its current value. */
   ariaLabelledBy?: string;
+  /** Leaves nothing selected while no item is marked `selected`, instead of the first item. */
+  allowNoSelection?: boolean;
 }
 
 export const CustomSelect: React.FC<IProps> = (props) => {
   const {
     className, isDisabled, items, showItemChecks, showItemIcons,
     title, titlePrefix, titleIcon, titleVisuallyHidden,
-    dataTest, dataTestId, ariaLabelledBy,
+    dataTest, dataTestId, ariaLabelledBy, allowNoSelection,
   } = props;
 
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -55,7 +57,9 @@ export const CustomSelect: React.FC<IProps> = (props) => {
   const headerId = useId();
 
   const [selected, setSelected] = useState(() =>
-    items.find(item => item.selected)?.text || items.find(item => !item.isAction)?.text || ""
+    items.find(item => item.selected)?.text
+      || (allowNoSelection ? "" : items.find(item => !item.isAction)?.text)
+      || ""
   );
 
   // Sync selected state when items change externally
@@ -63,8 +67,10 @@ export const CustomSelect: React.FC<IProps> = (props) => {
     const newSelected = items.find(i => i.selected);
     if (newSelected) {
       setSelected(newSelected.text);
+    } else if (allowNoSelection) {
+      setSelected("");
     }
-  }, [items]);
+  }, [items, allowNoSelection]);
 
   const handleSelect = useCallback((_element: HTMLElement, index: number) => {
     const item = items[index];

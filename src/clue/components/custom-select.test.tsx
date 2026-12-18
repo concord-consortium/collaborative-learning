@@ -147,3 +147,31 @@ describe("CustomSelect action items", () => {
     expect(container.querySelector("[data-test=custom-select-title]")).toHaveTextContent(/^April$/);
   });
 });
+
+describe("CustomSelect allowNoSelection", () => {
+  it("selects nothing until an item is marked selected, and focuses the first item on open", async () => {
+    const { container, rerender } = render(<CustomSelect allowNoSelection items={makeItems("")} />);
+    openList();
+    await flushOpenEffect();
+
+    const options = screen.getAllByRole("option");
+    options.forEach(o => {
+      expect(o).not.toHaveAttribute("aria-selected");
+      expect(o).not.toHaveClass("selected");
+    });
+    expect(document.activeElement).toBe(options[0]);
+    expect(container.querySelector(".header")).toHaveTextContent("");
+
+    rerender(<CustomSelect allowNoSelection items={makeItems("March")} />);
+    expect(screen.getByRole("option", { name: "March" })).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector(".header")).toHaveTextContent(/^March$/);
+
+    rerender(<CustomSelect allowNoSelection items={makeItems("")} />);
+    expect(screen.getByRole("option", { name: "March" })).not.toHaveAttribute("aria-selected");
+  });
+
+  it("still falls back to the first item without the prop", () => {
+    render(<CustomSelect items={makeItems("")} />);
+    expect(screen.getByTestId("custom-select-header")).toHaveTextContent(/^January$/);
+  });
+});
