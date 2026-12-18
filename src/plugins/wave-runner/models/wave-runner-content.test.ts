@@ -20,6 +20,11 @@ import {
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { makeFakeDownloadService } from "../../../models/stores/seismic/seismic-coverage-test-fakes";
+import { ensureClassDataset, fetchLabels } from "../../../models/stores/seismic/class-label-service";
+import { ClassLabel, IClassLabelContext } from "../../../models/stores/seismic/class-labels";
+import {
+  kKindAttrName, kModelIdAttrName, kSourceAttrName
+} from "../../shared-seismogram/class-events-dataset";
 
 jest.mock("../../../models/stores/seismic/seismic-download-service", () => ({
   ...jest.requireActual("../../../models/stores/seismic/seismic-download-service"),
@@ -27,6 +32,10 @@ jest.mock("../../../models/stores/seismic/seismic-download-service", () => ({
 }));
 jest.mock("../../../models/stores/seismic/seismic-event-service", () =>
   jest.requireActual("../../../models/stores/seismic/seismic-coverage-test-fakes").makeEventServiceMock());
+jest.mock("../../../models/stores/seismic/class-label-service", () => ({
+  ensureClassDataset: jest.fn(async () => "class-class-hash"),
+  fetchLabels: jest.fn(async () => []),
+}));
 jest.mock("seisplotjs", () => {
   const actual = jest.requireActual("seisplotjs");
   return {
@@ -716,6 +725,85 @@ describe("WaveRunnerContent", () => {
         expect(content.chunksTotal).toBe(3);
         expect(content.runError).toBeNull();
         expect(warn).toHaveBeenCalled();
+      });
+
+      describe("class labels", () => {
+        const classLabels: IClassLabelContext = {
+          firestoreRoot: "/authed/portal/", userId: "student-1", classHash: "class-hash"
+        };
+        const label: ClassLabel = {
+          id: "label-1", network: "AK", station: "K204", location: "--", channel: "HNZ",
+          windowStart: Date.UTC(2026, 1, 2, 3), windowEnd: Date.UTC(2026, 1, 2, 4),
+          eventType: "avalanche", kind: "is", notes: "big one", labeledBy: "student-2",
+          classHash: "class-hash", createdAt: 1, editedBy: null, editedAt: null,
+          deletedBy: null, deletedAt: null, version: 1, modelEvent: null
+        };
+
+        function emitOneEvent() {
+          const evt = makeEvent(Date.UTC(2026, 1, 1, 1));
+          makeFakeService([feb1Day]);
+          jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+            .mockImplementation(async (_seismogram: any, callbacks: any) => {
+              callbacks.onEvents([evt]);
+              return [];
+            });
+          return evt;
+        }
+
+        beforeEach(() => {
+          (ensureClassDataset as jest.Mock).mockClear();
+          (fetchLabels as jest.Mock).mockClear();
+        });
+
+        it("records the model's events and the class's live labels in a read-only dataset", async () => {
+          const evt = emitOneEvent();
+          (fetchLabels as jest.Mock).mockResolvedValueOnce([label]);
+
+          const content = await setupRunReadyContent();
+          await content.runModel({ classLabels });
+
+          expect(ensureClassDataset).toHaveBeenCalledWith(classLabels);
+          expect(fetchLabels).toHaveBeenCalledWith(classLabels, "class-class-hash",
+            { network: "AK", station: "K204", location: "--", channel: "HNZ" },
+            { windowStart: feb1Sec * 1000, windowEnd: (feb1Sec + 3 * SECONDS_PER_DAY) * 1000 });
+          expect(content.runError).toBeNull();
+
+          const dataSet = content.eventsDataSet!.dataSet;
+          expect(dataSet.readOnly).toBe(true);
+          const sourceId = dataSet.attrFromName(kSourceAttrName)!.id;
+          const modelRowId = `${evt.windowStart}_${evt.eventType}`;
+          expect(dataSet.cases.map(c => c.__id__)).toEqual([modelRowId, "label-1"]);
+          expect(dataSet.getValue(modelRowId, sourceId)).toBe("model");
+          expect(dataSet.getValue(modelRowId, dataSet.attrFromName(kModelIdAttrName)!.id))
+            .toBe("placeholder-v1");
+          expect(dataSet.getValue("label-1", sourceId)).toBe("class");
+          expect(dataSet.getValue("label-1", dataSet.attrFromName(kKindAttrName)!.id)).toBe("is");
+        });
+
+        it("still records the model's events when the labels can't be fetched", async () => {
+          emitOneEvent();
+          (fetchLabels as jest.Mock).mockRejectedValueOnce(new Error("offline"));
+          const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+          const content = await setupRunReadyContent();
+          await content.runModel({ classLabels });
+
+          expect(content.runError).toBeNull();
+          expect(content.eventsDataSet?.dataSet.cases).toHaveLength(1);
+          expect(warn).toHaveBeenCalled();
+        });
+
+        it("doesn't reach for the class labels without a context", async () => {
+          emitOneEvent();
+
+          const content = await setupRunReadyContent();
+          await content.runModel();
+
+          expect(ensureClassDataset).not.toHaveBeenCalled();
+          expect(fetchLabels).not.toHaveBeenCalled();
+          expect(content.eventsDataSet?.dataSet.cases).toHaveLength(1);
+          expect(content.eventsDataSet?.dataSet.readOnly).toBe(true);
+        });
       });
 
       describe("pauseModel", () => {

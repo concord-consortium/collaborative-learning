@@ -12,6 +12,7 @@ import { getTokenServiceEnv } from "../../../shared/seismic/envelopes/envelope-c
 import { useStores } from "../../hooks/use-stores";
 import { makeTokenServiceJwtGetter } from "../../lib/token-service-jwt";
 import { SharedSeismogram } from "../shared-seismogram/shared-seismogram";
+import { useClassLabelContext } from "../shared-seismogram/use-class-label-context";
 import { kTimelineTileType } from "../timeline/timeline-types";
 import { useWaveRunnerContent } from "./hooks/use-wave-runner-content";
 
@@ -47,7 +48,10 @@ const LoadDataButton = observer(function LoadDataButton({ name }: IToolbarButton
 });
 
 const PlayButton = observer(function PlayButton({ name }: IToolbarButtonComponentProps) {
+  const tileModel = useContext(TileModelContext);
   const content = useWaveRunnerContent();
+  // The toolbar only shows on a tile open for editing.
+  const classLabels = useClassLabelContext(tileModel?.id, false);
   if (content.isRunning) {
     return (
       <TileToolbarButton name={name} title="Pause Model" onClick={() => content.pauseModel()}
@@ -59,7 +63,8 @@ const PlayButton = observer(function PlayButton({ name }: IToolbarButtonComponen
   }
   const disabled = content.isLoadingData || !content.selectedModelUrl || !!content.eventsDataSet;
   return (
-    <TileToolbarButton name={name} title="Run Model" onClick={() => content.runModel()} disabled={disabled}>
+    <TileToolbarButton name={name} title="Run Model" onClick={() => content.runModel({ classLabels })}
+        disabled={disabled}>
       <RunIcon/>
     </TileToolbarButton>
   );
