@@ -880,6 +880,11 @@ service cloud.firestore {
           return datasetId == 'class-' + request.auth.token.class_hash;
         }
 
+        // Researchers may read a class's datasets and labels but not write them.
+        function canWriteDataset() {
+          return isAuthed() && !hasRole("researcher");
+        }
+
         function canReadDataset(data) {
           return request.auth.token.class_hash in data.classes ||
             (data.defaultForClass != null && teacherIsInClass(data.defaultForClass));
@@ -900,7 +905,7 @@ service cloud.firestore {
         allow read: if isAuthed() &&
           ((resource == null && isCallersDefaultDatasetId()) ||
            (resource != null && canReadDataset(resource.data)));
-        allow create: if isAuthed() && isCallersDefaultDatasetId() && isValidDefaultDatasetCreate();
+        allow create: if canWriteDataset() && isCallersDefaultDatasetId() && isValidDefaultDatasetCreate();
         allow update, delete: if false;
 
         match /labels/{labelId} {
@@ -923,7 +928,7 @@ service cloud.firestore {
             return hasUserId() &&
               d.keys().hasOnly(fields) && d.keys().hasAll(fields) &&
               d.network is string && d.station is string && d.location is string && d.channel is string &&
-              d.windowStart is number && d.windowEnd is number &&
+              d.windowStart is number && d.windowEnd is number && d.windowEnd > d.windowStart &&
               d.eventType is string &&
               d.kind in ['is', 'isNot'] &&
               d.notes is string &&
@@ -952,6 +957,7 @@ service cloud.firestore {
               after.editedBy == caller && after.editedAt == request.time &&
               after.deletedBy == null && after.deletedAt == null &&
               after.windowStart is number && after.windowEnd is number &&
+              after.windowEnd > after.windowStart &&
               after.eventType is string && after.notes is string;
             return hasUserId() &&
               before.deletedBy == null &&
@@ -962,8 +968,8 @@ service cloud.firestore {
           }
 
           allow read: if canUseDataset();
-          allow create: if canUseDataset() && isValidLabelCreate();
-          allow update: if canUseDataset() && isValidLabelUpdate();
+          allow create: if canWriteDataset() && canUseDataset() && isValidLabelCreate();
+          allow update: if canWriteDataset() && canUseDataset() && isValidLabelUpdate();
           // Labels are never removed; a delete is an update that sets `deletedBy`.
           allow delete: if false;
         }

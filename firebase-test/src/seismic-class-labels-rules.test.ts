@@ -3,7 +3,8 @@ import firebase from "firebase";
 import {
   adminWriteDoc, expectDeleteToFail, expectReadToFail, expectReadToSucceed, expectUpdateToFail,
   expectUpdateToSucceed, expectWriteToFail, expectWriteToSucceed, initFirestore, otherClass, prepareEachTest,
-  student2Auth, studentAuth, studentId, teacher2Auth, teacherAuth, teacherId, tearDownTests, thisClass
+  researcherAuth, researcherId, student2Auth, studentAuth, studentId, teacher2Auth, teacherAuth, teacherId,
+  tearDownTests, thisClass
 } from "./setup-rules-tests";
 
 const kPortalRoot = "authed/test-portal";
@@ -107,6 +108,11 @@ describe("Firestore security rules: seismic class labels", () => {
       await expectWriteToFail(db, kDatasetPath, { ...newDataset(), extra: true });
     });
 
+    it("a researcher in the class cannot create its default dataset", async () => {
+      db = initFirestore(researcherAuth);
+      await expectWriteToFail(db, kDatasetPath, newDataset());
+    });
+
     it("a dataset cannot be updated or deleted by a client", async () => {
       await adminWriteDoc(kDatasetPath, seededDataset());
       db = initFirestore(teacherAuth);
@@ -156,6 +162,13 @@ describe("Firestore security rules: seismic class labels", () => {
       await expectWriteToFail(db, kLabelPath, { ...newLabel(), deletedBy: studentId });
       await expectWriteToFail(db, kLabelPath, { ...newLabel(), deletedAt: serverTimestamp() });
       await expectWriteToFail(db, kLabelPath, { ...newLabel(), editedBy: studentId });
+    });
+
+    it("a label cannot be added with a window that ends at or before its start", async () => {
+      db = initFirestore(studentAuth);
+      const { windowStart } = newLabel();
+      await expectWriteToFail(db, kLabelPath, { ...newLabel(), windowEnd: windowStart });
+      await expectWriteToFail(db, kLabelPath, { ...newLabel(), windowEnd: windowStart - 1000 });
     });
 
     it("a label cannot be added with an unknown kind", async () => {
@@ -242,6 +255,14 @@ describe("Firestore security rules: seismic class labels", () => {
       await expectUpdateToFail(db, kLabelPath, { ...edit, notes: null });
     });
 
+    it("an edit fails when it makes the window end before it starts", async () => {
+      await adminWriteDoc(kLabelPath, seededLabel());
+      db = initFirestore(studentAuth);
+      const edit = { version: 2, editedBy: studentId, editedAt: serverTimestamp() };
+      await expectUpdateToFail(db, kLabelPath, { ...edit, windowEnd: newLabel().windowStart - 1000 });
+      await expectUpdateToFail(db, kLabelPath, { ...edit, windowStart: newLabel().windowEnd + 1000 });
+    });
+
     it("a delete sets deletedBy to the caller", async () => {
       await adminWriteDoc(kLabelPath, seededLabel({ labeledBy: "99" }));
       db = initFirestore(studentAuth);
@@ -269,6 +290,18 @@ describe("Firestore security rules: seismic class labels", () => {
         { version: 3, editedBy: studentId, editedAt: serverTimestamp(), deletedBy: null, deletedAt: null });
       await expectUpdateToFail(db, kLabelPath,
         { version: 3, deletedBy: studentId, deletedAt: serverTimestamp() });
+    });
+
+    it("a researcher in the class can read labels but cannot add, edit or delete one", async () => {
+      await adminWriteDoc(kLabelPath, seededLabel());
+      db = initFirestore(researcherAuth);
+      await expectReadToSucceed(db, kLabelPath);
+      await expectReadToSucceed(db, kDatasetPath);
+      await expectWriteToFail(db, `${kLabelsPath}/label-2`, { ...newLabel(), labeledBy: researcherId });
+      await expectUpdateToFail(db, kLabelPath,
+        { version: 2, editedBy: researcherId, editedAt: serverTimestamp(), notes: "edited" });
+      await expectUpdateToFail(db, kLabelPath,
+        { version: 2, deletedBy: researcherId, deletedAt: serverTimestamp() });
     });
 
     it("labels cannot be hard-deleted", async () => {
