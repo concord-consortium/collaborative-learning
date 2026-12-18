@@ -4,10 +4,14 @@ export interface TutorHighlight {
   tileId: string;
   objectId: string;
   label: string;
+  /** The document and revision a Learn highlight was asked about; absent on legacy-tutor and OpenAI highlights. */
+  documentId?: string;
+  basisRevision?: string;
 }
 
 /**
- * Whether a value is a fully formed highlight: three fields, each a non-empty string.
+ * Whether a value is a fully formed highlight: tileId, objectId and label, each a non-empty string,
+ * plus either both of documentId and basisRevision as non-empty strings or neither.
  *
  * Both sides of the wire apply this — the server before writing an assistant message, the client
  * before building a turn from one — so it lives beside the interface it validates. Two copies would
@@ -21,5 +25,8 @@ export function isTutorHighlight(value: unknown): value is TutorHighlight {
   const h = value as Record<string, unknown> | null | undefined;
   return !!h && typeof h.tileId === "string" && h.tileId.length > 0 &&
     typeof h.objectId === "string" && h.objectId.length > 0 &&
-    typeof h.label === "string" && h.label.length > 0;
+    typeof h.label === "string" && h.label.length > 0 &&
+    ((h.documentId === undefined && h.basisRevision === undefined) ||
+      (typeof h.documentId === "string" && !!h.documentId &&
+       typeof h.basisRevision === "string" && !!h.basisRevision));
 }
