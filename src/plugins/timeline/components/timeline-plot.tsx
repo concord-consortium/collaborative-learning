@@ -83,13 +83,13 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     };
   };
 
-  // Escape cancels placement, but only while focus is in this tile or its toolbar: the listener is
+  // Escape cancels placement or event creation, but only while focus is in this tile or its toolbar: the listener is
   // on window, so Escape pressed anywhere else in CLUE would otherwise cancel it. The toolbar is in
   // a portal outside the tile, and it is where focus is after a click on Add Time Marker. The key
   // is consumed so the tile's focus trap and the toolbar, which also act on Escape, don't exit the
   // tile in the same press.
   useEffect(() => {
-    if (readOnly || !content.isPlacingMarker) return;
+    if (readOnly || (!content.isPlacingMarker && !content.isCreatingEvent)) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const tile = plotRef.current?.closest(kTileSelector);
@@ -99,12 +99,17 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
         focused?.closest("[data-tile-id]")?.getAttribute("data-tile-id") === tile.getAttribute(kTileIdAttr);
       if (!inTile && !inToolbar) return;
       e.stopPropagation();
-      content.stopPlacingMarker();
-      announce("Marker placement cancelled.");
+      if (content.isPlacingMarker) {
+        content.stopPlacingMarker();
+        announce("Marker placement cancelled.");
+      } else {
+        content.cancelEventCreation();
+        announce("Event creation cancelled.");
+      }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [announce, content, content.isPlacingMarker, readOnly]);
+  }, [announce, content, content.isPlacingMarker, content.isCreatingEvent, readOnly]);
 
   // Without this the dashed preview and its time label stay where the pointer left the plot,
   // looking like a marker that has already been placed.
@@ -159,6 +164,15 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     }
     const time = timeAtClientX(e);
     if (!time) return;
+    // While creating, the first click opens the event and any later one is ignored: zooming would
+    // move the view out from under its handles.
+    if (content.isCreatingEvent) {
+      if (!content.pendingEvent) {
+        content.beginPendingEvent(time);
+        announce(`Event started at ${formatTime(time)}. Choose its type, adjust its edges, then Save Event.`);
+      }
+      return;
+    }
     // While placing, the click belongs to the marker: zooming would move the ground out from under it.
     if (content.isPlacingMarker) {
       content.setMarkerTime(time);
@@ -188,7 +202,8 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     return <div className="timeline-plot">{children}</div>;
   }
 
-  const cursorClass = content.isPlacingMarker
+  const isArmed = content.isPlacingMarker || (content.isCreatingEvent && !content.pendingEvent);
+  const cursorClass = isArmed
     ? "placing"
     : isDragging ? "grabbing" : isShiftDown ? "zoom-out" : "zoom-in";
 
