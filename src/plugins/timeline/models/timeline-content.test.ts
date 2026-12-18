@@ -5,7 +5,10 @@ import {
   TimelineContentModel, TimelineContentModelType, defaultTimelineContent, kMinViewRangeSeconds
 } from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
-import { kSharedDataSetType, SharedDataSet } from "../../../models/shared/shared-data-set";
+import {
+  kSharedDataSetType, SharedDataSet, SharedDataSetSnapshotType, getSharedDataSetSnapshotWithUpdatedIds,
+  getUpdatedSharedDataSetIds
+} from "../../../models/shared/shared-data-set";
 import "../../../models/shared/shared-data-set-registration";
 import {
   SharedSeismogram, SharedSeismogramType, kSharedSeismogramType
@@ -19,7 +22,8 @@ import { registerTileContentInfo } from "../../../models/tiles/tile-content-info
 import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
 import { ClassLabel, IClassLabelContext } from "../../../models/stores/seismic/class-labels";
 import {
-  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kSourceAttrName
+  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kRecordIdAttrName,
+  kSourceAttrName
 } from "../../shared-seismogram/class-events-dataset";
 import { kTimelineTileType } from "../timeline-types";
 
@@ -1009,6 +1013,13 @@ function makeModelEvent(eventId: string, start: string, end: string, eventType =
   };
 }
 
+/** A copy of the dataset with new case ids, as copying a tile to another document makes. */
+function copyOf(ds: IDataSet): IDataSet {
+  const snapshot = getSnapshot(SharedDataSet.create({ dataSet: getSnapshot(ds) }));
+  const copy = getSharedDataSetSnapshotWithUpdatedIds(snapshot, getUpdatedSharedDataSetIds(snapshot));
+  return SharedDataSet.create(copy as SharedDataSetSnapshotType).dataSet;
+}
+
 describe("class event drawing", () => {
   let content: TimelineContentModelType;
   let dataSet: IDataSet;
@@ -1046,6 +1057,31 @@ describe("class event drawing", () => {
     addModelEventRows(dataSet, [makeModelEvent("quake-1", "01:00:00", "01:01:00")]);
     applyLabelsToDataSet(dataSet, [
       makeLabel({ id: "confirmed", notes: "Big one", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })
+    ]);
+
+    expect(content.events.map(e => [e.caseId, e.source])).toEqual([["confirmed", "class"]]);
+  });
+
+  it("still leaves out a named model event in a copy whose case ids are new", () => {
+    addModelEventRows(dataSet, [makeModelEvent("quake-1", "01:00:00", "01:01:00")]);
+    applyLabelsToDataSet(dataSet, [
+      makeLabel({ id: "confirmed", notes: "Big one", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })
+    ]);
+    const copy = SharedDataSet.create({ dataSet: getSnapshot(copyOf(dataSet)) });
+    mockedGetSharedModelManager.mockReturnValue({
+      isReady: true,
+      getTileSharedModelsByType: (_self: any, type: any) => type === SharedDataSet ? [copy] : []
+    } as any);
+
+    expect(copy.dataSet.cases.map(c => c.__id__)).not.toContain("quake-1");
+    expect(content.events.map(e => e.source)).toEqual(["class"]);
+  });
+
+  it("matches a named model event by case id in a dataset without the record id column", () => {
+    dataSet.removeAttribute(dataSet.attrFromName(kRecordIdAttrName)!.id);
+    addModelEventRows(dataSet, [makeModelEvent("quake-1", "01:00:00", "01:01:00")]);
+    applyLabelsToDataSet(dataSet, [
+      makeLabel({ id: "confirmed", modelEvent: { modelId: "compact-v1", eventId: "quake-1" } })
     ]);
 
     expect(content.events.map(e => [e.caseId, e.source])).toEqual([["confirmed", "class"]]);

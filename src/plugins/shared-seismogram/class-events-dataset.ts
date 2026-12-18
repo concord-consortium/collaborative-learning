@@ -16,6 +16,11 @@ export const kModelIdAttrName = "modelId";
 export const kLabelVersionAttrName = "labelVersion";
 /** A label row's `modelEvent.eventId`; empty when the label doesn't reference a model event. */
 export const kModelEventIdAttrName = "modelEventId";
+/**
+ * The id of the record a row was made from: the model event's id for a model row, the label id for a
+ * label row. A copy of the dataset gets new case ids, so rows are matched to records by this column.
+ */
+export const kRecordIdAttrName = "recordId";
 
 /** The `source` of a model event row. */
 export const kModelSource = "model";
@@ -36,7 +41,7 @@ const kVisibleAttrNames = [
   kEventTypeAttrName, kWindowStartAttrName, kWindowEndAttrName, kSourceAttrName, kKindAttrName, kNotesAttrName,
   kConfidenceAttrName, kModelLabelAttrName
 ];
-const kHiddenAttrNames = [kModelIdAttrName, kLabelVersionAttrName, kModelEventIdAttrName];
+const kHiddenAttrNames = [kModelIdAttrName, kLabelVersionAttrName, kModelEventIdAttrName, kRecordIdAttrName];
 
 /** Creates the read-only dataset that holds a model's events together with the class's labels. */
 export function createClassEventsDataSet(): IDataSet {
@@ -52,9 +57,18 @@ export function isClassEventsDataSet(dataSet: IDataSet | undefined): boolean {
   return !!dataSet && !!dataSet.readOnly && !!dataSet.attrFromName(kSourceAttrName);
 }
 
+/**
+ * The id of the record a row was made from. Datasets saved without the record id column fall back to
+ * the case id, which was the record id when the rows were created.
+ */
+export function getRecordId(dataSet: IDataSet, caseId: string): string {
+  const attrId = dataSet.attrFromName(kRecordIdAttrName)?.id;
+  return (attrId && dataSet.getStrValue(caseId, attrId)) || caseId;
+}
+
 const toIso = (ms: number) => new Date(ms).toISOString();
 
-/** Adds one row per model event; the case id is the event id. */
+/** Adds one row per model event; the case id and the record id are the event id. */
 export function addModelEventRows(dataSet: IDataSet, rows: ModelEventRow[]) {
   addCasesToDataSet(dataSet, rows.map(row => ({
     __id__: row.eventId,
@@ -68,7 +82,8 @@ export function addModelEventRows(dataSet: IDataSet, rows: ModelEventRow[]) {
     [kModelLabelAttrName]: row.modelLabel,
     [kModelIdAttrName]: row.modelId,
     [kLabelVersionAttrName]: "",
-    [kModelEventIdAttrName]: ""
+    [kModelEventIdAttrName]: "",
+    [kRecordIdAttrName]: row.eventId
   })));
 }
 
@@ -84,14 +99,16 @@ function labelValues(label: ClassLabel): Record<string, string | number> {
     [kModelLabelAttrName]: "",
     [kModelIdAttrName]: "",
     [kLabelVersionAttrName]: label.version,
-    [kModelEventIdAttrName]: label.modelEvent?.eventId ?? ""
+    [kModelEventIdAttrName]: label.modelEvent?.eventId ?? "",
+    [kRecordIdAttrName]: label.id
   };
 }
 
 /**
  * Brings the label rows of `dataSet` in line with `labels`: adds rows for live labels it lacks, updates
- * the values that changed in place, and removes label rows whose label is gone or deleted. Model rows
- * are never touched. Returns true if anything changed.
+ * the values that changed in place, and removes label rows whose label is gone or deleted. Rows are
+ * matched to labels by record id (see `getRecordId`). Model rows are never touched. Returns true if
+ * anything changed.
  */
 export function applyLabelsToDataSet(dataSet: IDataSet, labels: ClassLabel[]): boolean {
   const live = labels.filter(isLiveLabel);
@@ -99,32 +116,36 @@ export function applyLabelsToDataSet(dataSet: IDataSet, labels: ClassLabel[]): b
   const sourceAttrId = dataSet.attrFromName(kSourceAttrName)?.id;
   if (!sourceAttrId) return false;
 
-  const existingLabelIds = new Set<string>();
+  /** The case id of each label row, by label id. */
+  const caseIdForLabel = new Map<string, string>();
   const toRemove: string[] = [];
   dataSet.cases.forEach(({ __id__ }) => {
     if (dataSet.getValue(__id__, sourceAttrId) !== kClassSource) return;
-    existingLabelIds.add(__id__);
-    if (!liveIds.has(__id__)) toRemove.push(__id__);
+    const labelId = getRecordId(dataSet, __id__);
+    caseIdForLabel.set(labelId, __id__);
+    if (!liveIds.has(labelId)) toRemove.push(__id__);
   });
 
   let changed = false;
 
-  const toAdd = live.filter(label => !existingLabelIds.has(label.id));
+  const toAdd = live.filter(label => !caseIdForLabel.has(label.id));
   if (toAdd.length) {
     addCasesToDataSet(dataSet, toAdd.map(label => ({ __id__: label.id, ...labelValues(label) })));
     changed = true;
   }
 
-  live.filter(label => existingLabelIds.has(label.id)).forEach(label => {
+  live.forEach(label => {
+    const caseId = caseIdForLabel.get(label.id);
+    if (!caseId) return;
     const values: Record<string, string | number> = {};
     Object.entries(labelValues(label)).forEach(([name, value]) => {
       const attrId = dataSet.attrFromName(name)?.id;
       if (!attrId) return;
-      const current = dataSet.getValue(label.id, attrId);
+      const current = dataSet.getValue(caseId, attrId);
       if (String(current ?? "") !== String(value)) values[attrId] = value;
     });
     if (Object.keys(values).length) {
-      dataSet.setCanonicalCaseValues([{ __id__: label.id, ...values }]);
+      dataSet.setCanonicalCaseValues([{ __id__: caseId, ...values }]);
       changed = true;
     }
   });

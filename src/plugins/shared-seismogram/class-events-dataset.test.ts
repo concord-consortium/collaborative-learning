@@ -1,9 +1,13 @@
-import { DataSet } from "../../models/data/data-set";
+import { getSnapshot } from "mobx-state-tree";
+import { DataSet, IDataSet } from "../../models/data/data-set";
+import {
+  SharedDataSet, SharedDataSetSnapshotType, getSharedDataSetSnapshotWithUpdatedIds, getUpdatedSharedDataSetIds
+} from "../../models/shared/shared-data-set";
 import { ClassLabel } from "../../models/stores/seismic/class-labels";
 import {
   addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kKindAttrName,
-  kLabelVersionAttrName, kModelEventIdAttrName, kModelIdAttrName, kNotesAttrName, kSourceAttrName,
-  ModelEventRow
+  kLabelVersionAttrName, kModelEventIdAttrName, kModelIdAttrName, kNotesAttrName, kRecordIdAttrName,
+  kSourceAttrName, ModelEventRow
 } from "./class-events-dataset";
 
 function label(id: string, overrides: Partial<ClassLabel> = {}): ClassLabel {
@@ -24,16 +28,23 @@ function cell(ds: ReturnType<typeof createClassEventsDataSet>, caseId: string, n
   return ds.getValue(caseId, ds.attrFromName(name)!.id);
 }
 
+/** A copy of the dataset with new case ids, as copying a tile to another document makes. */
+function copyOf(ds: IDataSet): IDataSet {
+  const snapshot = getSnapshot(SharedDataSet.create({ dataSet: getSnapshot(ds) }));
+  const copy = getSharedDataSetSnapshotWithUpdatedIds(snapshot, getUpdatedSharedDataSetIds(snapshot));
+  return SharedDataSet.create(copy as SharedDataSetSnapshotType).dataSet;
+}
+
 describe("createClassEventsDataSet", () => {
   it("is read-only with the columns in order and the bookkeeping columns hidden", () => {
     const ds = createClassEventsDataSet();
     expect(ds.readOnly).toBe(true);
     expect(ds.attributes.map(a => a.name)).toEqual([
       "Event Number", "eventType", "windowStart", "windowEnd", "source", "kind", "notes", "confidence",
-      "modelLabel", "modelId", "labelVersion", "modelEventId"
+      "modelLabel", "modelId", "labelVersion", "modelEventId", "recordId"
     ]);
     const hidden = ds.attributes.filter(a => a.hidden).map(a => a.name);
-    expect(hidden).toEqual([kModelIdAttrName, kLabelVersionAttrName, kModelEventIdAttrName]);
+    expect(hidden).toEqual([kModelIdAttrName, kLabelVersionAttrName, kModelEventIdAttrName, kRecordIdAttrName]);
   });
 });
 
@@ -61,6 +72,7 @@ describe("addModelEventRows", () => {
     expect(cell(ds, "e1", kSourceAttrName)).toBe("model");
     expect(cell(ds, "e1", "windowStart")).toBe(new Date(0).toISOString());
     expect(cell(ds, "e1", "modelId")).toBe("m1");
+    expect(cell(ds, "e1", kRecordIdAttrName)).toBe("e1");
     expect(cell(ds, "e1", kKindAttrName)).toBe("");
   });
 });
@@ -79,6 +91,8 @@ describe("applyLabelsToDataSet", () => {
     expect(cell(ds, "a", "modelLabel")).toBe("");
     expect(cell(ds, "a", kModelEventIdAttrName)).toBe("");
     expect(cell(ds, "b", kModelEventIdAttrName)).toBe("e1");
+    expect(cell(ds, "a", kRecordIdAttrName)).toBe("a");
+    expect(cell(ds, "b", kRecordIdAttrName)).toBe("b");
   });
 
   it("updates a changed row in place and returns false when nothing changed", () => {
@@ -101,5 +115,36 @@ describe("applyLabelsToDataSet", () => {
 
     expect(applyLabelsToDataSet(ds, [label("a", { deletedAt: 5, deletedBy: "u", version: 2 })])).toBe(true);
     expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "e2"]);
+  });
+
+  it("matches rows to labels by record id in a copy whose case ids are new", () => {
+    const ds = createClassEventsDataSet();
+    addModelEventRows(ds, [modelRow("e1")]);
+    applyLabelsToDataSet(ds, [label("a"), label("b")]);
+    const copy = copyOf(ds);
+    const [modelCaseId, aCaseId] = copy.cases.map(c => c.__id__);
+    expect(copy.cases.map(c => c.__id__)).not.toContain("a");
+    expect(cell(copy, aCaseId, kRecordIdAttrName)).toBe("a");
+
+    expect(applyLabelsToDataSet(copy, [label("a"), label("b")])).toBe(false);
+
+    // "a" changes in place, keeping its case id; "b" is gone; "c" is new.
+    expect(applyLabelsToDataSet(copy, [label("a", { windowEnd: 3000, version: 2 }), label("c")])).toBe(true);
+    expect(copy.cases.map(c => c.__id__)).toEqual([modelCaseId, aCaseId, "c"]);
+    expect(cell(copy, aCaseId, "windowEnd")).toBe(new Date(3000).toISOString());
+    expect(cell(copy, aCaseId, kLabelVersionAttrName)).toBe(2);
+  });
+
+  it("matches rows to labels by case id in a dataset without the record id column", () => {
+    const ds = createClassEventsDataSet();
+    ds.removeAttribute(ds.attrFromName(kRecordIdAttrName)!.id);
+    addModelEventRows(ds, [modelRow("e1")]);
+    applyLabelsToDataSet(ds, [label("a"), label("b")]);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "a", "b"]);
+    expect(applyLabelsToDataSet(ds, [label("a"), label("b")])).toBe(false);
+
+    expect(applyLabelsToDataSet(ds, [label("a", { windowEnd: 3000, version: 2 })])).toBe(true);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "a"]);
+    expect(cell(ds, "a", "windowEnd")).toBe(new Date(3000).toISOString());
   });
 });

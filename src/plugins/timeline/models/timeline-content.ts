@@ -8,7 +8,7 @@ import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import {
-  applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kClassSource, kKindAttrName,
+  applyLabelsToDataSet, createClassEventsDataSet, getRecordId, isClassEventsDataSet, kClassSource, kKindAttrName,
   kModelEventIdAttrName, kModelSource, kSourceAttrName
 } from "../../shared-seismogram/class-events-dataset";
 import { getTileModel } from "../../../models/document/shared-model-document-manager";
@@ -134,7 +134,9 @@ export const TimelineContentModel = TileContentModel
         const windowStart = DateTime.fromISO(startStr);
         const windowEnd = DateTime.fromISO(endStr);
         if (!windowStart.isValid || !windowEnd.isValid || !eventType) continue;
-        const event: TimelineEvent = { index: 0, caseId: c.__id__, windowStart, windowEnd, eventType };
+        const event: TimelineEvent = {
+          index: 0, caseId: c.__id__, recordId: getRecordId(ds, c.__id__), windowStart, windowEnd, eventType
+        };
         const source = sourceAttr && ds.getStrValue(c.__id__, sourceAttr.id);
         if (source === kModelSource || source === kClassSource) event.source = source;
         rows.push({
@@ -155,7 +157,7 @@ export const TimelineContentModel = TileContentModel
         if (event.source === kClassSource) return kind !== "isNot";
         if (event.source === kModelSource) {
           return !isModelEventHidden({
-            eventId: event.caseId, eventType: event.eventType,
+            eventId: event.recordId, eventType: event.eventType,
             windowStart: event.windowStart.toMillis(), windowEnd: event.windowEnd.toMillis()
           }, labels);
         }

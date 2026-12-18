@@ -14,6 +14,11 @@ export interface TimelineEvent {
   index: number;
   /** The id of the dataset row the event was read from. */
   caseId: string;
+  /**
+   * The id of the record the row was made from: a model event's id or a label id. It survives a copy of
+   * the dataset, which gives the rows new case ids. Rows of other datasets use their case id.
+   */
+  recordId: string;
   windowStart: DateTime;
   windowEnd: DateTime;
   eventType: string;
