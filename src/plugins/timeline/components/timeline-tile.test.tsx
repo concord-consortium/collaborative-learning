@@ -28,6 +28,7 @@ import "../../../models/tiles/table/table-registration";
 import "../../bar-graph/bar-graph-registration";
 import "../../data-card/data-card-registration";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
+import { useClassLabelContext } from "../../shared-seismogram/use-class-label-context";
 import { defaultTimelineContent, TimelineContentModel, TimelineContentModelType } from "../models/timeline-content";
 import { TimelineComponent } from "./timeline-tile";
 
@@ -40,7 +41,12 @@ jest.mock("../../../models/tiles/tile-environment", () => ({
   getSharedModelManager: jest.fn()
 }));
 
+jest.mock("../../shared-seismogram/use-class-label-context", () => ({
+  useClassLabelContext: jest.fn()
+}));
+
 const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction<typeof getSharedModelManager>;
+const mockedUseClassLabelContext = useClassLabelContext as jest.MockedFunction<typeof useClassLabelContext>;
 
 describe("TimelineComponent", () => {
   const content = defaultTimelineContent();
@@ -517,6 +523,63 @@ describe("TimelineComponent", () => {
       fireEvent.click(inPane("my-work").getByRole("button", { name: "Next" }));
 
       expect(paneContent.selectedEventIndex).toBe(2);
+    });
+  });
+  describe("class label refresh", () => {
+    // Like the real hook, a new object on every render, and none for a read-only pane.
+    const contextFor = (_tileId: string | undefined, readOnly: boolean | undefined) =>
+      readOnly ? undefined : { firestoreRoot: "/authed/portal/", userId: "student-1", classHash: "class-hash" };
+    let start: jest.SpyInstance;
+    let stop: jest.SpyInstance;
+
+    beforeEach(() => {
+      mockedUseClassLabelContext.mockImplementation(contextFor);
+      start = jest.spyOn(content, "startClassLabelRefresh").mockImplementation(() => undefined);
+      stop = jest.spyOn(content, "stopClassLabelRefresh").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      mockedUseClassLabelContext.mockReset();
+      start.mockRestore();
+      stop.mockRestore();
+    });
+
+    function timeline(readOnly: boolean, docId = "") {
+      return (
+        <ModalProvider>
+          <Provider stores={stores}>
+            <TileModelContext.Provider value={model}>
+              <TimelineComponent {...defaultProps} {...{model, readOnly, docId}} />
+            </TileModelContext.Provider>
+          </Provider>
+        </ModalProvider>
+      );
+    }
+
+    it("keeps the events up to date while an editable pane shows the tile", () => {
+      const { rerender, unmount } = render(timeline(false));
+      expect(mockedUseClassLabelContext).toHaveBeenCalledWith(model.id, false);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(start).toHaveBeenCalledWith(
+        { firestoreRoot: "/authed/portal/", userId: "student-1", classHash: "class-hash" });
+
+      // A re-render brings a new context object with the same values, which mustn't restart it.
+      const contextCalls = mockedUseClassLabelContext.mock.calls.length;
+      rerender(timeline(false, "another-doc-id"));
+      expect(mockedUseClassLabelContext.mock.calls.length).toBeGreaterThan(contextCalls);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(stop).not.toHaveBeenCalled();
+
+      unmount();
+      expect(stop).toHaveBeenCalledTimes(1);
+    });
+
+    it("never starts the refresh in a read-only pane", () => {
+      const { unmount } = render(timeline(true));
+      expect(mockedUseClassLabelContext).toHaveBeenCalledWith(model.id, true);
+      unmount();
+      expect(start).not.toHaveBeenCalled();
+      expect(stop).not.toHaveBeenCalled();
     });
   });
 });

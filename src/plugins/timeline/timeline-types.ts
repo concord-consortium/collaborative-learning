@@ -12,9 +12,13 @@ export const kTimelineDefaultHeight = 460;
 
 export interface TimelineEvent {
   index: number;
+  /** The id of the dataset row the event was read from. */
+  caseId: string;
   windowStart: DateTime;
   windowEnd: DateTime;
   eventType: string;
+  /** Whether a model found the event or the class labeled it; absent when the dataset doesn't say. */
+  source?: "model" | "class";
 }
 
 export const kEventColorWords = kEventStyles.map(s => s.colorWord);

@@ -1,4 +1,4 @@
-import { getSnapshot, types, Instance } from "mobx-state-tree";
+import { getSnapshot, isAlive, types, Instance } from "mobx-state-tree";
 import { DateTime, Duration } from "luxon";
 import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
@@ -7,6 +7,17 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
+import {
+  applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kClassSource, kKindAttrName,
+  kModelEventIdAttrName, kModelSource, kSourceAttrName
+} from "../../shared-seismogram/class-events-dataset";
+import { getTileModel } from "../../../models/document/shared-model-document-manager";
+import { asBackground } from "../../../models/history/without-undo";
+import {
+  ClassLabel, datasetIdForClass, IClassLabelContext, isModelEventHidden, LabelForHiding, LabelKind, StationKey,
+  stationKeyFor, TimeWindow
+} from "../../../models/stores/seismic/class-labels";
+import { ensureClassDataset, subscribeToLabels } from "../../../models/stores/seismic/class-label-service";
 import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
 
 export const kMinViewRangeSeconds = 2;
@@ -24,6 +35,8 @@ export const TimelineContentModel = TileContentModel
     hiddenEventTypes: types.array(types.string),
     markerTimeISO: types.maybe(types.string),
     selectedEventIndex: types.optional(types.number, 0),
+    /** The class dataset whose labels keep this Timeline's events dataset up to date. */
+    classDatasetId: types.maybe(types.string),
   })
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
@@ -93,6 +106,11 @@ export const TimelineContentModel = TileContentModel
       if (!self.viewStartTime || !self.viewEndTime) return undefined;
       return self.viewEndTime.diff(self.viewStartTime).milliseconds;
     },
+    /**
+     * The events to draw. In a class events dataset, that is every "is" label and every model event
+     * that no live label hides (see `isModelEventHidden`); "isNot" labels aren't drawn. A dataset
+     * without a source column draws every row.
+     */
     get events(): TimelineEvent[] {
       const ds = self.sharedDataSet?.dataSet;
       if (!ds) return [];
@@ -104,18 +122,47 @@ export const TimelineContentModel = TileContentModel
           { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
         return [];
       }
+      const sourceAttr = ds.attrFromName(kSourceAttrName);
+      const kindAttr = ds.attrFromName(kKindAttrName);
+      const modelEventIdAttr = ds.attrFromName(kModelEventIdAttrName);
 
-      const events: TimelineEvent[] = [];
+      const rows: Array<{ event: TimelineEvent, kind: string, modelEventId: string }> = [];
       for (const c of ds.cases) {
         const startStr = ds.getStrValue(c.__id__, windowStartAttr.id);
         const endStr = ds.getStrValue(c.__id__, windowEndAttr.id);
         const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
         const windowStart = DateTime.fromISO(startStr);
         const windowEnd = DateTime.fromISO(endStr);
-        if (windowStart.isValid && windowEnd.isValid && eventType) {
-          events.push({ index: 0, windowStart, windowEnd, eventType });
-        }
+        if (!windowStart.isValid || !windowEnd.isValid || !eventType) continue;
+        const event: TimelineEvent = { index: 0, caseId: c.__id__, windowStart, windowEnd, eventType };
+        const source = sourceAttr && ds.getStrValue(c.__id__, sourceAttr.id);
+        if (source === kModelSource || source === kClassSource) event.source = source;
+        rows.push({
+          event,
+          kind: kindAttr ? ds.getStrValue(c.__id__, kindAttr.id) : "",
+          modelEventId: modelEventIdAttr ? ds.getStrValue(c.__id__, modelEventIdAttr.id) : ""
+        });
       }
+
+      // The dataset holds only live labels, so every class row counts.
+      const labels: LabelForHiding[] = rows
+        .filter(({ event, kind }) => event.source === kClassSource && (kind === "is" || kind === "isNot"))
+        .map(({ event, kind, modelEventId }) => ({
+          windowStart: event.windowStart.toMillis(), windowEnd: event.windowEnd.toMillis(),
+          eventType: event.eventType, kind: kind as LabelKind, modelEventId: modelEventId || null
+        }));
+      const isDrawn = ({ event, kind }: typeof rows[number]) => {
+        if (event.source === kClassSource) return kind !== "isNot";
+        if (event.source === kModelSource) {
+          return !isModelEventHidden({
+            eventId: event.caseId, eventType: event.eventType,
+            windowStart: event.windowStart.toMillis(), windowEnd: event.windowEnd.toMillis()
+          }, labels);
+        }
+        return true;
+      };
+
+      const events = rows.filter(isDrawn).map(row => row.event);
       events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
       events.forEach((e, i) => e.index = i);
       return events;
@@ -407,7 +454,78 @@ export const TimelineContentModel = TileContentModel
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);
     }
-  }));
+  }))
+  .actions(self => ({
+    /**
+     * Brings the label rows of the events dataset in line with a snapshot of the class's live labels.
+     * Recorded as a background history entry, which isn't undoable; a snapshot that changes nothing
+     * leaves no entry.
+     */
+    applyClassLabels(labels: ClassLabel[]) {
+      asBackground({ producerTileId: getTileModel(self)?.id });
+      const dataSet = self.sharedDataSet?.dataSet;
+      if (dataSet && isClassEventsDataSet(dataSet)) applyLabelsToDataSet(dataSet, labels);
+    }
+  }))
+  .actions(self => {
+    let refreshCount = 0;
+    let unsubscribe: (() => void) | undefined;
+    // Changes whenever listening starts or stops, so a start still waiting on Firestore can tell
+    // that it was stopped meanwhile.
+    let listenerGeneration = 0;
+
+    function stopListening() {
+      listenerGeneration++;
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+
+    function listen(ctx: IClassLabelContext, station: StationKey, range: TimeWindow) {
+      const generation = ++listenerGeneration;
+      ensureClassDataset(ctx)
+        .then(defaultDatasetId => {
+          if (generation !== listenerGeneration || !isAlive(self)) return;
+          unsubscribe = subscribeToLabels(ctx, self.classDatasetId ?? defaultDatasetId, station, range,
+            labels => { if (isAlive(self)) self.applyClassLabels(labels); },
+            err => console.warn("Timeline: stopped listening for class labels", err));
+        })
+        .catch(err => console.warn("Timeline: can't listen for class labels", err));
+    }
+
+    return {
+      /**
+       * Keeps the events dataset up to date with the class's labels on this Timeline's station and
+       * time range. Calls are counted, and listening stops once each has been matched by
+       * `stopClassLabelRefresh`. A Timeline with no station or range, or whose dataset isn't a class
+       * events dataset, doesn't listen. One with no dataset gets an empty class events dataset.
+       * Failures are logged; the dataset then stays as it was saved.
+       */
+      startClassLabelRefresh(ctx: IClassLabelContext) {
+        asBackground({ producerTileId: getTileModel(self)?.id });
+        if (refreshCount++ > 0) return;
+
+        const { station, startTime, endTime } = self.sharedSeismogram ?? {};
+        if (!station || !startTime?.isValid || !endTime?.isValid) return;
+        const dataSet = self.sharedDataSet?.dataSet;
+        if (dataSet && !isClassEventsDataSet(dataSet)) return;
+        if (!dataSet) {
+          const smm = getSharedModelManager(self);
+          if (!smm?.isReady) return;
+          smm.addTileSharedModel(self, SharedDataSet.create({ dataSet: createClassEventsDataSet() }));
+        }
+        if (!self.classDatasetId) self.classDatasetId = datasetIdForClass(ctx.classHash);
+
+        listen(ctx, stationKeyFor(station), { windowStart: startTime.toMillis(), windowEnd: endTime.toMillis() });
+      },
+      stopClassLabelRefresh() {
+        if (refreshCount === 0) return;
+        if (--refreshCount === 0) stopListening();
+      },
+      beforeDestroy() {
+        stopListening();
+      }
+    };
+  });
 
 export interface TimelineContentModelType extends Instance<typeof TimelineContentModel> {}
 
