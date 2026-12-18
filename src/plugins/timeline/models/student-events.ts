@@ -22,6 +22,12 @@ export interface IStudentEventFields {
   createdAtMs: number;
 }
 
+// A duplicated tile or a retitled table renames the table, so it is known by a column the model's
+// table doesn't have, and the name is only its title.
+export function isStudentEventsDataSet(dataSet: IDataSet) {
+  return !!dataSet.attrFromName("createdBy");
+}
+
 export function createStudentEventsDataSet(): IDataSet {
   const dataSet = DataSet.create({ name: kStudentEventsDataSetName });
   kAttrNames.forEach(name => addAttributeToDataSet(dataSet, { name }));

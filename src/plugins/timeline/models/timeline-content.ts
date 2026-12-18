@@ -11,7 +11,7 @@ import { IDataSet, addCasesToDataSet } from "../../../models/data/data-set";
 import {
   TimelineEvent, TimelineEventSource, assignEventColorWords, eventsOverlap, kStudentEventTypes, kTimelineTileType
 } from "../timeline-types";
-import { createStudentEventsDataSet, kStudentEventsDataSetName, studentEventCase } from "./student-events";
+import { createStudentEventsDataSet, isStudentEventsDataSet, studentEventCase } from "./student-events";
 
 export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 180;
@@ -111,10 +111,10 @@ export const TimelineContentModel = TileContentModel
   .views(self => ({
     /** The model's events, from the Wave Runner. */
     get sharedDataSet(): SharedDataSetType | undefined {
-      return self.sharedDataSets.find(sds => sds.dataSet.name !== kStudentEventsDataSetName);
+      return self.sharedDataSets.find(sds => !isStudentEventsDataSet(sds.dataSet));
     },
     get studentEventsDataSet(): SharedDataSetType | undefined {
-      return self.sharedDataSets.find(sds => sds.dataSet.name === kStudentEventsDataSetName);
+      return self.sharedDataSets.find(sds => isStudentEventsDataSet(sds.dataSet));
     },
     get hasStationData() {
       return !!self.sharedSeismogram?.station;

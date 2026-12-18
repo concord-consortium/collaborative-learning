@@ -983,6 +983,16 @@ describe("student events", () => {
     expect(content.studentEventsDataSet).toBe(student);
   });
 
+  // Duplicating the tile, or retitling a linked table, renames the student table.
+  it("still finds the student table after it is renamed", () => {
+    const student = createStudentDataSet([]);
+    student.dataSet.setName("Student Events 2");
+    withDataSets(student, model);
+    const content = TimelineContentModel.create();
+    expect(content.studentEventsDataSet).toBe(student);
+    expect(content.sharedDataSet).toBe(model);
+  });
+
   it("numbers student and model events together in time order", () => {
     withDataSets(model, createStudentDataSet([
       { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Noise" }

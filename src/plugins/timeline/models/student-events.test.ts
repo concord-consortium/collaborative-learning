@@ -1,5 +1,7 @@
-import { createStudentEventsDataSet, kStudentEventsDataSetName, studentEventCase } from "./student-events";
-import { addCasesToDataSet } from "../../../models/data/data-set";
+import {
+  createStudentEventsDataSet, isStudentEventsDataSet, kStudentEventsDataSetName, studentEventCase
+} from "./student-events";
+import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
 
 describe("Student Events table", () => {
   it("is named and has the event database's columns", () => {
@@ -32,5 +34,16 @@ describe("Student Events table", () => {
     expect(value("source")).toBe("student");
     expect(value("createdBy")).toBe("student-uid");
     expect(value("createdAt")).toBe("2026-12-18T12:00:00.000Z");
+  });
+
+  it("is told from the model's table by its columns, not its name", () => {
+    const renamed = createStudentEventsDataSet();
+    renamed.setName("Student Events 2");
+    expect(isStudentEventsDataSet(renamed)).toBe(true);
+
+    const modelTable = DataSet.create({ name: kStudentEventsDataSetName });
+    ["windowStart", "windowEnd", "eventType", "confidence", "modelLabel", "Event Number"]
+      .forEach(name => addAttributeToDataSet(modelTable, { name }));
+    expect(isStudentEventsDataSet(modelTable)).toBe(false);
   });
 });
