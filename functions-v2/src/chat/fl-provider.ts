@@ -75,7 +75,11 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
   return {
     async processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult> {
-      if (parent.flProtocol === "learn-v1" && !parent.flLearnTarget) throw new Error("Learn session pin missing");
+      // A conversation keeps the release it started on, so its saved target names both mode and hash.
+      if (parent.flProtocol === "learn-v1" &&
+          (!parent.flLearnTarget?.mode || !parent.flLearnTarget.compositionHash)) {
+        throw new Error("Learn session pin missing");
+      }
       const prepare = async (): Promise<PreparedFlTurn> => {
         // trace_id identifies the conversation, request_id the turn within it, so a reader can put
         // one turn's packet beside the reply it produced.
@@ -222,7 +226,8 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
       const parentUpdate = {...prepared.parentUpdate};
       if (prepared.request.learn) {
         parentUpdate.flProtocol = "learn-v1";
-        parentUpdate.flLearnTarget = prepared.request.learn.target;
+        // The release that answered: the pin itself, or what a following target learned at setup and receipt.
+        parentUpdate.flLearnTarget = {...prepared.request.learn.target, ...stream.learnRelease};
       }
 
       if (parentUpdate.flTraceId === parent.flTraceId) delete parentUpdate.flTraceId;

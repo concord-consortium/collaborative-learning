@@ -124,7 +124,10 @@ export const chatTutorOnWrite = functionsV1
               learnRetainedTargets: retainedLearnTargets(flLearnRetained.value()),
               ...(flLearnAssignmentId.value() ? {learnApiKey: flLearnKey.value(),
                 learn: {baseUrl: flLearnBaseUrl.value(), assignmentId: flLearnAssignmentId.value(),
-                  mode: flLearnMode.value(), compositionHash: flLearnCompositionHash.value()}} : {}),
+                  // Empty: follow the release ForeverLearning assigns. Set: hold that one release.
+                  ...(flLearnMode.value() ? {mode: flLearnMode.value()} : {}),
+                  ...(flLearnCompositionHash.value() ? {compositionHash: flLearnCompositionHash.value()} : {})}} :
+                {}),
             },
             learnNewSessions: () => learnNewSessionsEnabled(db),
             catalogCommit: flCatalogCommit.value(),

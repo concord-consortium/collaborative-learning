@@ -11,7 +11,7 @@ import {processAndDrain} from "../src/chat/drain";
 import {reopenClosedSession} from "../src/chat/delivery-recovery";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
 import {deliveryMessage, kNewSessionMessage, kPausedMessage, kPolicyBlockedMessage} from "../../shared/chat-delivery";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import auditRelease from "./learn-audit-release.json";
 
 jest.setTimeout(30000);
 const app = initializeApp({projectId: "demo-clue-learn"});
@@ -25,7 +25,10 @@ const workspace = {documentId: "doc-1", revision: "r1", content: {rowOrder: ["ro
   sharedModelMap: {}}};
 const frame = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`;
 
-type Session = {id: string; status: "prepared" | "active" | "closed"; assignment: string};
+type Release = {mode: string; compositionHash: string};
+type Session = {id: string; status: "prepared" | "active" | "closed"; assignment: string; release: Release};
+// The release the assignment serves to a new session. A session keeps the one it was set up with.
+let served: Release;
 let server: Server; let endpoint: string;
 let sessions: Session[]; let setups: Map<string, Session>; let turns: Map<string, string | "released">;
 let calls: {method: string; path: string; key: string; body: any; assignment: string}[];
@@ -64,11 +67,11 @@ beforeAll(async () => {
     if (path === "/v1/quest/sessions") {
       let session = setups.get(key);
       if (!session) {
-        session = {id: `session-${sessions.length + 1}`, status: "prepared", assignment};
+        session = {id: `session-${sessions.length + 1}`, status: "prepared", assignment, release: {...served}};
         sessions.push(session); setups.set(key, session);
       }
       return json(200, {schema: "fl.quest.session.v1", session_id: session.id, status: session.status,
-        content_release: target.mode});
+        content_release: session.release.mode});
     }
     // As Learn does: an idempotency key it already knows is answered before the session is looked at.
     const id = path.endsWith("/end") ? path.split("/")[3] : body.session_id;
@@ -87,6 +90,7 @@ beforeAll(async () => {
     if (!known) {
       const session = sessions.find((s) => s.id === id);
       if (!session || session.status === "closed" || refuseActive) return refuse(403, "DEVELOPER_OPERATION_REFUSED");
+      const {release} = session;
       for (const other of sessions) if (other !== session && other.status === "active") other.status = "closed";
       const ended = path.endsWith("/end");
       session.status = ended ? "closed" : "active";
@@ -103,7 +107,7 @@ beforeAll(async () => {
             revision: body.context.workspace_state.revision}})}) +
         frame({type: "safety_status", schema_version: 1, evaluated: true, level: "clear", response_action: "none",
           source: "governed_turn"}) +
-        frame({type: "quest_receipt", receipt: {mode: target.mode, composition_hash: target.compositionHash,
+        frame({type: "quest_receipt", receipt: {mode: release.mode, composition_hash: release.compositionHash,
           posture: "guided",
           turn_index: 0, team_dialog: false, repairs: [], validation_failures: []}}) +
         (ended ? frame({type: "session_ended", sessionId: id}) : "") +
@@ -122,6 +126,7 @@ beforeAll(async () => {
 beforeEach(() => {
   sessions = []; setups = new Map(); turns = new Map(); calls = []; generations = 0; legacyCalls = 0;
   statusDown = refuseActive = dropNextReply = failNextTurn = false; refuseNextTurn = undefined; closeTurns = 0;
+  served = {mode: target.mode, compositionHash: target.compositionHash};
 });
 afterAll(async () => {
   server.closeAllConnections();
@@ -394,3 +399,20 @@ test("an interruption between dropping the closed session and sending again leav
     expect(await first.parent()).toMatchObject({status: "idle", flSessionId: "session-3"});
     expect(generations).toBe(3);
   });
+
+test("following, a conversation keeps its release, and a new session takes the one served now", async () => {
+  const follow = {learn: {baseUrl: target.baseUrl, assignmentId: target.assignmentId}};
+  const first = await conversation("vibe/1/1"); const second = await conversation("vibe/1/2");
+  await first.ask("First question"); await processAndDrain(first.ctx(follow));
+  expect((await first.parent()).flLearnTarget).toEqual(target);
+  served = {mode: "clue-learn-guided-v9-20261220", compositionHash: "d".repeat(64)};
+  await first.ask("Still here"); await processAndDrain(first.ctx(follow));
+  expect((await first.parent()).flLearnTarget).toEqual(target);
+  await second.ask("Question elsewhere"); await processAndDrain(second.ctx(follow));
+  expect((await second.parent()).flLearnTarget).toEqual({...follow.learn, ...served});
+  // Learn closed the first problem's session, so its next question opens one on the release served now.
+  await first.ask("I am back"); await processAndDrain(first.ctx(follow));
+  expect(await first.parent()).toMatchObject({status: "idle", flSessionId: "session-3",
+    flLearnTarget: {...follow.learn, ...served}});
+  expect((await first.transcript()).slice(-2)).toEqual(["user: I am back", "assistant: Reply 4 in session-3."]);
+});

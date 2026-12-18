@@ -8,7 +8,7 @@ import {Change} from "firebase-functions/v1";
 import * as admin from "firebase-admin";
 import {clearFirestoreData} from "firebase-functions-test/lib/providers/firestore";
 import {ownedConversationId} from "../../shared/chat-ownership";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import auditRelease from "./learn-audit-release.json";
 import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
 import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
 import {createTurnPersistence} from "../src/chat/turn-persistence";

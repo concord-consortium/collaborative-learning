@@ -1,10 +1,12 @@
 // Public Learn stream verifier, pinned from examples/quest/quest.ts at 88692e7281ca37d1ccbcb25c70014494d6540fae.
 // Transport validation only; teaching text is preserved verbatim.
+// Two changes from that copy: a later safety_update can raise the level, and the receipt accepts keys added after
+// its seven, so a server that adds one does not stop every reply. Each of the seven is still checked.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 function questReceipt(q: Row) {
   const keys = ['mode', 'posture', 'composition_hash', 'turn_index', 'team_dialog', 'repairs', 'validation_failures'];
-  return q && Object.keys(q).length === keys.length && Object.keys(q).every(k => keys.includes(k))
+  return q && typeof q === 'object' && !Array.isArray(q) && keys.every(k => Object.prototype.hasOwnProperty.call(q, k))
     && typeof q.mode === 'string' && /^[a-z0-9][a-z0-9-]{0,99}$/.test(q.mode) && ['guided', 'feedback', 'explain', 'diagnostic'].includes(q.posture)
     && typeof q.composition_hash === 'string' && /^[a-f0-9]{64}$/.test(q.composition_hash) && Number.isSafeInteger(q.turn_index) && q.turn_index >= 0 && typeof q.team_dialog === 'boolean'
     && ['repairs', 'validation_failures'].every(k => Array.isArray(q[k]) && q[k].length <= 64 && q[k].every((v: unknown) => typeof v === 'string' && /^[a-z_]+(?::[a-z_]+)?$/.test(v)));

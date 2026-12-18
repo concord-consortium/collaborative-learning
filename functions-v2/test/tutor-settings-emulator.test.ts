@@ -3,7 +3,7 @@
 import {deleteApp, initializeApp} from "firebase-admin/app";
 import {Firestore, getFirestore} from "firebase-admin/firestore";
 
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import auditRelease from "./learn-audit-release.json";
 import {FlChatArgs} from "../src/chat/fl-client";
 import {createFlProvider} from "../src/chat/fl-provider";
 import {chatTutorSettingsPath, learnNewSessionsEnabled} from "../src/chat/tutor-settings";
