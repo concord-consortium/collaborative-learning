@@ -125,7 +125,8 @@ context("Timeline event marks and Event Key", () => {
     cy.get(".event-label").should("have.text", "Event 3");
   });
 
-  it("fits the tile without scrolling at its default height", () => {
+  // A read-only tile can't size its own row, so the fixture gives it room for the Key's two rows.
+  it("fits the tile without scrolling at the height the fixture gives it", () => {
     beforeTest();
 
     cy.get(".timeline-tile").then($el => {

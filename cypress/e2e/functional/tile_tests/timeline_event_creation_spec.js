@@ -117,6 +117,17 @@ context("Timeline student event creation", () => {
     tile().find(".event-overlay.red-event").should("have.length", 1);
   });
 
+  it("ends the tile just under the Event Key, without scrolling", () => {
+    tile().find(".timeline-key").then($key => {
+      tile().should($tile => {
+        const el = $tile[0];
+        const inner = el.getBoundingClientRect().bottom - parseFloat(getComputedStyle(el).borderBottomWidth);
+        expect(inner - $key[0].getBoundingClientRect().bottom, "space below the Key").to.be.within(13, 17);
+        expect(el.scrollHeight, "vertical overflow").to.be.at.most(el.clientHeight);
+      });
+    });
+  });
+
   it("cancels with Escape, restoring the view from before the zoom", () => {
     armAndOpenAtCenter();
     tile().find(".range-duration").should("have.text", "6 minutes");
