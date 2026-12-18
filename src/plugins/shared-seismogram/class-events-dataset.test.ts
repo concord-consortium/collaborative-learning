@@ -1,0 +1,105 @@
+import { DataSet } from "../../models/data/data-set";
+import { ClassLabel } from "../../models/stores/seismic/class-labels";
+import {
+  addModelEventRows, applyLabelsToDataSet, createClassEventsDataSet, isClassEventsDataSet, kKindAttrName,
+  kLabelVersionAttrName, kModelEventIdAttrName, kModelIdAttrName, kNotesAttrName, kSourceAttrName,
+  ModelEventRow
+} from "./class-events-dataset";
+
+function label(id: string, overrides: Partial<ClassLabel> = {}): ClassLabel {
+  return {
+    id, network: "N", station: "S", location: "--", channel: "C",
+    windowStart: 1000, windowEnd: 2000, eventType: "earthquake", kind: "is", notes: "n",
+    labeledBy: "u", classHash: "c", createdAt: 1, editedBy: null, editedAt: null,
+    deletedBy: null, deletedAt: null, version: 1, modelEvent: null,
+    ...overrides
+  };
+}
+
+const modelRow = (eventId: string): ModelEventRow => ({
+  eventId, modelId: "m1", modelLabel: "Model 1", windowStart: 0, windowEnd: 500, eventType: "noise", confidence: 0.9
+});
+
+function cell(ds: ReturnType<typeof createClassEventsDataSet>, caseId: string, name: string) {
+  return ds.getValue(caseId, ds.attrFromName(name)!.id);
+}
+
+describe("createClassEventsDataSet", () => {
+  it("is read-only with the columns in order and the bookkeeping columns hidden", () => {
+    const ds = createClassEventsDataSet();
+    expect(ds.readOnly).toBe(true);
+    expect(ds.attributes.map(a => a.name)).toEqual([
+      "Event Number", "eventType", "windowStart", "windowEnd", "source", "kind", "notes", "confidence",
+      "modelLabel", "modelId", "labelVersion", "modelEventId"
+    ]);
+    const hidden = ds.attributes.filter(a => a.hidden).map(a => a.name);
+    expect(hidden).toEqual([kModelIdAttrName, kLabelVersionAttrName, kModelEventIdAttrName]);
+  });
+});
+
+describe("isClassEventsDataSet", () => {
+  it("is true for the created dataset", () => {
+    expect(isClassEventsDataSet(createClassEventsDataSet())).toBe(true);
+    expect(isClassEventsDataSet(undefined)).toBe(false);
+  });
+
+  it("is false when not read-only, or read-only without a source column", () => {
+    const names = ["eventType", kSourceAttrName, kKindAttrName];
+    const writable = DataSet.create({ attributes: names.map(name => ({ name })) });
+    expect(isClassEventsDataSet(writable)).toBe(false);
+    const noSource = DataSet.create({ attributes: [{ name: "eventType" }] });
+    noSource.setReadOnly(true);
+    expect(isClassEventsDataSet(noSource)).toBe(false);
+  });
+});
+
+describe("addModelEventRows", () => {
+  it("uses the event id as the case id and marks the rows as model rows", () => {
+    const ds = createClassEventsDataSet();
+    addModelEventRows(ds, [modelRow("e1"), modelRow("e2")]);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "e2"]);
+    expect(cell(ds, "e1", kSourceAttrName)).toBe("model");
+    expect(cell(ds, "e1", "windowStart")).toBe(new Date(0).toISOString());
+    expect(cell(ds, "e1", "modelId")).toBe("m1");
+    expect(cell(ds, "e1", kKindAttrName)).toBe("");
+  });
+});
+
+describe("applyLabelsToDataSet", () => {
+  it("adds label rows keyed by label id", () => {
+    const ds = createClassEventsDataSet();
+    expect(applyLabelsToDataSet(ds, [label("a"), label("b", { modelEvent: { modelId: "m1", eventId: "e1" } })]))
+      .toBe(true);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["a", "b"]);
+    expect(cell(ds, "a", kSourceAttrName)).toBe("class");
+    expect(cell(ds, "a", kKindAttrName)).toBe("is");
+    expect(cell(ds, "a", kNotesAttrName)).toBe("n");
+    expect(cell(ds, "a", "windowEnd")).toBe(new Date(2000).toISOString());
+    expect(cell(ds, "a", "confidence")).toBe("");
+    expect(cell(ds, "a", "modelLabel")).toBe("");
+    expect(cell(ds, "a", kModelEventIdAttrName)).toBe("");
+    expect(cell(ds, "b", kModelEventIdAttrName)).toBe("e1");
+  });
+
+  it("updates a changed row in place and returns false when nothing changed", () => {
+    const ds = createClassEventsDataSet();
+    applyLabelsToDataSet(ds, [label("a"), label("b")]);
+    expect(applyLabelsToDataSet(ds, [label("a"), label("b")])).toBe(false);
+
+    expect(applyLabelsToDataSet(ds, [label("a", { windowEnd: 3000, version: 2 }), label("b")])).toBe(true);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["a", "b"]);
+    expect(cell(ds, "a", "windowEnd")).toBe(new Date(3000).toISOString());
+    expect(cell(ds, "a", kLabelVersionAttrName)).toBe(2);
+  });
+
+  it("removes rows for labels that are gone or deleted and keeps every model row", () => {
+    const ds = createClassEventsDataSet();
+    addModelEventRows(ds, [modelRow("e1"), modelRow("e2")]);
+    applyLabelsToDataSet(ds, [label("a"), label("b")]);
+    expect(applyLabelsToDataSet(ds, [label("a")])).toBe(true);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "e2", "a"]);
+
+    expect(applyLabelsToDataSet(ds, [label("a", { deletedAt: 5, deletedBy: "u", version: 2 })])).toBe(true);
+    expect(ds.cases.map(c => c.__id__)).toEqual(["e1", "e2"]);
+  });
+});
