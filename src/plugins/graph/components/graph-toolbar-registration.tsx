@@ -199,7 +199,7 @@ const AddPointsButton = observer(function({name}: IToolbarButtonComponentProps) 
 
 const DeleteButton = observer(function({name}: IToolbarButtonComponentProps) {
   const graph = useGraphModelContext();
-  const disabled = !graph.isAnyCellSelected && !graph.isAnyAdornmentSelected;
+  const disabled = !graph.isAnyClearableCellSelected && !graph.isAnyAdornmentSelected;
 
   function handleClick() {
     graph.clearSelectedCellValues();

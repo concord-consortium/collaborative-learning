@@ -1,12 +1,14 @@
 import React from "react";
 import { Provider } from "mobx-react";
 import { render } from "@testing-library/react";
+import { DndContext } from "@dnd-kit/core";
 import { ModalProvider } from "@concord-consortium/react-modal-hook";
 import { ITileApi, TileModelContext } from "../../components/tiles/tile-api";
 import { specStores } from "../../models/stores/spec-stores";
 import { TileModel } from "../../models/tiles/tile-model";
 import { defaultDataCardContent } from "./data-card-content";
 import { DataCardToolComponent } from "./data-card-tile";
+import { moveCardToStack } from "./components/sort-area";
 
 // The data card tile needs to be registered so the TileModel.create
 // knows it is a supported tile type
@@ -62,28 +64,37 @@ describe("DataCardToolComponent", () => {
   });
 
   describe("with data", () => {
-    const renderWithData = ({ readOnlyDataSet, hiddenAttribute }:
-        { readOnlyDataSet?: boolean, hiddenAttribute?: boolean } = {}) => {
+    const renderWithData = ({ readOnlyDataSet, hiddenAttribute, sortBy }:
+        { readOnlyDataSet?: boolean, hiddenAttribute?: boolean, sortBy?: string } = {}) => {
       const dataStores = specStores();
       const dataContent = defaultDataCardContent();
       const dataModel = TileModel.create({ content: dataContent, title: "Cards" });
       const { dataSet } = dataContent;
       dataSet.addAttributeWithID({ id: "a1", name: "Alpha" });
       dataSet.addAttributeWithID({ id: "a2", name: "Beta", hidden: !!hiddenAttribute });
-      dataSet.addCanonicalCasesWithIDs([{ __id__: "c1", a1: "one", a2: "two" }, { __id__: "c2", a1: "uno", a2: "dos" }]);
+      dataSet.addCanonicalCasesWithIDs([
+        { __id__: "c1", a1: "one", a2: "two" }, { __id__: "c2", a1: "uno", a2: "dos" }
+      ]);
       dataContent.setCaseIndex(0);
+      if (sortBy) dataContent.setSelectedSortAttributeId(sortBy);
       if (readOnlyDataSet) dataSet.setReadOnly(true);
       dataStores.ui.setSelectedTile(dataModel);
-      return render(
+      const result = render(
         <ModalProvider>
           <Provider stores={dataStores}>
             <TileModelContext.Provider value={dataModel}>
-              <DataCardToolComponent {...defaultProps} model={dataModel} />
+              <DndContext>
+                <DataCardToolComponent {...defaultProps} model={dataModel} />
+              </DndContext>
             </TileModelContext.Provider>
           </Provider>
         </ModalProvider>
       );
+      return { ...result, content: dataContent };
     };
+
+    const sortCards = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll(".sorting-cards-data-area [aria-roledescription='draggable']"));
 
     it("offers adding and deleting cards and fields when the dataset isn't read-only", () => {
       const { container } = renderWithData();
@@ -93,7 +104,28 @@ describe("DataCardToolComponent", () => {
       expect(container.querySelector<HTMLElement>("textarea.value-input")?.style.display).toBe("block");
     });
 
+    it("lets cards be dragged between sort stacks when the dataset isn't read-only", () => {
+      const { container, getByText, content: cardContent } = renderWithData({ sortBy: "a1" });
+      expect(getByText("Drag a card above another stack to update")).toBeInTheDocument();
+      const cards = sortCards(container);
+      expect(cards).toHaveLength(2);
+      cards.forEach(card => expect(card).toHaveAttribute("aria-disabled", "false"));
+      moveCardToStack(cardContent, "c1", "a1", "uno");
+      expect(cardContent.dataSet.getStrValue("c1", "a1")).toBe("uno");
+    });
+
     describe("when the dataset is read-only", () => {
+      it("doesn't let cards be dragged between sort stacks", () => {
+        const { container, queryByText, content: cardContent } =
+          renderWithData({ readOnlyDataSet: true, sortBy: "a1" });
+        expect(queryByText("Drag a card above another stack to update")).toBeNull();
+        const cards = sortCards(container);
+        expect(cards).toHaveLength(2);
+        cards.forEach(card => expect(card).toHaveAttribute("aria-disabled", "true"));
+        moveCardToStack(cardContent, "c1", "a1", "uno");
+        expect(cardContent.dataSet.getStrValue("c1", "a1")).toBe("one");
+      });
+
       it("doesn't offer adding or deleting cards or adding fields", () => {
         const { container } = renderWithData({ readOnlyDataSet: true });
         expect(container.querySelector(".add-card")).toBeNull();

@@ -184,7 +184,8 @@ const TableToolComponent: React.FC<ITileProps> = observer(function TableToolComp
     rowChanges, context: gridContext, selectedCaseIds });
 
   const onSort = useCallback((columnKey: string, direction: TSortDirection) => {
-    if (dataSet) {
+    // Sorting reorders the dataset's cases, so it is a data change.
+    if (dataSet && !dataSet.readOnly) {
       dataSet.sortCases(columnKey, direction);
       // Force columns to regenerate so the sort indicator re-renders. Without this,
       // the columns useMemo deps don't change (sort state isn't tracked there), so
