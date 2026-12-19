@@ -48,6 +48,14 @@ interface ILabelEdit { id: string; startText: string; text: string; }
 /** A wire being dragged from a point, whether it was dropped on another point, and whether Escape cancelled it. */
 interface IWireDrag { from: IWireEnd; connected: boolean; cancelled?: boolean; }
 
+/** The shape and point of the connection point an element is in, if it is in one. */
+function pointEnd(elt: Element): IWireEnd | undefined {
+  const pointElt = elt.closest<HTMLElement>(".flowchart-point");
+  const node = pointElt?.dataset.nodeid;
+  const point = pointElt?.dataset.handleid;
+  return node && isFlowchartPoint(point) ? { node, point } : undefined;
+}
+
 /** Hands the tile React Flow's cancelConnection, which only a child of <ReactFlow> can reach. */
 const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(() => void) | undefined> }) => {
   const store = useStoreApi();
@@ -211,13 +219,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       ignoreClickRef.current = false;
       return;
     }
-    const pointElt = (e.target as HTMLElement).closest<HTMLElement>(".flowchart-point");
-    const node = pointElt?.dataset.nodeid;
-    const point = pointElt?.dataset.handleid;
-    if (!node || !isFlowchartPoint(point)) {
-      setWireStart(null);
+    const end = pointEnd(e.target as HTMLElement);
+    if (end) {
+      clickPoint(end);
     } else {
-      clickPoint({ node, point });
+      setWireStart(null);
     }
   }, [clickPoint, wireTool]);
 
@@ -268,12 +274,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
   }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
-  // While a wire tool is in use, Escape on the canvas cancels a half-placed or dragged wire, or else
-  // puts the tool away. Caught on the window, like LabelEditor's Escape, so the focus trap doesn't take it.
+  // While a wire tool is in use, Escape on the canvas or a point cancels a half-placed or dragged wire,
+  // or else puts the tool away. Caught on the window, like LabelEditor's Escape, so the focus trap
+  // doesn't take it.
   useEffect(() => {
     if (!wireTool) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.target !== canvasRef.current) return;
+      const onPoint = e.target instanceof Element && pointEnd(e.target);
+      if (e.key !== "Escape" || (e.target !== canvasRef.current && !onPoint)) return;
       e.preventDefault();
       e.stopPropagation();
       const drag = wireDragRef.current;
@@ -296,14 +304,25 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
   // button, and the arrow keys move the selected shapes. Enter edits the label of the selected shape or
-  // wire, when there is just one. The keys are handled on the canvas or the shape that has focus, so
+  // wire, when there is just one. The keys are handled on the canvas, shape or point that has focus, so
   // typing in the tile's title never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
+    // Only when the canvas, a shape or a point has focus, not a zoom button, link or label editor inside it.
     const target = e.target as HTMLElement;
-    if ((target !== e.currentTarget && !target.classList.contains("flowchart-node")) || readOnly) return;
+    const focusedPoint = pointEnd(target);
+    if ((target !== e.currentTarget && !target.classList.contains("flowchart-node") && !focusedPoint)
+        || readOnly) return;
     const otherModifiers = e.metaKey || e.ctrlKey || e.altKey;
     const noModifiers = !e.shiftKey && !otherModifiers;
+    // Enter or Space on a focused point starts or finishes a wire, as a click on it does. The point's
+    // shape takes no other keys.
+    if (focusedPoint) {
+      if (noModifiers && (e.key === "Enter" || e.key === " ")) {
+        e.preventDefault();
+        clickPoint(focusedPoint);
+      }
+      return;
+    }
     // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
     // label instead, as in the Drawing tile. With Shift, either key adds the shape to the selection or
     // takes it out.
@@ -346,7 +365,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       e.preventDefault();
       startLabelEdit(toEdit[0]);
     }
-  }, [content, readOnly, startLabelEdit]);
+  }, [clickPoint, content, readOnly, startLabelEdit]);
 
   const applySelectChanges = useCallback((changes: (NodeChange | EdgeChange)[]) => {
     const selected = new Set(content.selectedIds);
@@ -468,10 +487,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               onUnregisterTileApi={onUnregisterTileApi}
               getTitleElement={() => getEditableTitleElement(tileElt)}
               getContentElement={() => {
-                // Tab walks the shapes, and leaves out the zoom controls. The focus trap stalls on a
-                // slot with nothing focusable, so the shapes are only reported while there is one.
+                // Tab walks the shapes, or their points while a wire tool is in use, and leaves out
+                // the zoom controls. The focus trap stalls on a slot with nothing focusable, so the
+                // shapes are only reported while there is one.
                 const shapes = canvasRef.current?.querySelector<HTMLElement>(".react-flow__nodes");
-                return shapes?.querySelector(".flowchart-node[tabindex='0']") ? shapes : undefined;
+                return shapes?.querySelector("[tabindex='0']") ? shapes : undefined;
               }}
               // Escape on a shape clears the selection, if there is one, before it leaves the tile.
               escapeHandlers={{

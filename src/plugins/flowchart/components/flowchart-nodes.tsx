@@ -40,18 +40,36 @@ const kHandlePositions: Record<FlowchartPoint, Position> = {
   left: Position.Left
 };
 
+const kPointNames: Record<FlowchartPoint, string> = {
+  top: "Top point", right: "Right point", bottom: "Bottom point", left: "Left point"
+};
+
+interface IConnectionPointsProps {
+  wireStart?: FlowchartPoint;
+  wiring?: boolean;
+  /** What a screen reader calls the shape the points are on. */
+  shapeLabel: string;
+}
+
 /**
  * The points where wires attach (styled in flowchart-tile.scss). While a wire tool is in use, a wire
- * is placed by clicking two points (see handleWireClick) or dragging from one to the other.
+ * is placed by clicking two points (see handleWireClick) or dragging from one to the other, and Tab
+ * reaches each point, so a wire's start is a pressed toggle button to a screen reader.
  */
-function ConnectionPoints({ wireStart, wiring }: { wireStart?: FlowchartPoint, wiring?: boolean }) {
+function ConnectionPoints({ wireStart, wiring, shapeLabel }: IConnectionPointsProps) {
   return (
     <>
-      {kFlowchartPoints.map(point =>
-        <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
-          isConnectableStart={!!wiring} data-testid={`flowchart-point-${point}`}
-          className={classNames("flowchart-point", { "wire-start": point === wireStart })} />
-      )}
+      {kFlowchartPoints.map(point => {
+        const a11yProps = wiring
+          ? { tabIndex: 0, role: "button", "aria-label": `${kPointNames[point]} of ${shapeLabel}`,
+              "aria-pressed": point === wireStart }
+          : {};
+        return (
+          <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
+            isConnectableStart={!!wiring} data-testid={`flowchart-point-${point}`} {...a11yProps}
+            className={classNames("flowchart-point", { "wire-start": point === wireStart })} />
+        );
+      })}
     </>
   );
 }
@@ -245,9 +263,18 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
       if (node?.contains(document.activeElement)) focusNeighbor(node);
     };
   }, []);
+  // Putting the wire tool away hides the points from Tab, so a focused one passes focus to its shape.
+  useEffect(() => {
+    const node = nodeRef.current;
+    if (focusable && document.activeElement?.classList.contains("flowchart-point") &&
+        node?.contains(document.activeElement)) {
+      node.focus();
+    }
+  }, [focusable]);
+  const ariaLabel = shapeAriaLabel(shape, text);
   // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.
   const a11yProps = focusable
-    ? { tabIndex: 0, role: "button", "aria-label": shapeAriaLabel(shape, text), "aria-pressed": selected }
+    ? { tabIndex: 0, role: "button", "aria-label": ariaLabel, "aria-pressed": selected }
     : {};
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
@@ -264,7 +291,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
         }
       </svg>
       {editor && <ShapeLabelEditor shape={shape} width={width} height={height} text={text} editor={editor} />}
-      <ConnectionPoints wireStart={wireStart} wiring={wiring} />
+      <ConnectionPoints wireStart={wireStart} wiring={wiring} shapeLabel={ariaLabel} />
     </div>
   );
 }

@@ -326,11 +326,64 @@ describe("FlowchartToolComponent", () => {
       expect(contentElement()).toBeUndefined();
     });
 
-    it("skips the shapes while a wire tool is in use", () => {
+    it("reaches each point instead of the shapes while a wire tool is in use", () => {
       content.setWireTool("end");
       const { node, contentElement } = renderWithApi();
       expect(node(rectId)).not.toHaveAttribute("tabindex");
-      expect(contentElement()).toBeUndefined();
+      const points = Array.from(node(rectId).querySelectorAll(".flowchart-point"));
+      expect(points.map(p => p.getAttribute("data-handleid"))).toEqual(["top", "right", "bottom", "left"]);
+      points.forEach(p => expect(p).toHaveAttribute("tabindex", "0"));
+      expect(contentElement()).toContainElement(points[0] as HTMLElement);
+    });
+
+    it("skips the points while no wire tool is in use", () => {
+      const { node } = renderTile();
+      node(rectId).querySelectorAll(".flowchart-point").forEach(p => {
+        expect(p).not.toHaveAttribute("tabindex");
+        expect(p).not.toHaveAttribute("role");
+      });
+    });
+
+    it("names each point by its side and shape for a screen reader, and says whether a wire starts there", () => {
+      content.setWireTool("end");
+      const { node, container } = renderTile();
+      const top = node(rectId).querySelector(".flowchart-point[data-handleid='top']")!;
+      expect(top).toHaveAttribute("role", "button");
+      expect(top).toHaveAttribute("aria-label", "Top point of Rectangle (empty)");
+      expect(top).toHaveAttribute("aria-pressed", "false");
+      act(() => { fireEvent.click(top); });
+      expect(container.querySelector(".flowchart-point.wire-start")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("places a wire with Enter or Space on two points, and leaves other keys and modifiers alone", () => {
+      content.setWireTool("end");
+      const { node } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      expect(keyDown(point(rectId, "right"), "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
+      expect(content.hasSelection).toBe(false);
+      expect(keyDown(point(rectId, "right"), "a").defaultPrevented).toBe(false);
+      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "false");
+      expect(keyDown(point(rectId, "right"), "Enter").defaultPrevented).toBe(true);
+      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "true");
+      expect(keyDown(point(diamondId, "left"), " ").defaultPrevented).toBe(true);
+      expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
+        .toEqual([[rectId, "right", diamondId, "left", "end"]]);
+      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "false");
+    });
+
+    it("Escape on a point cancels a started wire, then puts the tool away and gives focus to the point's shape", () => {
+      content.setWireTool("end");
+      const { node } = renderTile();
+      const right = node(rectId).querySelector<HTMLElement>(".flowchart-point[data-handleid='right']")!;
+      right.focus();
+      keyDown(right, "Enter");
+      expect(keyDown(right, "Escape").defaultPrevented).toBe(true);
+      expect(right).toHaveAttribute("aria-pressed", "false");
+      expect(content.wireTool).toBe("end");
+      keyDown(right, "Escape");
+      expect(content.wireTool).toBeUndefined();
+      expect(node(rectId)).toHaveFocus();
     });
 
     it("skips the shapes in a read-only copy, which has no focus trap or screen reader role", () => {
