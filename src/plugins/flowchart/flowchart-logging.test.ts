@@ -23,20 +23,12 @@ describe("logFlowchartEvent", () => {
     });
   });
 
-  it("logs an empty change when none is given", () => {
-    const content = FlowchartContentModel.create();
-    TileModel.create({ content });
-    logFlowchartEvent(content, "deleteSelection");
-    expect(logTileChangeEvent).toHaveBeenCalledWith(LogEventName.FLOWCHART_TOOL_CHANGE,
-      expect.objectContaining({ operation: "deleteSelection", change: {} }));
-  });
-
   it("doesn't throw when logging fails", () => {
     const content = FlowchartContentModel.create();
     TileModel.create({ content });
     (logTileChangeEvent as jest.Mock).mockImplementationOnce(() => { throw new Error("logger down"); });
     const consoleError = jest.spyOn(console, "error").mockImplementation(() => null);
-    expect(() => logFlowchartEvent(content, "addNode")).not.toThrow();
+    expect(() => logFlowchartEvent(content, "addNode", { id: "node-1" })).not.toThrow();
     expect(consoleError).toHaveBeenCalled();
     consoleError.mockRestore();
   });

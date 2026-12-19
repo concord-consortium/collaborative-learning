@@ -31,8 +31,10 @@ Create it at the start of the release, and add to it after every step. Start fro
 <!-- Anything the skill didn't cover, got wrong, or made harder than it needed to be. -->
 ```
 
-Keep Slack channel, user and message IDs, tokens, and personal account details out: the
-repository is public. People's names and Jira keys are fine.
+Keep Slack channel, user and message IDs, Firestore and Realtime Database document ids, tokens,
+and personal account details out: the repository is public. Give counts and reasons instead of
+document lists, and name where the lists are kept (a migration's S3 folder, for example). People's
+names, demo space names and Jira keys are fine.
 
 ## Checking a skill change against the records
 

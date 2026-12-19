@@ -95,6 +95,8 @@ export class SseParser {
 }
 
 export interface CollectedStream {
+  /** Set only by the verified Learn CLUE packet decoder. */
+  learnHighlights?: import("../chat-tutor-highlight").TutorHighlight[];
   /** The prose reply, reassembled. */
   conversation: string;
   /** The response packet's JSON text, reassembled but not parsed. */
@@ -116,6 +118,8 @@ export interface CollectedStream {
   displayComplete: boolean;
   errorCode?: string;
   sessionEnded?: boolean;
+  /** Set only by the verified Learn client: the turn's final safety level, after any safety_update. */
+  safetyLevel?: import("../chat-tutor-safety").SafetyLevel;
 }
 
 export function emptyStream(): CollectedStream {
