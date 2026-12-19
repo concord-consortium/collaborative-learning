@@ -4,6 +4,7 @@ import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { uniqueId } from "../../../utilities/js-utils";
+import { logFlowchartEvent } from "../flowchart-logging";
 import {
   FlowchartArrows, FlowchartPoint, FlowchartShape, ISize, IWireEnd, kFlowchartArrows, kFlowchartMinSize,
   kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartPoints, kFlowchartShapes,
@@ -158,27 +159,56 @@ export const FlowchartContentModel = TileContentModel
       self.wireTool = tool;
     }
   }))
+  // The actions the tile's UI calls log what they changed (see flowchart-logging). Undo, redo and
+  // remote changes apply patches rather than calling them, so they aren't logged here.
   .actions(self => ({
     /** Adds a shape at `position`, or at `nextNodePosition`. */
     addNode(shape: FlowchartShape, position?: { x: number, y: number }) {
       const { x, y } = position ?? self.nextNodePosition;
-      return self.nodes.put({ id: uniqueId(), shape, x, y });
+      const node = self.nodes.put({ id: uniqueId(), shape, x, y });
+      logFlowchartEvent(self, "addNode", { id: node.id, shape, x, y });
+      return node;
     },
     /** Moves several shapes in one action, so a drag is a single undo step. */
     moveNodes(moves: { id: string, x: number, y: number }[]) {
-      moves.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
+      const moved = moves.filter(({ id }) => self.getNode(id));
+      moved.forEach(({ id, x, y }) => self.getNode(id)?.setPosition(x, y));
+      if (moved.length) logFlowchartEvent(self, "moveNodes", { moves: moved });
     },
     setNodeLabel(id: string, text: string, size: ISize) {
-      self.getNode(id)?.setLabel(text, size);
+      const node = self.getNode(id);
+      if (!node) return;
+      node.setLabel(text, size);
+      logFlowchartEvent(self, "setNodeLabel", { id, text });
     },
     addWire(from: IWireEnd, to: IWireEnd, arrows: FlowchartArrows) {
-      return self.wires.put({ fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows });
+      const wire = self.wires.put({
+        fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows
+      });
+      // Not logged when a shape is gone, since the wire is then hidden (see getWire).
+      if (self.getWire(wire.id)) {
+        logFlowchartEvent(self, "addWire", {
+          id: wire.id, fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point, arrows
+        });
+      }
+      return wire;
     },
     setWireEnds(id: string, from: IWireEnd, to: IWireEnd) {
-      self.getWire(id)?.setEnds(from, to);
+      const wire = self.getWire(id);
+      if (!wire) return;
+      // React Flow also calls this when an end is dropped back on the point it started from.
+      if (wire.fromNode === from.node && wire.fromPoint === from.point &&
+          wire.toNode === to.node && wire.toPoint === to.point) return;
+      wire.setEnds(from, to);
+      logFlowchartEvent(self, "setWireEnds", {
+        id, fromNode: from.node, fromPoint: from.point, toNode: to.node, toPoint: to.point
+      });
     },
     setWireLabel(id: string, text: string) {
-      self.getWire(id)?.setLabel(text);
+      const wire = self.getWire(id);
+      if (!wire) return;
+      wire.setLabel(text);
+      logFlowchartEvent(self, "setWireLabel", { id, text });
     },
     deleteWires(ids: Iterable<string>) {
       Array.from(ids).forEach(id => {
@@ -203,10 +233,17 @@ export const FlowchartContentModel = TileContentModel
   }))
   .actions(self => ({
     deleteSelection() {
-      // Each ignores the other's ids.
       const ids = Array.from(self.selectedIds);
+      if (!ids.length) return;
+      // Every wire the delete removes, hidden ones included, so this reads self.wires, not wireList.
+      const nodes = ids.filter(id => self.getNode(id));
+      const wires = Array.from(self.wires.values())
+        .filter(wire => ids.includes(wire.id) || nodes.includes(wire.fromNode) || nodes.includes(wire.toNode))
+        .map(wire => wire.id);
+      // deleteWires deletes only the wire ids, and deleteNodes only the shape ids.
       self.deleteWires(ids);
       self.deleteNodes(ids);
+      logFlowchartEvent(self, "deleteSelection", { nodes, wires });
     }
   }));
 
