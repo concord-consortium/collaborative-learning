@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { Handle, NodeProps, NodeTypes, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
@@ -125,11 +125,11 @@ function isComposing(e: KeyboardEvent) {
 }
 
 /**
- * Ends an edit from its text box, then gives focus back to the canvas so Enter and Delete work on
- * the selection again. end() runs first, so the blur that follows finds no edit to save.
+ * Ends an edit from its text box, then gives focus back to the shape if Tab can reach it, else the
+ * canvas, so the keys work on the selection again. end() runs first, so the blur that follows finds
+ * no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
-  // Back to the shape if Tab can reach it, so the keyboard carries on from there; else the canvas.
   const returnTo = textArea?.closest<HTMLElement>(".flowchart-node[tabindex='0']")
     ?? textArea?.closest<HTMLElement>(".flowchart-canvas");
   end();
@@ -219,6 +219,15 @@ export function shapeAriaLabel(shape: FlowchartShape, text: string) {
   return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
 }
 
+/** Gives focus to the shape after this one, or else the one before it, or else the canvas. */
+function focusNeighbor(node: HTMLElement) {
+  const shapes = Array.from(node.closest(".react-flow__nodes")
+    ?.querySelectorAll<HTMLElement>(".flowchart-node[tabindex='0']") ?? []);
+  const index = shapes.indexOf(node);
+  const neighbor = index < 0 ? undefined : shapes[index + 1] ?? shapes[index - 1];
+  (neighbor ?? node.closest<HTMLElement>(".flowchart-canvas"))?.focus();
+}
+
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
@@ -227,13 +236,22 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
     IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
+  const nodeRef = useRef<HTMLDivElement>(null);
+  // A shape removed while it has focus, by Delete, undo or another user, passes focus on so the
+  // keyboard stays in the tile. A layout effect's cleanup runs while the shape is still in the page.
+  useLayoutEffect(() => {
+    const node = nodeRef.current;
+    return () => {
+      if (node && node === document.activeElement) focusNeighbor(node);
+    };
+  }, []);
   // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.
   const a11yProps = focusable
     ? { tabIndex: 0, role: "button", "aria-label": shapeAriaLabel(shape, text), "aria-pressed": selected }
     : {};
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
-        data-testid={`flowchart-node-${shape}`} style={{ width, height }} {...a11yProps}>
+        data-testid={`flowchart-node-${shape}`} style={{ width, height }} ref={nodeRef} {...a11yProps}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />

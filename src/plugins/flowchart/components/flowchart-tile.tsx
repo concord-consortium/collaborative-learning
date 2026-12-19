@@ -337,8 +337,6 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
       e.preventDefault();
       content.deleteSelection();
-      // Deleting the shape that has focus would drop focus out of the tile.
-      if (target !== e.currentTarget) canvasRef.current?.focus();
     } else if (e.key === "Enter" && noModifiers) {
       // Box-selecting a shape selects its wires too, so a wire is only edited when no shape is selected.
       const selectedIds = Array.from(content.selectedIds);

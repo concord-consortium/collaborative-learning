@@ -269,14 +269,37 @@ describe("FlowchartToolComponent", () => {
       expect(content.nodes.size).toBe(2);
     });
 
-    it("work on a shape that has focus, such as after it was clicked, and keep focus on the canvas", () => {
+    it("work on a shape that has focus, and pass focus to the next shape, or else the one before", () => {
+      const thirdId = content.addNode("rectangle", { x: 400, y: 20 }).id;
+      const { shape } = renderTile();
+      const node = (id: string) => shape(id).querySelector<HTMLElement>(".flowchart-node")!;
+      act(() => { content.setSelectedIds([diamondId]); });
+      node(diamondId).focus();
+      keyDown(node(diamondId), "Delete");
+      expect(content.nodeList.map(n => n.id)).toEqual([rectId, thirdId]);
+      expect(node(thirdId)).toHaveFocus();
+      act(() => { content.setSelectedIds([thirdId]); });
+      keyDown(node(thirdId), "Delete");
+      expect(node(rectId)).toHaveFocus();
+    });
+
+    it("leave focus on a shape that wasn't deleted, and on the canvas when no shape is left", () => {
       const { shape, canvas } = renderTile();
+      const node = (id: string) => shape(id).querySelector<HTMLElement>(".flowchart-node")!;
+      act(() => { content.setSelectedIds([diamondId]); });
+      node(rectId).focus();
+      keyDown(node(rectId), "Delete");
+      expect(node(rectId)).toHaveFocus();
       act(() => { content.setSelectedIds([rectId]); });
-      const node = shape(rectId).querySelector<HTMLElement>(".flowchart-node")!;
-      node.focus();
-      keyDown(node, "Delete");
-      expect(content.nodeList.map(n => n.id)).toEqual([diamondId]);
+      keyDown(node(rectId), "Delete");
       expect(canvas()).toHaveFocus();
+    });
+
+    it("pass focus on when the focused shape is removed another way, such as by undo", () => {
+      const { shape } = renderTile();
+      shape(rectId).querySelector<HTMLElement>(".flowchart-node")!.focus();
+      act(() => { content.deleteNodes([rectId]); });
+      expect(shape(diamondId).querySelector(".flowchart-node")).toHaveFocus();
     });
   });
 
