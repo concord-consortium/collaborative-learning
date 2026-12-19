@@ -28,7 +28,7 @@ export interface IFlowchartNodeData extends ISize {
   wireStart?: FlowchartPoint;
   // Whether a wire tool is in use, which lets a wire be dragged from a point.
   wiring?: boolean;
-  // Whether Tab reaches the shape: not in a read-only copy, or while a wire tool is in use.
+  // Whether Tab reaches the shape, which it doesn't in a read-only copy or while a wire tool is in use.
   focusable?: boolean;
 }
 
@@ -214,7 +214,7 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
 const kShapeNames: Record<FlowchartShape, string> = { rectangle: "Rectangle", diamond: "Diamond" };
 
 /** What a screen reader calls a shape: its type and its text, as the Drawing tile names its objects. */
-export function shapeAriaLabel(shape: FlowchartShape, text: string) {
+function shapeAriaLabel(shape: FlowchartShape, text: string) {
   const words = text.replace(/\s+/g, " ").trim();
   return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
 }

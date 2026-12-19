@@ -109,6 +109,7 @@ describe("FlowchartToolComponent", () => {
     return {
       ...result,
       shape: (id: string) => container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement,
+      node: (id: string) => container.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"] .flowchart-node`)!,
       shapeCount: () => container.querySelectorAll(".react-flow__node").length,
       pane: () => container.querySelector(".react-flow__pane")!,
       canvas: () => container.querySelector(".flowchart-canvas")!
@@ -271,8 +272,7 @@ describe("FlowchartToolComponent", () => {
 
     it("work on a shape that has focus, and pass focus to the next shape, or else the one before", () => {
       const thirdId = content.addNode("rectangle", { x: 400, y: 20 }).id;
-      const { shape } = renderTile();
-      const node = (id: string) => shape(id).querySelector<HTMLElement>(".flowchart-node")!;
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
       node(diamondId).focus();
       keyDown(node(diamondId), "Delete");
@@ -284,8 +284,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("leave focus on a shape that wasn't deleted, and on the canvas when no shape is left", () => {
-      const { shape, canvas } = renderTile();
-      const node = (id: string) => shape(id).querySelector<HTMLElement>(".flowchart-node")!;
+      const { node, canvas } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
       node(rectId).focus();
       keyDown(node(rectId), "Delete");
@@ -296,33 +295,28 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("pass focus on when the focused shape is removed another way, such as by undo", () => {
-      const { shape } = renderTile();
-      shape(rectId).querySelector<HTMLElement>(".flowchart-node")!.focus();
+      const { node } = renderTile();
+      node(rectId).focus();
       act(() => { content.deleteNodes([rectId]); });
-      expect(shape(diamondId).querySelector(".flowchart-node")).toHaveFocus();
+      expect(node(diamondId)).toHaveFocus();
     });
   });
 
   describe("keyboard access", () => {
-    const shapeNode = (shape: (id: string) => HTMLElement, id: string) =>
-      shape(id).querySelector(".flowchart-node")!;
-    // The content element the tile gives the focus trap, if any.
     const renderWithApi = (props: Partial<ITileProps> = {}) => {
       const onRegisterTileApi = jest.fn();
       const result = renderTile({ onRegisterTileApi, ...props });
+      // The content element the tile gives the focus trap, if any.
       const contentElement = () => onRegisterTileApi.mock.calls[0]?.[0].getFocusableElements?.()?.contentElement;
       return { ...result, onRegisterTileApi, contentElement };
     };
-    const renderLabeled = () => {
-      const result = renderTile();
-      return { ...result, textBox: () => result.container.querySelector<HTMLElement>(".flowchart-label-editor") };
-    };
+    const textBox = () => document.querySelector<HTMLElement>(".flowchart-label-editor");
 
     it("reaches each shape, through the shapes the tile gives the focus trap, and not the zoom controls", () => {
-      const { shape, container, contentElement } = renderWithApi();
-      expect(shapeNode(shape, rectId)).toHaveAttribute("tabindex", "0");
-      expect(shapeNode(shape, diamondId)).toHaveAttribute("tabindex", "0");
-      expect(contentElement()).toContainElement(shapeNode(shape, rectId) as HTMLElement);
+      const { node, container, contentElement } = renderWithApi();
+      expect(node(rectId)).toHaveAttribute("tabindex", "0");
+      expect(node(diamondId)).toHaveAttribute("tabindex", "0");
+      expect(contentElement()).toContainElement(node(rectId));
       expect(contentElement()).not.toContainElement(container.querySelector(".react-flow__controls"));
     });
 
@@ -334,96 +328,83 @@ describe("FlowchartToolComponent", () => {
 
     it("skips the shapes while a wire tool is in use", () => {
       content.setWireTool("end");
-      const { shape, contentElement } = renderWithApi();
-      expect(shapeNode(shape, rectId)).not.toHaveAttribute("tabindex");
+      const { node, contentElement } = renderWithApi();
+      expect(node(rectId)).not.toHaveAttribute("tabindex");
       expect(contentElement()).toBeUndefined();
     });
 
-    it("skips the shapes in a read-only copy, which has no focus trap", () => {
-      const { shape, onRegisterTileApi } = renderWithApi({ readOnly: true });
-      expect(shapeNode(shape, rectId)).not.toHaveAttribute("tabindex");
+    it("skips the shapes in a read-only copy, which has no focus trap or screen reader role", () => {
+      const { node, onRegisterTileApi } = renderWithApi({ readOnly: true });
+      expect(node(rectId)).not.toHaveAttribute("tabindex");
+      expect(node(rectId)).not.toHaveAttribute("role");
+      expect(node(rectId)).not.toHaveAttribute("aria-pressed");
       expect(onRegisterTileApi).not.toHaveBeenCalled();
     });
 
     it("names each shape by its type and text for a screen reader, and says whether it is selected", () => {
-      const { shape } = renderTile();
-      expect(shapeNode(shape, rectId)).toHaveAttribute("role", "button");
-      expect(shapeNode(shape, rectId)).toHaveAttribute("aria-label", "Rectangle (empty)");
-      expect(shapeNode(shape, rectId)).toHaveAttribute("aria-pressed", "false");
+      const { node } = renderTile();
+      expect(node(rectId)).toHaveAttribute("role", "button");
+      expect(node(rectId)).toHaveAttribute("aria-label", "Rectangle (empty)");
+      expect(node(rectId)).toHaveAttribute("aria-pressed", "false");
       act(() => {
         content.setNodeLabel(diamondId, "Is x\n> 5?", { width: 120, height: 60 });
         content.setSelectedIds([diamondId]);
       });
-      expect(shapeNode(shape, diamondId)).toHaveAttribute("aria-label", "Diamond: Is x > 5?");
-      expect(shapeNode(shape, diamondId)).toHaveAttribute("aria-pressed", "true");
-    });
-
-    it("leaves out the screen reader role where Tab doesn't reach the shapes", () => {
-      const { shape } = renderTile({ readOnly: true });
-      expect(shapeNode(shape, rectId)).not.toHaveAttribute("role");
-      expect(shapeNode(shape, rectId)).not.toHaveAttribute("aria-pressed");
+      expect(node(diamondId)).toHaveAttribute("aria-label", "Diamond: Is x > 5?");
+      expect(node(diamondId)).toHaveAttribute("aria-pressed", "true");
     });
 
     it.each(["Enter", " "])("%p on a focused shape selects it alone, cancelling the key's default action", key => {
-      const { shape, textBox } = renderLabeled();
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
-      const event = keyDown(shapeNode(shape, rectId), key);
+      const event = keyDown(node(rectId), key);
       expect(content.selectedIds).toEqual(new Set([rectId]));
       expect(event.defaultPrevented).toBe(true);
       expect(textBox()).toBeNull();
     });
 
     it("Enter on a focused shape that is already selected edits its label, then focus returns to it", () => {
-      const { shape, textBox } = renderLabeled();
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([rectId, diamondId]); });
-      keyDown(shapeNode(shape, rectId), "Enter");
+      keyDown(node(rectId), "Enter");
       expect(content.selectedIds).toEqual(new Set([rectId]));
-      expect(textBox()).not.toBeNull();
+      expect(node(rectId)).toContainElement(textBox());
       keyDown(textBox()!, "Enter");
       expect(textBox()).toBeNull();
-      expect(shapeNode(shape, rectId)).toHaveFocus();
-    });
-
-    it("Enter edits the focused shape, not another shape that is selected", () => {
-      const { shape, textBox } = renderLabeled();
-      act(() => { content.setSelectedIds([diamondId]); });
-      keyDown(shapeNode(shape, rectId), "Enter");
-      keyDown(shapeNode(shape, rectId), "Enter");
-      expect(textBox()).not.toBeNull();
-      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(node(rectId)).toHaveFocus();
     });
 
     it.each(["Enter", " "])("Shift+%p on a focused shape adds it to the selection or takes it out", key => {
-      const { shape, textBox } = renderLabeled();
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
-      keyDown(shapeNode(shape, rectId), key, { shiftKey: true });
+      keyDown(node(rectId), key, { shiftKey: true });
       expect(content.selectedIds).toEqual(new Set([diamondId, rectId]));
-      keyDown(shapeNode(shape, rectId), key, { shiftKey: true });
+      keyDown(node(rectId), key, { shiftKey: true });
       expect(content.selectedIds).toEqual(new Set([diamondId]));
       expect(textBox()).toBeNull();
     });
 
     it("the arrow keys move the selected shapes, in one moveNodes call a press", () => {
-      const { shape } = renderTile();
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([rectId, diamondId]); });
       const spy = jest.spyOn(content, "moveNodes");
-      const event = keyDown(shapeNode(shape, rectId), "ArrowRight");
+      const event = keyDown(node(rectId), "ArrowRight");
       expect(event.defaultPrevented).toBe(true);
-      keyDown(shapeNode(shape, rectId), "ArrowUp");
+      keyDown(node(rectId), "ArrowUp");
       expect(spy).toHaveBeenCalledTimes(2);
       expect(content.getNode(rectId)).toMatchObject({ x: 20, y: 10 });
       expect(content.getNode(diamondId)).toMatchObject({ x: 210, y: 10 });
     });
 
     it("keeps an arrow key that moves shapes from the tile, which takes ArrowUp to leave the shapes", () => {
-      const { shape } = renderTile();
+      const { node } = renderTile();
       const outside = jest.fn();
       document.addEventListener("keydown", outside);
       try {
-        keyDown(shapeNode(shape, rectId), "ArrowUp");
+        keyDown(node(rectId), "ArrowUp");
         expect(outside).toHaveBeenCalledTimes(1);
         act(() => { content.setSelectedIds([rectId]); });
-        keyDown(shapeNode(shape, rectId), "ArrowUp");
+        keyDown(node(rectId), "ArrowUp");
         expect(outside).toHaveBeenCalledTimes(1);
       } finally {
         document.removeEventListener("keydown", outside);
@@ -431,8 +412,8 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("the arrow keys leave the shapes and the key's default action alone when no shape is selected", () => {
-      const { shape } = renderTile();
-      const event = keyDown(shapeNode(shape, rectId), "ArrowDown");
+      const { node } = renderTile();
+      const event = keyDown(node(rectId), "ArrowDown");
       expect(event.defaultPrevented).toBe(false);
       expect(content.getNode(rectId)).toMatchObject({ x: 10, y: 20 });
     });
@@ -454,9 +435,9 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("Space on a focused shape that is already selected leaves it selected, without editing", () => {
-      const { shape, textBox } = renderLabeled();
+      const { node } = renderTile();
       act(() => { content.setSelectedIds([rectId]); });
-      keyDown(shapeNode(shape, rectId), " ");
+      keyDown(node(rectId), " ");
       expect(content.selectedIds).toEqual(new Set([rectId]));
       expect(textBox()).toBeNull();
     });
@@ -516,7 +497,6 @@ describe("FlowchartToolComponent", () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(content.getNode(rectId)).toMatchObject({ text: longText, ...size });
       expect(box()).toBeNull();
-      // Focus goes back to the shape, so the keyboard carries on from there.
       expect(node).toHaveFocus();
     });
 

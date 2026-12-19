@@ -294,23 +294,22 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button, and the arrow keys move the selected shapes. On the canvas, Enter edits the label of the
-  // selected shape or wire, when there is just one. The keys are handled on the canvas, which takes
-  // focus when the empty canvas is clicked; a clicked shape takes focus itself. So typing in the
-  // tile's title or a label never reaches this. Escape is handled with the tile's focus trap, below.
+  // button, and the arrow keys move the selected shapes. Enter edits the label of the selected shape or
+  // wire, when there is just one. The keys are handled on the canvas or the shape that has focus, so
+  // typing in the tile's title never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
     // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
     const target = e.target as HTMLElement;
     if ((target !== e.currentTarget && !target.classList.contains("flowchart-node")) || readOnly) return;
-    const noModifiers = !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey);
+    const otherModifiers = e.metaKey || e.ctrlKey || e.altKey;
+    const noModifiers = !e.shiftKey && !otherModifiers;
     // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
     // label instead, as in the Drawing tile. With Shift, either key adds the shape to the selection or
     // takes it out.
     const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id");
-    const onlyShift = e.shiftKey && !(e.metaKey || e.ctrlKey || e.altKey);
-    if (focusedId && (noModifiers || onlyShift) && (e.key === "Enter" || e.key === " ")) {
+    if (focusedId && !otherModifiers && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
-      if (onlyShift) {
+      if (e.shiftKey) {
         const selected = new Set(content.selectedIds);
         if (!selected.delete(focusedId)) selected.add(focusedId);
         content.setSelectedIds(selected);
@@ -327,10 +326,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         .filter(node => content.isSelected(node.id))
         .map(node => ({ id: node.id, x: node.x + arrowMove.x, y: node.y + arrowMove.y }));
       if (!moves.length) return;
-      // One action per key press, so each press is one undo step. Kept from the tile, which takes
-      // ArrowUp to move focus out to the tile itself.
       e.preventDefault();
+      // Not passed on to the tile, which takes ArrowUp to move focus out of the shapes.
       e.stopPropagation();
+      // One action per key press, so each press is one undo step.
       content.moveNodes(moves);
       return;
     }
