@@ -1,10 +1,15 @@
 import { DateTime } from "luxon";
+import { observable } from "mobx";
 import { IJsonPatch, applyPatch, getSnapshot, onPatch } from "mobx-state-tree";
-import { TimelineContentModel, kMinViewRangeSeconds } from "./timeline-content";
+import {
+  TimelineContentModel, kMinViewRangeSeconds, kNewEventViewSeconds, kNewEventWindowSeconds, kViewAnimationMs
+} from "./timeline-content";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { DataSet, addAttributeToDataSet, addCasesToDataSet } from "../../../models/data/data-set";
+import { addStudentEvent } from "../../shared-seismogram/events-table";
+import { kUnknownEventType } from "../timeline-types";
 
 // Mock getSharedModelManager to return a fake shared model manager
 jest.mock("../../../models/tiles/tile-environment", () => ({
@@ -503,15 +508,13 @@ describe("event views", () => {
     expect(events[1].eventType).toBe("Earthquake");
   });
 
-  it("assigns color words by order of first appearance in dataset", () => {
+  it("gives each type present its label's color word, whatever order it appears in", () => {
     mockSharedDataSet = createEventsDataSet([
-      { windowStart: "2026-01-30T12:00:00.000Z", windowEnd: "2026-01-30T13:00:00.000Z", eventType: "Earthquake" },
-      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Noise" },
-      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-01-30T12:00:00.000Z", windowEnd: "2026-01-30T13:00:00.000Z", eventType: "Train" },
+      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Avalanche" },
+      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Train" },
     ]);
-    const colors = content.eventTypeColorWords;
-    expect(colors.get("Earthquake")).toBe("blue");
-    expect(colors.get("Noise")).toBe("orange");
+    expect(Array.from(content.eventTypeColorWords.entries())).toEqual([["Train", "yellow"], ["Avalanche", "default"]]);
   });
 
   it("selectedEventIndex defaults to 0", () => {
@@ -541,6 +544,26 @@ describe("event views", () => {
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
       { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
     ]);
+    expect(content.canSelectNext([])).toBe(true);
+  });
+
+  it("Prev and Next are off while an event is being created", () => {
+    mockSharedDataSet = createEventsDataSet([
+      { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
+      { windowStart: "2026-02-02T00:00:00.000Z", windowEnd: "2026-02-02T01:00:00.000Z", eventType: "Noise" },
+    ]);
+    content.fitToData();
+    content.selectEvent(1);
+    content.startCreatingEvent();
+    expect(content.canSelectPrev([])).toBe(false);
+    expect(content.canSelectNext([])).toBe(false);
+    content.selectNextEvent([]);
+    content.selectPrevEvent([]);
+    expect(content.selectedEventIndex).toBe(1);
+
+    content.cancelEventCreation();
+    expect(content.canSelectPrev([])).toBe(true);
     expect(content.canSelectNext([])).toBe(true);
   });
 
@@ -941,5 +964,334 @@ describe("navigating with types hidden", () => {
 
   it("leaves a hidden event out of visibleEvents", () => {
     expect(content.shownEvents(["B"]).map(e => e.index)).toEqual([0, 2, 3, 4]);
+  });
+});
+
+const kStation = { network: "AK", station: "K204", location: "", channel: "HNZ" };
+
+type StudentEventSpec = { start: string; end: string; eventType: string };
+
+/** A model's events table to which a student has added events. */
+function withStudentEvents(table: ReturnType<typeof createEventsDataSet>, events: StudentEventSpec[]) {
+  events.forEach(e => addStudentEvent(table.dataSet, {
+    windowStartMs: Date.parse(e.start), windowEndMs: Date.parse(e.end), eventType: e.eventType,
+    createdBy: "uid", createdAtMs: 0
+  }));
+  return table;
+}
+
+function withDataSets(...dataSets: any[]) {
+  mockedGetSharedModelManager.mockReturnValue({
+    isReady: true,
+    getTileSharedModelsByType: (_self: any, type: any) => type === SharedDataSet ? dataSets : [],
+  } as any);
+}
+
+describe("student events", () => {
+  afterEach(() => mockedGetSharedModelManager.mockReset());
+
+  const modelTable = () => createEventsDataSet([
+    { windowStart: "2026-02-01T00:00:00Z", windowEnd: "2026-02-01T00:01:00Z", eventType: "Earthquake" },
+    { windowStart: "2026-02-01T01:00:00Z", windowEnd: "2026-02-01T01:01:00Z", eventType: "Earthquake" },
+  ]);
+
+  it("numbers student and model events together in time order", () => {
+    withDataSets(withStudentEvents(modelTable(), [
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:30Z", eventType: "Noise" }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(content.events.map(e => [e.index, e.eventType, e.source])).toEqual([
+      [0, "Earthquake", "model"], [1, "Noise", "student"], [2, "Earthquake", "model"]
+    ]);
+  });
+
+  it("keeps a model event that a student event overlaps", () => {
+    withDataSets(withStudentEvents(modelTable(), [
+      { start: "2026-02-01T00:00:30Z", end: "2026-02-01T00:02:00Z", eventType: kUnknownEventType }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(content.events.map(e => e.source)).toEqual(["model", "student", "model"]);
+  });
+
+  it("lists the model's types, then the student's, Unknown among them", () => {
+    withDataSets(withStudentEvents(modelTable(), [
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" },
+      { start: "2026-02-01T00:40:00Z", end: "2026-02-01T00:41:00Z", eventType: kUnknownEventType }
+    ]));
+    const content = TimelineContentModel.create();
+    expect(Array.from(content.eventTypeColorWords.entries())).toEqual([
+      ["Earthquake", "blue"], ["Noise", "orange"], [kUnknownEventType, "default"]
+    ]);
+  });
+
+  it("takes the model's name from its own events, never a student's", () => {
+    const table = withStudentEvents(createEventsDataSet([]), [
+      { start: "2026-02-01T00:30:00Z", end: "2026-02-01T00:31:00Z", eventType: "Noise" }
+    ]);
+    withDataSets(table);
+    const content = TimelineContentModel.create();
+    expect(content.modelLabel).toBe("");
+
+    addCasesToDataSet(table.dataSet, [{ eventType: "Earthquake", windowStart: "2026-02-01T01:00:00Z",
+      windowEnd: "2026-02-01T01:01:00Z", modelLabel: "Seismic CNN" }]);
+    expect(content.modelLabel).toBe("Seismic CNN");
+  });
+
+  it("lists only the types that have events", () => {
+    withDataSets(modelTable());
+    const content = TimelineContentModel.create();
+    expect(content.eventTypeColorWords.has("Noise")).toBe(false);
+  });
+});
+
+describe("creating an event", () => {
+  const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
+  const dataEnd = DateTime.fromISO("2026-02-02T00:00:00.000Z");
+  let content: ReturnType<typeof TimelineContentModel.create>;
+
+  beforeEach(() => {
+    mockedGetSharedModelManager.mockReturnValue({
+      isReady: true,
+      getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+        ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
+    } as any);
+    content = TimelineContentModel.create();
+    content.fitToData();
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    mockedGetSharedModelManager.mockReset();
+  });
+  const finishAnimation = () => jest.advanceTimersByTime(kViewAnimationMs + 50);
+
+  it("arming turns marker placement off, and placing a marker disarms it", () => {
+    content.startPlacingMarker();
+    content.startCreatingEvent();
+    expect(content.isPlacingMarker).toBe(false);
+    expect(content.isCreatingEvent).toBe(true);
+    content.startPlacingMarker();
+    expect(content.isCreatingEvent).toBe(false);
+  });
+
+  it("a click zooms to 6 minutes around it and opens a 90-second window", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.startCreatingEvent();
+    content.beginPendingEvent(click);
+    finishAnimation();
+    expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+    expect(content.viewStartTime!.toMillis() + kNewEventViewSeconds * 500).toBe(click.toMillis());
+    expect(content.pendingEvent).toEqual({
+      startMs: click.toMillis() - kNewEventWindowSeconds * 500,
+      endMs: click.toMillis() + kNewEventWindowSeconds * 500
+    });
+  });
+
+  it("keeps the window inside the data near its edge", () => {
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataStart.plus({ seconds: 10 }));
+    expect(content.pendingEvent!.startMs).toBe(dataStart.toMillis());
+  });
+
+  it("refuses a window shorter than a second or out of order", () => {
+    content.startCreatingEvent();
+    content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    const before = { ...content.pendingEvent };
+    const s = content.pendingEvent!.startMs;
+    content.setPendingEventWindow(s, s + 500);
+    content.setPendingEventWindow(s + 10_000, s);
+    expect(content.pendingEvent).toEqual(before);
+  });
+
+  it("cancel discards the event and restores the view", () => {
+    const { viewStartTimeISO, viewEndTimeISO } = content;
+    content.startCreatingEvent();
+    content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    finishAnimation();
+    content.cancelEventCreation();
+    finishAnimation();
+    expect(content.pendingEvent).toBeUndefined();
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.viewStartTime?.toMillis()).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
+    expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
+  });
+
+  describe("panning with the event open", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    beforeEach(() => {
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      finishAnimation();
+    });
+
+    it("carries the window along, keeping its place in the view and its width", () => {
+      const { startMs, endMs } = content.pendingEvent!;
+      content.panRight();
+      const shiftMs = kNewEventViewSeconds * 1000 / 4;
+      expect(content.pendingEvent).toEqual({ startMs: startMs + shiftMs, endMs: endMs + shiftMs });
+
+      const viewStart = content.viewStartMs!;
+      content.panView(DateTime.fromMillis(viewStart - 60_000), DateTime.fromMillis(viewStart + 300_000));
+      expect(content.pendingEvent).toEqual({ startMs: startMs + shiftMs - 60_000, endMs: endMs + shiftMs - 60_000 });
+    });
+
+    it("keeps the chosen type", () => {
+      content.setPendingEventType("Train");
+      content.panLeft();
+      expect(content.pendingEvent!.eventType).toBe("Train");
+    });
+
+    it("stops with the view at the edge of the data", () => {
+      const widthMs = content.pendingEvent!.endMs - content.pendingEvent!.startMs;
+      content.panBy(-24 * 3600);
+      expect(content.viewStartMs).toBe(dataStart.toMillis());
+      expect(content.pendingEvent!.endMs - content.pendingEvent!.startMs).toBe(widthMs);
+      expect(content.pendingEvent!.startMs).toBeGreaterThanOrEqual(dataStart.toMillis());
+    });
+
+    it("stays put on a zoom", () => {
+      const pending = { ...content.pendingEvent };
+      content.zoom(2);
+      expect(content.pendingEvent).toEqual(pending);
+    });
+  });
+
+  describe("the zoom to the new event", () => {
+    const click = DateTime.fromISO("2026-02-01T06:00:00.000Z");
+
+    it("passes through the scales between as one zoom about a single fixed time", () => {
+      const fromStart = content.viewStartMs!;
+      const fromRange = content.viewRangeMs!;
+      const toRange = kNewEventViewSeconds * 1000;
+      const toStart = click.toMillis() - toRange / 2;
+      // The time at the same place in the view before and after.
+      const fixed = (toStart * fromRange - fromStart * toRange) / (fromRange - toRange);
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      expect(content.viewRangeMs!).toBeLessThan(fromRange);
+      expect(content.viewRangeMs!).toBeGreaterThan(toRange);
+      const placeNow = (fixed - content.viewStartMs!) / content.viewRangeMs!;
+      expect(placeNow).toBeCloseTo((fixed - fromStart) / fromRange, 6);
+    });
+
+    it("saves only the view it ends on", () => {
+      const { viewStartTimeISO } = content;
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      expect(content.viewStartTimeISO).toBe(viewStartTimeISO);
+      finishAnimation();
+      expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+      expect(DateTime.fromISO(content.viewStartTimeISO!).toMillis()).toBe(content.viewStartMs);
+    });
+
+    it("cancelled midway, goes back to the view the student started from", () => {
+      const { viewStartTimeISO, viewEndTimeISO } = content;
+      content.startCreatingEvent();
+      content.beginPendingEvent(click);
+      jest.advanceTimersByTime(kViewAnimationMs / 2);
+      content.cancelEventCreation();
+      finishAnimation();
+      expect(content.viewStartMs).toBe(DateTime.fromISO(viewStartTimeISO!).toMillis());
+      expect(content.viewEndMs).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
+    });
+
+    it("jumps straight there for someone who asks for reduced motion", () => {
+      const matchMedia = window.matchMedia;
+      window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any;
+      try {
+        content.startCreatingEvent();
+        content.beginPendingEvent(click);
+        expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+      } finally {
+        window.matchMedia = matchMedia;
+      }
+    });
+  });
+
+  describe("saveStudentEvent", () => {
+    let linked: any[];
+    let model: ReturnType<typeof createEventsDataSet>;
+
+    beforeEach(() => {
+      model = createEventsDataSet([
+        { windowStart: "2026-02-01T06:00:00Z", windowEnd: "2026-02-01T06:01:00Z", eventType: "Earthquake" },
+        { windowStart: "2026-02-01T18:00:00Z", windowEnd: "2026-02-01T18:01:00Z", eventType: "Earthquake" },
+      ]);
+      // Observable, as the real manager's shared model map is, so views see an added table.
+      linked = observable.array([model]);
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: true,
+        addTileSharedModel: (_self: any, sm: any) => linked.push(sm),
+        getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+          ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }]
+          : type === SharedDataSet ? linked : [],
+      } as any);
+      content = TimelineContentModel.create();
+      content.fitToData();
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+    });
+
+    it("does nothing until a type is chosen", () => {
+      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(linked).toHaveLength(1);
+      expect(content.pendingEvent).toBeDefined();
+    });
+
+    // So that a table, data card or graph made from the Timeline shows every event.
+    it("adds the event to the model's events table", () => {
+      content.setPendingEventType("Noise");
+      expect(content.saveStudentEvent("uid")).toBe(true);
+      expect(linked).toHaveLength(1);
+      expect(model.dataSet.cases).toHaveLength(3);
+    });
+
+    it("makes an events table, once, when the Timeline has none", () => {
+      linked.splice(0);
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T20:00:00.000Z"));
+      content.setPendingEventType(kUnknownEventType);
+      content.saveStudentEvent("uid");
+      expect(linked).toHaveLength(1);
+      expect(content.events.map(e => [e.eventType, e.source])).toEqual([
+        ["Noise", "student"], [kUnknownEventType, "student"]
+      ]);
+    });
+
+    it("reports no save, and keeps the event, when there is no table to add it to", () => {
+      mockedGetSharedModelManager.mockReturnValue({
+        isReady: false,
+        getTileSharedModelsByType: (_self: any, type: any) => type === SharedSeismogram
+          ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
+      } as any);
+      content.setPendingEventType("Noise");
+      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.pendingEvent).toBeDefined();
+    });
+
+    it("numbers the new event in time order, selects it, and ends creation", () => {
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Noise", "Earthquake"]);
+      expect(content.selectedEventLabel).toBe("Event 2");
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
+
+    it("selects the saved event, not an earlier one that starts at the same time", () => {
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+      const { startMs, endMs } = content.pendingEvent!;
+      content.setPendingEventWindow(startMs, endMs - 10_000);
+      content.setPendingEventType("Traffic");
+      content.saveStudentEvent("uid");
+      expect(content.selectedEvent?.eventType).toBe("Traffic");
+    });
   });
 });

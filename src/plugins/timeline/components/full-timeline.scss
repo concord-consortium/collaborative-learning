@@ -6,6 +6,7 @@ $full-timeline-overlay-color: $workspace-teal;
 
 .full-timeline-area {
   margin-top: 16px;
+  position: relative;
 
   .full-timeline {
     background-color: white;
@@ -69,6 +70,16 @@ $full-timeline-overlay-color: $workspace-teal;
   .full-timeline.read-only .full-timeline-overlay {
     background-color: rgba($full-timeline-overlay-color, 0.3);
     cursor: default;
+  }
+
+  // The strip always shows the whole timeline, so there is nothing to scroll and no bar is drawn.
+  // Its thumb stays in the page as the keyboard and screen-reader control for the view.
+  .dynamic-scrollbar {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    width: 1px;
   }
 
   // The scrollbar thumb is the keyboard control for the view, and the overlay shows its focus.

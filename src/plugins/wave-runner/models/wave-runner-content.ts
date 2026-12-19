@@ -13,8 +13,9 @@ import { processUncoveredRanges } from "../../../models/stores/seismic/seismic-c
 import { processEnvelopeCoverage } from "../../../models/stores/seismic/seismic-envelope-processor";
 import { getUncoveredRanges, loadEvents } from "../../../models/stores/seismic/seismic-event-service";
 import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
-import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
+import { addCasesToDataSet } from "../../../models/data/data-set";
 import { addEventNumberColumn } from "../../shared-seismogram/event-number-column";
+import { createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
@@ -105,10 +106,17 @@ export const WaveRunnerContentModel = TileContentModel
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
     },
+    /** The model's rows: a Timeline sharing the table adds students' events to it. */
+    get modelEventCaseIds(): string[] {
+      const dataSet = self.eventsDataSet?.dataSet;
+      return dataSet?.cases.map(c => c.__id__).filter(id => getEventSource(dataSet, id) === "model") ?? [];
+    }
+  }))
+  .views(self => ({
     get eventsFound() {
       return self.isRunning || self.isPaused
         ? self.detectedEvents.length
-        : self.eventsDataSet?.dataSet.cases.length;
+        : self.eventsDataSet && self.modelEventCaseIds.length;
     },
     get eventTypesFound() {
       if (self.isRunning || self.isPaused) {
@@ -119,8 +127,8 @@ export const WaveRunnerContentModel = TileContentModel
         const dataSet = self.eventsDataSet?.dataSet;
         const attrId = dataSet?.attrFromName(kEventTypeAttributeName)?.id;
         if (attrId) {
-          dataSet?.cases.forEach(aCase => {
-            const type = dataSet.getStrValue(aCase.__id__, attrId);
+          self.modelEventCaseIds.forEach(caseId => {
+            const type = dataSet.getStrValue(caseId, attrId);
             if (type) typesFound.add(type);
           });
         }
@@ -221,14 +229,7 @@ export const WaveRunnerContentModel = TileContentModel
       const smm = getSharedModelManager(self);
       if (!smm?.isReady) return undefined;
 
-      const dataSet = DataSet.create();
-      addAttributeToDataSet(dataSet, { name: kEventTypeAttributeName });
-      addAttributeToDataSet(dataSet, { name: "windowStart" });
-      addAttributeToDataSet(dataSet, { name: "windowEnd" });
-      addAttributeToDataSet(dataSet, { name: "confidence" });
-      addAttributeToDataSet(dataSet, { name: "modelLabel" });
-
-      const sharedDataSet = SharedDataSet.create({ dataSet });
+      const sharedDataSet = SharedDataSet.create({ dataSet: createEventsDataSet() });
       smm.addTileSharedModel(self, sharedDataSet);
       return sharedDataSet;
     },

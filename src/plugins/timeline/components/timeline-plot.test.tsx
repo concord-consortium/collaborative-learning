@@ -18,7 +18,9 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
-import { kMinViewRangeSeconds, TimelineContentModel, TimelineContentModelType } from "../models/timeline-content";
+import {
+  kMinViewRangeSeconds, kNewEventViewSeconds, TimelineContentModel, TimelineContentModelType
+} from "../models/timeline-content";
 import { TimelinePlot } from "./timeline-plot";
 
 // The timeline tile needs to be registered so TileModel.create
@@ -33,6 +35,12 @@ jest.mock("../../../models/tiles/tile-environment", () => ({
 const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction<typeof getSharedModelManager>;
 
 beforeAll(mockPointerEvents);
+
+// The zoom into a new event animates; the model tests cover that. Here the view lands at once, as it
+// does for someone who asks for reduced motion.
+const realMatchMedia = window.matchMedia;
+beforeAll(() => { window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any; });
+afterAll(() => { window.matchMedia = realMatchMedia; });
 
 describe("TimelinePlot", () => {
   const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
@@ -483,6 +491,56 @@ describe("TimelinePlot", () => {
       const { content, plot } = renderPlot(dataStart, dataEnd);
       fireEvent.pointerMove(plot, { clientX: 500 });
       expect(content.hoverTime).toBeUndefined();
+    });
+  });
+
+  describe("creating an event", () => {
+    it("opens the pending event on a click instead of zooming", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+
+      click(plot, 500);
+
+      expect(content.pendingEvent).toBeDefined();
+      expect(content.viewRangeSeconds).toBeCloseTo(kNewEventViewSeconds, 3);
+    });
+
+    it("ignores clicks once the event is pending", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      click(plot, 500);
+      const pending = { ...content.pendingEvent };
+      const viewStartISO = content.viewStartTimeISO;
+
+      click(plot, 800);
+      click(plot, 200, true);
+
+      expect(content.pendingEvent).toEqual(pending);
+      expect(content.viewStartTimeISO).toBe(viewStartISO);
+    });
+
+    it("cancels on Escape from inside the tile", () => {
+      const { content } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      screen.getByTestId("tile-control").focus();
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
+
+    // Clicks are ignored while the event is pending, so no cursor should promise a zoom.
+    it("shows the placing cursor until the event is pending, then a neutral one", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      expect(plot).toHaveClass("placing");
+
+      click(plot, 500);
+
+      expect(plot).not.toHaveClass("placing");
+      expect(plot).not.toHaveClass("zoom-in");
+      expect(plot).toHaveClass("pending");
     });
   });
 });

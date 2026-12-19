@@ -70,11 +70,8 @@ describe("CustomSelect accessibility", () => {
     expect(document.activeElement).not.toBe(januaryOption);
   });
 
-  // Bug B: useDropdown's handleListKeyDown calls preventDefault()+close() on Escape but never
-  // stopPropagation(), so in a real page the key keeps bubbling into whatever wraps the list (in
-  // the WaveRunner date picker, a React Aria Popover that dismisses itself on Escape, discarding
-  // the pending pick along with the month list). CustomSelect's onKeyDown now runs the hook's
-  // handler first, then stops Escape specifically from propagating further.
+  // A React Aria Popover around the list (the WaveRunner date picker) closes on Escape, and a
+  // tile's focus trap, listening on document in the capture phase, deselects the tile.
   it("stops Escape from propagating past the list, without swallowing other keys", async () => {
     const onAncestorKeyDown = jest.fn();
     render(
@@ -89,6 +86,18 @@ describe("CustomSelect accessibility", () => {
     fireEvent.keyDown(listbox, { key: "Escape" });
     expect(onAncestorKeyDown).not.toHaveBeenCalled();
     // The hook's own Escape behavior (closing the list) must still happen.
+    expect(screen.getByTestId("custom-select-header")).not.toHaveClass("show-list");
+
+    // The same with focus left on the header, where a mouse click puts it, and against a listener
+    // that runs before React's.
+    const onDocumentKeyDown = jest.fn();
+    document.addEventListener("keydown", onDocumentKeyDown, true);
+    openList();
+    await flushOpenEffect();
+    screen.getByTestId("custom-select-header").focus();
+    fireEvent.keyDown(screen.getByTestId("custom-select-header"), { key: "Escape" });
+    document.removeEventListener("keydown", onDocumentKeyDown, true);
+    expect(onDocumentKeyDown).not.toHaveBeenCalled();
     expect(screen.getByTestId("custom-select-header")).not.toHaveClass("show-list");
 
     // Re-open and confirm a key CustomSelect does not special-case (ArrowDown) still reaches
@@ -145,5 +154,33 @@ describe("CustomSelect action items", () => {
     expect(screen.getByRole("option", { name: "April" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("option", { name: "March" })).not.toHaveAttribute("aria-selected");
     expect(container.querySelector("[data-test=custom-select-title]")).toHaveTextContent(/^April$/);
+  });
+});
+
+describe("CustomSelect allowNoSelection", () => {
+  it("selects nothing until an item is marked selected, and focuses the first item on open", async () => {
+    const { container, rerender } = render(<CustomSelect allowNoSelection items={makeItems("")} />);
+    openList();
+    await flushOpenEffect();
+
+    const options = screen.getAllByRole("option");
+    options.forEach(o => {
+      expect(o).not.toHaveAttribute("aria-selected");
+      expect(o).not.toHaveClass("selected");
+    });
+    expect(document.activeElement).toBe(options[0]);
+    expect(container.querySelector(".header")).toHaveTextContent("");
+
+    rerender(<CustomSelect allowNoSelection items={makeItems("March")} />);
+    expect(screen.getByRole("option", { name: "March" })).toHaveAttribute("aria-selected", "true");
+    expect(container.querySelector(".header")).toHaveTextContent(/^March$/);
+
+    rerender(<CustomSelect allowNoSelection items={makeItems("")} />);
+    expect(screen.getByRole("option", { name: "March" })).not.toHaveAttribute("aria-selected");
+  });
+
+  it("still falls back to the first item without the prop", () => {
+    render(<CustomSelect items={makeItems("")} />);
+    expect(screen.getByTestId("custom-select-header")).toHaveTextContent(/^January$/);
   });
 });
