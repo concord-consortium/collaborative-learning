@@ -392,6 +392,21 @@ describe("FlowchartToolComponent", () => {
       expect(content.getNode(diamondId)).toMatchObject({ x: 210, y: 10 });
     });
 
+    it("keeps an arrow key that moves shapes from the tile, which takes ArrowUp to leave the shapes", () => {
+      const { shape } = renderTile();
+      const outside = jest.fn();
+      document.addEventListener("keydown", outside);
+      try {
+        keyDown(shapeNode(shape, rectId), "ArrowUp");
+        expect(outside).toHaveBeenCalledTimes(1);
+        act(() => { content.setSelectedIds([rectId]); });
+        keyDown(shapeNode(shape, rectId), "ArrowUp");
+        expect(outside).toHaveBeenCalledTimes(1);
+      } finally {
+        document.removeEventListener("keydown", outside);
+      }
+    });
+
     it("the arrow keys leave the shapes and the key's default action alone when no shape is selected", () => {
       const { shape } = renderTile();
       const event = keyDown(shapeNode(shape, rectId), "ArrowDown");

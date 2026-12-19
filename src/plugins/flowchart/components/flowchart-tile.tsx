@@ -327,8 +327,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         .filter(node => content.isSelected(node.id))
         .map(node => ({ id: node.id, x: node.x + arrowMove.x, y: node.y + arrowMove.y }));
       if (!moves.length) return;
-      // One action per key press, so each press is one undo step.
+      // One action per key press, so each press is one undo step. Kept from the tile, which takes
+      // ArrowUp to move focus out to the tile itself.
       e.preventDefault();
+      e.stopPropagation();
       content.moveNodes(moves);
       return;
     }
