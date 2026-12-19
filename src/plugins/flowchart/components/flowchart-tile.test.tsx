@@ -560,12 +560,12 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("ends the edit when the shape is removed, such as by undo", () => {
-      const { canvas, textBox: box, editByDoubleClick } = renderForEditing();
+      const { node, textBox: box, editByDoubleClick } = renderForEditing();
       const before = getSnapshot(content.nodes);
       editByDoubleClick(rectId);
       act(() => { content.deleteNodes([rectId]); });
       expect(box()).toBeNull();
-      expect(canvas()).toHaveFocus();
+      expect(node(diamondId)).toHaveFocus();
       // Redo would bring the same shape back; the edit stays over.
       act(() => { applySnapshot(content.nodes, before); });
       expect(content.getNode(rectId)).toBeDefined();

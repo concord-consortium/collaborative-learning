@@ -242,7 +242,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
   useLayoutEffect(() => {
     const node = nodeRef.current;
     return () => {
-      if (node && node === document.activeElement) focusNeighbor(node);
+      if (node?.contains(document.activeElement)) focusNeighbor(node);
     };
   }, []);
   // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.

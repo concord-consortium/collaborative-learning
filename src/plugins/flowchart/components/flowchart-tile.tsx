@@ -136,13 +136,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
 
   // Undo or another user can remove the shape or wire being edited. The edit ends, and focus goes
-  // back to the canvas unless it has already moved somewhere else.
+  // back to the canvas unless it has already moved somewhere else. A removed shape passes focus on itself.
   const edited = labelEdit && !readOnly ? getLabeled(labelEdit.id) : undefined;
   useEffect(() => {
     if (labelEdit && !edited) {
       updateLabelEdit(null);
       const focused = document.activeElement;
-      if (focused === document.body || focused?.closest(".flowchart-label-editor")) {
+      const wireEditor = focused?.closest(".flowchart-label-editor") && !focused.closest(".flowchart-node");
+      if (focused === document.body || wireEditor) {
         canvasRef.current?.focus();
       }
     }
