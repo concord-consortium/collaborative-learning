@@ -60,10 +60,12 @@ function ConnectionPoints({ wireStart, wiring, shapeLabel }: IConnectionPointsPr
   return (
     <>
       {kFlowchartPoints.map(point => {
+        // Out of the Tab order, a point can still have focus, so the browser doesn't take focus away
+        // from it before its shape can (see ShapeNode).
         const a11yProps = wiring
           ? { tabIndex: 0, role: "button", "aria-label": `${kPointNames[point]} of ${shapeLabel}`,
               "aria-pressed": point === wireStart }
-          : {};
+          : { tabIndex: -1 };
         return (
           <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
             isConnectableStart={!!wiring} data-testid={`flowchart-point-${point}`} {...a11yProps}
@@ -135,6 +137,8 @@ interface ILabelEditorProps {
   ariaLabel: string;
   /** The text box's position and size, for the text typed so far. */
   layout: (text: string) => React.CSSProperties;
+  /** What gets focus back when the edit ends, if not the shape the text box is in. */
+  owner?: React.RefObject<HTMLElement | SVGElement>;
 }
 
 /** True while an input method (IME) is composing, when Enter and Escape belong to the IME. */
@@ -143,19 +147,21 @@ function isComposing(e: KeyboardEvent) {
 }
 
 /**
- * Ends an edit from its text box, then gives focus back to the shape if Tab can reach it, else the
- * canvas, so the keys work on the selection again. end() runs first, so the blur that follows finds
- * no edit to save.
+ * Ends an edit from its text box, then gives focus back to the shape or wire being edited if Tab can
+ * reach it, else the canvas, so the keys work on the selection again. end() runs first, so the blur
+ * that follows finds no edit to save.
  */
-function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
-  const returnTo = textArea?.closest<HTMLElement>(".flowchart-node[tabindex='0']")
-    ?? textArea?.closest<HTMLElement>(".flowchart-canvas");
+function endEdit(textArea: HTMLTextAreaElement | null, end: () => void, owner?: HTMLElement | SVGElement | null) {
+  const edited = owner ?? textArea?.closest<HTMLElement>(".flowchart-node");
+  const returnTo = edited?.getAttribute("tabindex") === "0"
+    ? edited
+    : textArea?.closest<HTMLElement>(".flowchart-canvas");
   end();
   returnTo?.focus();
 }
 
 /** A text box for editing a shape's or a wire's label. */
-export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILabelEditorProps) {
+export function LabelEditor({ text: startText, editor, ariaLabel, layout, owner }: ILabelEditorProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   // The text box keeps its own text. React Flow hands a shape its data one render late, so a text
   // box showing the text from there would be set back after each keystroke, moving the cursor.
@@ -178,11 +184,11 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILab
       e.stopPropagation();
       if (isComposing(e)) return;
       e.preventDefault();
-      endEdit(textAreaRef.current, onCancel);
+      endEdit(textAreaRef.current, onCancel, owner?.current);
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [onCancel]);
+  }, [onCancel, owner]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Keys typed here are for the text, not the document's shortcuts (such as Cmd+Z for undo).
@@ -191,7 +197,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILab
     if (e.key !== "Enter" || e.shiftKey || isComposing(e.nativeEvent)) return;
     e.preventDefault();
     // Holding down the Enter that opened the text box doesn't also close it.
-    if (!e.repeat) endEdit(textAreaRef.current, editor.onSave);
+    if (!e.repeat) endEdit(textAreaRef.current, editor.onSave, owner?.current);
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -232,18 +238,38 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
 const kShapeNames: Record<FlowchartShape, string> = { rectangle: "Rectangle", diamond: "Diamond" };
 
 /** What a screen reader calls a shape: its type and its text, as the Drawing tile names its objects. */
-function shapeAriaLabel(shape: FlowchartShape, text: string) {
+export function shapeAriaLabel(shape: FlowchartShape, text: string) {
   const words = text.replace(/\s+/g, " ").trim();
   return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
 }
 
-/** Gives focus to the shape after this one, or else the one before it, or else the canvas. */
-function focusNeighbor(node: HTMLElement) {
-  const shapes = Array.from(node.closest(".react-flow__nodes")
-    ?.querySelectorAll<HTMLElement>(".flowchart-node[tabindex='0']") ?? []);
-  const index = shapes.indexOf(node);
-  const neighbor = index < 0 ? undefined : shapes[index + 1] ?? shapes[index - 1];
-  (neighbor ?? node.closest<HTMLElement>(".flowchart-canvas"))?.focus();
+/**
+ * What Tab walks in the canvas, in order: each shape followed by the wires that leave it, or the
+ * shapes' points while a wire tool is in use. (In the page, all the wires come before the shapes.)
+ */
+export function flowchartTabStops(canvas: Element): (HTMLElement | SVGElement)[] {
+  const stops = Array.from(canvas.querySelectorAll<HTMLElement>(".react-flow__nodes [tabindex='0']"));
+  return stops.flatMap(stop => {
+    if (!stop.classList.contains("flowchart-node")) return [stop];
+    const shapeId = stop.closest(".react-flow__node")?.getAttribute("data-id");
+    const wires = canvas.querySelectorAll<SVGElement>(`.flowchart-wire[tabindex='0'][data-source="${shapeId}"]`);
+    return [stop, ...Array.from(wires)];
+  });
+}
+
+/**
+ * Gives focus to what Tab reaches after a shape or wire that is being removed, or else before it, or
+ * else the canvas. A removed shape's points are skipped, and its wires are already gone from the page.
+ */
+export function focusNeighbor(removed: Element) {
+  const canvas = removed.closest<HTMLElement>(".flowchart-canvas");
+  if (!canvas) return;
+  const stops = flowchartTabStops(canvas);
+  const first = stops.findIndex(stop => removed.contains(stop));
+  const neighbor = first < 0
+    ? undefined
+    : stops.find((stop, i) => i > first && !removed.contains(stop)) ?? stops[first - 1];
+  (neighbor ?? canvas).focus();
 }
 
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
@@ -264,7 +290,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
     };
   }, []);
   // Putting the wire tool away hides the points from Tab, so a focused one passes focus to its shape.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = nodeRef.current;
     if (focusable && document.activeElement?.classList.contains("flowchart-point") &&
         node?.contains(document.activeElement)) {

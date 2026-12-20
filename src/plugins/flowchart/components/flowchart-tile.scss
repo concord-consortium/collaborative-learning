@@ -51,6 +51,12 @@
         background: #777;
       }
 
+      // The browser takes focus away from a hidden element, so a focused point stays visible until
+      // its shape takes focus, when the wire tool is put away (see ShapeNode).
+      &:focus {
+        visibility: visible;
+      }
+
       &.react-flow__handle-top {
         top: 0;
       }

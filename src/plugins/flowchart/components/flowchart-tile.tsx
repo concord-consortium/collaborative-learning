@@ -18,8 +18,10 @@ import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
-import { IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle } from "./flowchart-nodes";
-import { IFlowchartWireData, kFlowchartEdgeTypes } from "./flowchart-wire";
+import {
+  flowchartTabStops, IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle, shapeAriaLabel
+} from "./flowchart-nodes";
+import { IFlowchartWireData, kFlowchartEdgeTypes, wireAriaLabel } from "./flowchart-wire";
 import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
@@ -182,6 +184,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     };
   });
 
+  const shapeName = (id: string) => {
+    const node = content.getNode(id);
+    return node ? shapeAriaLabel(node.shape, node.text) : "";
+  };
   const edges: Edge<IFlowchartWireData>[] = content.wireList.map(wire => ({
     id: wire.id,
     type: "wire",
@@ -192,7 +198,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     markerStart: wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
-    data: { text: wire.text, editor: wire === edited ? editor : undefined },
+    data: {
+      text: wire.text,
+      editor: wire === edited ? editor : undefined,
+      // Tab reaches wires where it reaches shapes.
+      ariaLabel: !readOnly && !wireTool
+        ? wireAriaLabel(shapeName(wire.fromNode), shapeName(wire.toNode), wire.text)
+        : undefined
+    },
     selected: !readOnly && content.isSelected(wire.id),
     // Only a selected wire's ends can be dragged.
     updatable: !wireTool && content.isSelected(wire.id)
@@ -304,14 +317,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
   // button, and the arrow keys move the selected shapes. Enter edits the label of the selected shape or
-  // wire, when there is just one. The keys are handled on the canvas, shape or point that has focus, so
+  // wire, when there is just one. The keys are handled on the canvas, shape, wire or point that has focus, so
   // typing in the tile's title never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Only when the canvas, a shape or a point has focus, not a zoom button, link or label editor inside it.
+    // Only when the canvas, a shape, a wire or a point has focus, not a zoom button, link or label editor.
     const target = e.target as HTMLElement;
     const focusedPoint = pointEnd(target);
-    if ((target !== e.currentTarget && !target.classList.contains("flowchart-node") && !focusedPoint)
-        || readOnly) return;
+    const onShapeOrWire = target.classList.contains("flowchart-node") || target.classList.contains("flowchart-wire");
+    if ((target !== e.currentTarget && !onShapeOrWire && !focusedPoint) || readOnly) return;
     const otherModifiers = e.metaKey || e.ctrlKey || e.altKey;
     const noModifiers = !e.shiftKey && !otherModifiers;
     // Enter or Space on a focused point starts or finishes a wire, as a click on it does. The point's
@@ -323,10 +336,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       }
       return;
     }
-    // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
-    // label instead, as in the Drawing tile. With Shift, either key adds the shape to the selection or
+    // Enter or Space on a focused shape or wire selects it alone. Enter on one already selected edits
+    // its label instead, as in the Drawing tile. With Shift, either key adds it to the selection or
     // takes it out.
-    const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id");
+    const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id") ?? target.dataset.wireid;
     if (focusedId && !otherModifiers && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       if (e.shiftKey) {
@@ -486,14 +499,32 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               onRegisterTileApi={onRegisterTileApi}
               onUnregisterTileApi={onUnregisterTileApi}
               getTitleElement={() => getEditableTitleElement(tileElt)}
+              // The shapes and wires, which leave out the zoom controls. The focus trap stalls on a slot
+              // with nothing focusable, so they are only reported while there is something.
               getContentElement={() => {
-                // Tab walks the shapes, or their points while a wire tool is in use, and leaves out
-                // the zoom controls. The focus trap stalls on a slot with nothing focusable, so the
-                // shapes are only reported while there is one.
-                const shapes = canvasRef.current?.querySelector<HTMLElement>(".react-flow__nodes");
-                return shapes?.querySelector("[tabindex='0']") ? shapes : undefined;
+                const viewport = canvasRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
+                return viewport?.querySelector("[tabindex='0']") ? viewport : undefined;
               }}
-              // Escape on a shape clears the selection, if there is one, before it leaves the tile.
+              // Tab walks the order flowchartTabStops gives, rather than the page's, which has every
+              // wire before any shape. Geometry's content Tab handler does the same.
+              focusContent={({ entryMode }) => {
+                const stops = canvasRef.current ? flowchartTabStops(canvasRef.current) : [];
+                const stop = entryMode === "reverse" ? stops[stops.length - 1] : stops[0];
+                stop?.focus();
+                return !!stop;
+              }}
+              tabHandlers={{
+                content: (e, reverse) => {
+                  const stops = canvasRef.current ? flowchartTabStops(canvasRef.current) : [];
+                  const index = stops.findIndex(stop => stop === document.activeElement);
+                  const next = index < 0 ? undefined : stops[index + (reverse ? -1 : 1)];
+                  if (!next) return "exit";
+                  e.preventDefault();
+                  next.focus();
+                  return "handled";
+                }
+              }}
+              // Escape on a shape or wire clears the selection, if there is one, before it leaves the tile.
               escapeHandlers={{
                 content: () => {
                   if (!content.hasSelection) return "exit";

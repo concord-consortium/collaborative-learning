@@ -339,7 +339,7 @@ describe("FlowchartToolComponent", () => {
     it("skips the points while no wire tool is in use", () => {
       const { node } = renderTile();
       node(rectId).querySelectorAll(".flowchart-point").forEach(p => {
-        expect(p).not.toHaveAttribute("tabindex");
+        expect(p).toHaveAttribute("tabindex", "-1");
         expect(p).not.toHaveAttribute("role");
       });
     });
@@ -384,6 +384,106 @@ describe("FlowchartToolComponent", () => {
       keyDown(right, "Escape");
       expect(content.wireTool).toBeUndefined();
       expect(node(rectId)).toHaveFocus();
+    });
+
+    describe("wires", () => {
+      let outId: string;
+      let backId: string;
+      beforeEach(() => {
+        outId = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "end").id;
+        backId = content.addWire({ node: diamondId, point: "bottom" }, { node: rectId, point: "bottom" }, "end").id;
+        content.setWireLabel(outId, "yes");
+        mockLayout();
+      });
+      const renderWires = (props: Partial<ITileProps> = {}) => {
+        const result = renderWithApi(props);
+        const api = () => result.onRegisterTileApi.mock.calls[0][0].getFocusableElements();
+        const wire = (id: string) =>
+          result.container.querySelector<HTMLElement>(`.flowchart-wire[data-wireid="${id}"]`)!;
+        // Presses Tab in the content slot, as the tile's focus trap does, and returns what has focus.
+        const tab = (reverse = false) => {
+          const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey: reverse, cancelable: true });
+          let handled = "";
+          act(() => { handled = api().tabHandlers.content(event, reverse); });
+          return handled === "handled" ? document.activeElement : handled;
+        };
+        return { ...result, api, wire, tab };
+      };
+
+      it("reaches each shape followed by the wires that leave it, in both directions", () => {
+        const { node, wire, api, tab, contentElement } = renderWires();
+        expect(contentElement()).toContainElement(wire(outId));
+        act(() => { api().focusContent({ entryMode: "forward" }); });
+        expect(node(rectId)).toHaveFocus();
+        expect(tab()).toBe(wire(outId));
+        expect(tab()).toBe(node(diamondId));
+        expect(tab()).toBe(wire(backId));
+        expect(tab()).toBe("exit");
+        expect(tab(true)).toBe(node(diamondId));
+        act(() => { api().focusContent({ entryMode: "reverse" }); });
+        expect(wire(backId)).toHaveFocus();
+      });
+
+      it("names each wire by its shapes and label for a screen reader, and says whether it is selected", () => {
+        const { wire } = renderWires();
+        expect(wire(outId)).toHaveAttribute("role", "button");
+        expect(wire(outId)).toHaveAttribute("aria-label", "Wire from Rectangle (empty) to Diamond (empty), label yes");
+        expect(wire(backId)).toHaveAttribute("aria-label", "Wire from Diamond (empty) to Rectangle (empty), no label");
+        expect(wire(outId)).toHaveAttribute("aria-pressed", "false");
+        act(() => { content.setSelectedIds([outId]); });
+        expect(wire(outId)).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("skips the wires while a wire tool is in use, and in a read-only copy", () => {
+        content.setWireTool("end");
+        const { wire, unmount } = renderWires();
+        expect(wire(outId)).not.toHaveAttribute("tabindex");
+        unmount();
+        content.setWireTool(undefined);
+        const readOnly = renderWires({ readOnly: true });
+        expect(readOnly.wire(outId)).not.toHaveAttribute("tabindex");
+        expect(readOnly.wire(outId)).not.toHaveAttribute("role");
+      });
+
+      it("selects a focused wire with Enter or Space, toggles it with Shift, and edits its label on Enter", () => {
+        const { wire } = renderWires();
+        wire(outId).focus();
+        keyDown(wire(outId), " ");
+        expect(content.selectedIds).toEqual(new Set([outId]));
+        keyDown(wire(backId), "Enter", { shiftKey: true });
+        expect(content.selectedIds).toEqual(new Set([outId, backId]));
+        keyDown(wire(backId), " ", { shiftKey: true });
+        expect(content.selectedIds).toEqual(new Set([outId]));
+        keyDown(wire(outId), "Enter");
+        const editor = document.querySelector<HTMLTextAreaElement>(".flowchart-label-editor")!;
+        expect(editor).toHaveFocus();
+        act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
+        expect(wire(outId)).toHaveFocus();
+      });
+
+      it("deletes a selected wire with Delete, passing focus to what Tab reaches next", () => {
+        const { node, wire } = renderWires();
+        wire(outId).focus();
+        keyDown(wire(outId), "Enter");
+        keyDown(wire(outId), "Delete");
+        expect(content.getWire(outId)).toBeUndefined();
+        expect(node(diamondId)).toHaveFocus();
+      });
+
+      it("passes focus past a removed shape's own wires", () => {
+        const { node } = renderWires();
+        node(rectId).focus();
+        act(() => { content.deleteNodes([rectId]); });
+        expect(node(diamondId)).toHaveFocus();
+      });
+
+      it("passes focus from a removed shape's focused point to the next shape's point", () => {
+        content.setWireTool("end");
+        const { node } = renderWires();
+        node(rectId).querySelector<HTMLElement>(".flowchart-point[data-handleid='left']")!.focus();
+        act(() => { content.deleteNodes([rectId]); });
+        expect(node(diamondId).querySelector(".flowchart-point[data-handleid='top']")).toHaveFocus();
+      });
     });
 
     it("skips the shapes in a read-only copy, which has no focus trap or screen reader role", () => {
@@ -659,8 +759,8 @@ describe("FlowchartToolComponent", () => {
       return { ...result, wire, label, textBox, editByDoubleClick };
     };
 
-    it("starts editing when the wire is double-clicked, selects it, and saves on Enter", () => {
-      const { canvas, label, textBox, editByDoubleClick } = renderForEditing();
+    it("starts editing when the wire is double-clicked, selects it, and saves on Enter, focusing the wire", () => {
+      const { wire, label, textBox, editByDoubleClick } = renderForEditing();
       const spy = jest.spyOn(content, "setWireLabel");
       const editor = editByDoubleClick(wireId);
       expect(label()).toContainElement(editor);
@@ -674,7 +774,7 @@ describe("FlowchartToolComponent", () => {
       expect(content.getWire(wireId)!.text).toBe("yes");
       expect(textBox()).toBeNull();
       expect(label()).toHaveTextContent("yes");
-      expect(canvas()).toHaveFocus();
+      expect(wire(wireId).querySelector(".flowchart-wire")).toHaveFocus();
     });
 
     it("selects the wire on a click on its label, and edits the label on a double-click", () => {
