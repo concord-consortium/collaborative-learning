@@ -10,6 +10,7 @@ import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
 import { ClueTileAccessibilityBridge } from "../../../hooks/use-clue-accessibility";
+import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
@@ -84,6 +85,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // Whether there were shapes when the tile first rendered (see FlowchartFitViewOnLoad).
   const [hadShapesOnLoad] = useState(() => content.nodes.size > 0);
   const canvasRef = useRef<HTMLDivElement>(null);
+  // Tells a screen reader when a wire is connected or cancelled, which focus alone doesn't show.
+  const { announcerRef, announce } = useLiveAnnouncer();
 
   // The wire tool in use, if any. While one is, clicking or dragging between points places wires and
   // nothing can be selected, dragged or edited.
@@ -184,10 +187,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     };
   });
 
-  const shapeName = (id: string) => {
+  const shapeName = useCallback((id: string) => {
     const node = content.getNode(id);
     return node ? shapeAriaLabel(node.shape, node.text) : "";
-  };
+  }, [content]);
   const edges: Edge<IFlowchartWireData>[] = content.wireList.map(wire => ({
     id: wire.id,
     type: "wire",
@@ -221,8 +224,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     } else {
       content.addWire(wireStart, end, wireTool);
       setWireStart(null);
+      announce(`Connected ${shapeName(wireStart.node)} to ${shapeName(end.node)}`);
     }
-  }, [content, wireStart, wireTool]);
+  }, [announce, content, shapeName, wireStart, wireTool]);
 
   // Clicking anywhere but a point cancels a started wire. Clicks rather than presses, since a tap on
   // a touch screen sends both a touch and a mouse press.
@@ -256,7 +260,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
     content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
-  }, [content, wireTool]);
+    announce(`Connected ${shapeName(drag.from.node)} to ${shapeName(target)}`);
+  }, [announce, content, shapeName, wireTool]);
 
   const handleConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
     const drag = wireDragRef.current;
@@ -306,15 +311,17 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         cancelConnectionRef.current?.();
         setWireDragStart(null);
         setWireStart(null);
+        announce("Cancelled wire");
       } else if (wireStart) {
         setWireStart(null);
+        announce("Cancelled wire");
       } else {
         content.setWireTool(undefined);
       }
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [content, wireStart, wireTool]);
+  }, [announce, content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
   // button, and the arrow keys move the selected shapes. Enter edits the label of the selected shape or
@@ -434,6 +441,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       <div className="tile-content flowchart-tool"
           onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
         <BasicEditableTileTitle />
+        {!readOnly && <div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
         <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
         <div className={classNames("flowchart-canvas", { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
             ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown} onClickCapture={handleWireClick}>

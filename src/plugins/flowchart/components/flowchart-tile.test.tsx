@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { Provider } from "mobx-react";
 import { applySnapshot, getSnapshot } from "mobx-state-tree";
 import React from "react";
@@ -387,6 +387,20 @@ describe("FlowchartToolComponent", () => {
       keyDown(right, "Escape");
       expect(content.wireTool).toBeUndefined();
       expect(node(rectId)).toHaveFocus();
+    });
+
+    it("tells a screen reader when a wire is connected or cancelled", async () => {
+      content.setWireTool("end");
+      const { node, container } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      const liveRegion = container.querySelector("[aria-live='polite']");
+      keyDown(point(rectId, "right"), "Enter");
+      keyDown(point(diamondId, "left"), "Enter");
+      await waitFor(() => expect(liveRegion).toHaveTextContent("Connected Rectangle (empty) to Diamond (empty)"));
+      keyDown(point(rectId, "top"), "Enter");
+      keyDown(point(rectId, "top"), "Escape");
+      await waitFor(() => expect(liveRegion).toHaveTextContent("Cancelled wire"));
     });
 
     it("leaves Escape on a point in another flowchart tile to that tile", () => {
