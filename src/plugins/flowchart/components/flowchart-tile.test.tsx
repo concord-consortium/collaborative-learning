@@ -366,6 +366,9 @@ describe("FlowchartToolComponent", () => {
       expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "false");
       expect(keyDown(point(rectId, "right"), "Enter").defaultPrevented).toBe(true);
       expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "true");
+      // Holding Enter down doesn't finish the wire as a loop.
+      expect(keyDown(point(rectId, "right"), "Enter", { repeat: true }).defaultPrevented).toBe(true);
+      expect(content.wires.size).toBe(0);
       expect(keyDown(point(diamondId, "left"), " ").defaultPrevented).toBe(true);
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
         .toEqual([[rectId, "right", diamondId, "left", "end"]]);
@@ -384,6 +387,22 @@ describe("FlowchartToolComponent", () => {
       keyDown(right, "Escape");
       expect(content.wireTool).toBeUndefined();
       expect(node(rectId)).toHaveFocus();
+    });
+
+    it("leaves Escape on a point in another flowchart tile to that tile", () => {
+      content.setWireTool("end");
+      const otherContent = defaultFlowchartContent();
+      const otherShapeId = otherContent.addNode("rectangle").id;
+      otherContent.setWireTool("end");
+      const { node } = renderTile();
+      const other = renderTile({ model: TileModel.create({ content: otherContent }) });
+      const otherPoint = other.node(otherShapeId).querySelector<HTMLElement>(".flowchart-point[data-handleid='top']")!;
+      keyDown(node(rectId).querySelector(".flowchart-point[data-handleid='right']")!, "Enter");
+      keyDown(otherPoint, "Escape");
+      expect(otherContent.wireTool).toBeUndefined();
+      expect(content.wireTool).toBe("end");
+      const start = node(rectId).querySelector(".flowchart-point[data-handleid='right']");
+      expect(start).toHaveAttribute("aria-pressed", "true");
     });
 
     describe("wires", () => {

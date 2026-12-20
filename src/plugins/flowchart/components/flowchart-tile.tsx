@@ -293,7 +293,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   useEffect(() => {
     if (!wireTool) return;
     const handleEscape = (e: KeyboardEvent) => {
-      const onPoint = e.target instanceof Element && pointEnd(e.target);
+      // Only this tile's own points, since every tile with a wire tool in use listens on the window.
+      const onPoint = e.target instanceof Element && canvasRef.current?.contains(e.target) && pointEnd(e.target);
       if (e.key !== "Escape" || (e.target !== canvasRef.current && !onPoint)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -332,7 +333,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (focusedPoint) {
       if (noModifiers && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
-        clickPoint(focusedPoint);
+        // Holding the key down doesn't also finish the wire it started, as a loop.
+        if (!e.repeat) clickPoint(focusedPoint);
       }
       return;
     }
