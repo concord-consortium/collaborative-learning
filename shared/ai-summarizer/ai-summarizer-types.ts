@@ -11,7 +11,7 @@ export interface SharedVariableSnapshot {
   displayName?: string;
   expression?: string;
   id: string;
-  // Ids of the variables this one is computed from. An input deleted out from under it is null.
+  // Ids of the variables this one is computed from. The model allows empty entries.
   inputs?: (string | null)[];
   labels?: string[];
   name?: string;
@@ -136,7 +136,6 @@ export interface INormalizedTile {
   model: ITileModelSnapshotOut;
   number: number;
   sharedDataSet?: NormalizedDataSet
-  sharedVariables?: NormalizedVariable[]
 }
 
 export interface INormalizedRow {
@@ -155,6 +154,8 @@ export type TileMap = Record<string, ITileModelSnapshotOut>;
 
 export interface TileHandlerBaseParams {
   dataSets: NormalizedDataSet[];
+  // Every shared variable in the document. A variable's tileIds say which tiles use it.
+  variables?: NormalizedVariable[];
   headingLevel: number;
   options: AiSummarizerOptions;
   tileMap?: TileMap;

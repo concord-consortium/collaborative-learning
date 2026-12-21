@@ -18,7 +18,19 @@
       "id": "flowchart-tile",
       "content": {
         "type": "Flowchart",
-        "fixtureMarker": "flowchart-fixture-marker"
+        "fixtureMarker": "flowchart-fixture-marker",
+        "nodes": {
+          "flowchart-shape-1": {
+            "id": "flowchart-shape-1",
+            "shape": "rectangle",
+            "x": 0,
+            "y": 0,
+            "width": 120,
+            "height": 60,
+            "text": ""
+          }
+        },
+        "wires": {}
       }
     }
   }

@@ -35,10 +35,19 @@ describe("handleFlowchartTile", () => {
     expect(result).toContain('"n2" -> "n2" [dir="both"];');
   });
 
-  it("leaves out wires whose shapes are gone", () => {
+  it("gives a wire with no arrows value no arrowheads, as the model's default is", () => {
     const result = handleFlowchartTile(flowchartTile({ nodes, wires: {
-      w1: { id: "w1", fromNode: "n1", fromPoint: "bottom", toNode: "gone", toPoint: "top", arrows: "end", text: "" }
+      w1: { id: "w1", fromNode: "n1", fromPoint: "bottom", toNode: "n2", toPoint: "top", text: "go" }
+    } }));
+    expect(result).toContain('"n1" -> "n2" [dir="none", label="go"];');
+  });
+
+  it("leaves out wires whose shapes are gone, at either end", () => {
+    const result = handleFlowchartTile(flowchartTile({ nodes, wires: {
+      w1: { id: "w1", fromNode: "n1", fromPoint: "bottom", toNode: "gone", toPoint: "top", arrows: "end", text: "" },
+      w2: { id: "w2", fromNode: "lost", fromPoint: "bottom", toNode: "n1", toPoint: "top", arrows: "end", text: "" }
     } }));
     expect(result).not.toContain("gone");
+    expect(result).not.toContain("lost");
   });
 });

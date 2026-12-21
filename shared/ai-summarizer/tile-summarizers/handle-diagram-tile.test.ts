@@ -1,15 +1,18 @@
 import { handleDiagramTile } from "./handle-diagram-tile";
 
-function diagramTile(diagramNodes: Record<string, any>, sharedVariables?: any[]) {
-  return { tile: { model: { content: { type: "Diagram", root: { nodes: diagramNodes } } }, sharedVariables } } as any;
+function diagramTile(diagramNodes: Record<string, any>, documentVariables?: any[]) {
+  const content = { type: "Diagram", root: { nodes: diagramNodes } };
+  return { tile: { model: { id: "d1", content } }, variables: documentVariables } as any;
 }
 
+const inDiagram = { tileIds: ["d1"] };
 const variables = [
-  { id: "v-m", name: "mass", unit: "kg", value: 2 },
-  { id: "v-a", name: "accel", displayName: "Acceleration", unit: "m/s^2", value: 3 },
-  { id: "v-f", name: "force", unit: "N", expression: "mass * accel", description: "Push \"hard\"",
-    inputs: ["v-m", "v-a"] },
-  { id: "v-hidden", name: "hidden", inputs: ["v-m"] }
+  { id: "v-m", name: "mass", unit: "kg", value: 0, ...inDiagram },
+  { id: "v-a", name: "accel", displayName: "Acceleration", unit: "m/s^2", value: 3, ...inDiagram },
+  { id: "v-f", name: "force", unit: "kg", value: 10, expression: "mass * accel", description: "Push \"hard\"",
+    inputs: ["v-m", "v-a"], ...inDiagram },
+  { id: "v-hidden", name: "hidden", inputs: ["v-m"], ...inDiagram },
+  { id: "v-other", name: "other", tileIds: ["d2"] }
 ];
 const nodes = {
   n1: { id: "n1", variable: "v-m", x: 0, y: 0 },
@@ -28,25 +31,24 @@ describe("handleDiagramTile", () => {
 
   it("lists each shown variable with its name, value, unit and escaped expression", () => {
     const result = handleDiagramTile(diagramTile(nodes, variables));
-    expect(result).toContain('"v-m" [name="mass", value="2", unit="kg"];');
+    expect(result).toContain('"v-m" [name="mass", value="0", unit="kg"];');
     expect(result).toContain('"v-a" [name="accel", displayName="Acceleration", value="3", unit="m/s^2"];');
-    expect(result).toContain(
-      '"v-f" [name="force", unit="N", expression="mass * accel", description="Push \\"hard\\""];');
-    expect(result).not.toContain("v-hidden");
+    expect(result).not.toContain('"v-hidden" [');
   });
 
-  it("draws an edge from each input to the variable computed from it", () => {
+  it("leaves out a computed variable's stored value and unit, which the diagram ignores", () => {
     const result = handleDiagramTile(diagramTile(nodes, variables));
+    expect(result).toContain('"v-f" [name="force", expression="mass * accel", description="Push \\"hard\\""];');
+  });
+
+  it("draws an edge from each input to the variable computed from it, shown in this diagram or not", () => {
+    const result = handleDiagramTile(diagramTile({ n1: { id: "n1", variable: "v-f" } }, variables));
     expect(result).toContain('"v-m" -> "v-f";');
     expect(result).toContain('"v-a" -> "v-f";');
   });
 
-  it("leaves out an edge from an input the diagram does not show", () => {
-    const result = handleDiagramTile(diagramTile({ n1: { id: "n1", variable: "v-f" } }, variables));
-    expect(result).not.toContain("->");
-  });
-
-  it("still names a variable missing from the shared model by its id", () => {
-    expect(handleDiagramTile(diagramTile({ n1: { id: "n1", variable: "v-x" } }))).toContain('  "v-x";');
+  it("uses only the variables linked to this tile", () => {
+    const result = handleDiagramTile(diagramTile({ n1: { id: "n1", variable: "v-other" } }, variables));
+    expect(result).toContain('  "v-other";');
   });
 });

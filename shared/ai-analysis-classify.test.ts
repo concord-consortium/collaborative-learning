@@ -250,7 +250,10 @@ describe("instance-level checks", () => {
     expect(flowchartTileHasText({ nodes: shape(""), wires: {} })).toBe(false);
     expect(flowchartTileHasText({ nodes: shape(" \n "), wires: {} })).toBe(false);
     expect(flowchartTileHasText({ nodes: shape("Start"), wires: {} })).toBe(true);
-    expect(flowchartTileHasText({ nodes: shape(""), wires: { w1: { id: "w1", text: "yes" } } })).toBe(true);
+    const wire = (toNode: string) => ({ w1: { id: "w1", fromNode: "n1", toNode, text: "yes" } });
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("n1") })).toBe(true);
+    // The summary leaves out a wire to a deleted shape, so its label doesn't count.
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("gone") })).toBe(false);
     expect(flowchartTileHasText({})).toBe(false);
   });
 

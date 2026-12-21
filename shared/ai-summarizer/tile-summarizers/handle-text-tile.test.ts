@@ -42,20 +42,22 @@ describe("handleTextTile variable chips", () => {
   const slate = JSON.stringify({ object: "value", document: { children: [{ type: "paragraph", children: [
     { text: "Force is " },
     { type: "m2s-variable", reference: "v-f", children: [{ text: "" }] },
+    { text: ", mass is " },
+    { type: "m2s-variable", reference: "v-m", children: [{ text: "" }] },
     { text: " and " },
     { type: "m2s-variable", reference: "v-gone", children: [{ text: "" }] }
   ] }] } });
-  const tile = (sharedVariables?: any[]) => ({
-    tile: { model: { content: { type: "Text", format: "slate", text: slate } }, sharedVariables },
-    options: {}
+  const tile = (variables?: any[]) => ({
+    tile: { model: { content: { type: "Text", format: "slate", text: slate } } }, variables, options: {}
   }) as any;
 
-  it("names each chip's variable along with its id", () => {
-    expect(handleTextTile(tile([{ id: "v-f", name: "force", displayName: "Force" }])))
-      .toContain("Force is [variable Force (v-f)] and [variable v-gone]");
+  it("names each chip's variable by display name, or else name, along with its id", () => {
+    const variables = [{ id: "v-f", name: "force", displayName: "Force" }, { id: "v-m", name: "mass" }];
+    expect(handleTextTile(tile(variables)))
+      .toContain("Force is [variable Force (v-f)], mass is [variable mass (v-m)] and [variable v-gone]");
   });
 
-  it("keeps a chip's id when the tile has no shared variables", () => {
-    expect(handleTextTile(tile())).toContain("Force is [variable v-f] and [variable v-gone]");
+  it("keeps a chip's id when the document has no shared variables", () => {
+    expect(handleTextTile(tile())).toContain("Force is [variable v-f], mass is [variable v-m] and [variable v-gone]");
   });
 });

@@ -111,8 +111,12 @@ export function drawingTileHasText(content: any): boolean {
 
 /** A Flowchart tile counts as student text only when a shape or wire label actually says something. */
 export function flowchartTileHasText(content: any): boolean {
-  return [...Object.values(content?.nodes ?? {}), ...Object.values(content?.wires ?? {})]
-    .some((item: any) => typeof item?.text === "string" && item.text.trim().length > 0);
+  const nodes: any[] = Object.values(content?.nodes ?? {});
+  const nodeIds = new Set(nodes.map(node => node?.id));
+  // The summary leaves out wires to a deleted shape, so their labels don't count either.
+  const wires = Object.values(content?.wires ?? {})
+    .filter((wire: any) => nodeIds.has(wire?.fromNode) && nodeIds.has(wire?.toNode));
+  return [...nodes, ...wires].some((item: any) => typeof item?.text === "string" && item.text.trim().length > 0);
 }
 
 /**

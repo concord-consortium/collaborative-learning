@@ -257,8 +257,7 @@ export function normalize(model: DocumentContentSnapshotType) {
           });
         }
       } else if (sharedModel?.type === "SharedVariables") {
-        const tileIds = (entry.tiles ?? []).map(tile => `${tile}`);
-        const modelVariables = (sharedModel.variables ?? []).map(v => ({
+        (sharedModel.variables ?? []).forEach(v => (variables.push({
           description: v.description,
           displayName: v.displayName,
           expression: v.expression,
@@ -267,22 +266,10 @@ export function normalize(model: DocumentContentSnapshotType) {
           labels: v.labels,
           name: v.name,
           sharedModelId: sharedModel.id ?? id,
-          tileIds,
+          tileIds: (entry.tiles ?? []).map(tile => `${tile}`),
           unit: v.unit,
           value: v.value
-        }));
-        variables.push(...modelVariables);
-
-        // add the variables to the tiles that reference them
-        for (const section of sections) {
-          section.rows.forEach((row) => {
-            row.tiles.forEach((tile) => {
-              if (tileIds.includes(tile.model.id)) {
-                tile.sharedVariables = modelVariables;
-              }
-            });
-          });
-        }
+        })));
       }
     }
   }
@@ -325,6 +312,7 @@ export function summarize(normalizedModel: NormalizedModel, tileMap: TileMap | u
       variables,
       rowsSummary({
         dataSets,
+        variables,
         rows: sections[0].rows,
         tileMap,
         headingLevel: 2,
@@ -416,12 +404,13 @@ interface SectionsSummaryParams {
   headingLevel: number;
 }
 export function sectionsSummary({normalizedModel, tileMap, options, headingLevel}: SectionsSummaryParams): string {
-  const { dataSets } = normalizedModel;
+  const { dataSets, variables } = normalizedModel;
   const summaries = normalizedModel.sections.map((section, index) => {
     const maybeSectionId = section.sectionId ? ` (${section.sectionId})` : "";
     return heading(headingLevel, `Section ${index + 1}${maybeSectionId}`) +
       rowsSummary({
         dataSets,
+        variables,
         rows: section.rows,
         tileMap,
         headingLevel: headingLevel + 1,
