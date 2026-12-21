@@ -168,7 +168,7 @@
         "containsStudentText": false,
         "requiresVisualRepresentation": true
       },
-      "handlerTier": "fallback"
+      "handlerTier": "full"
     },
     "geometry": {
       "expectDistinctiveInDefaultSummary": false,
