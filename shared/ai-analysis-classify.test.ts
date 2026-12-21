@@ -104,6 +104,15 @@ describe("whether the summary carries student work", () => {
       .tiles[0].carriesStudentWork).toBe(true);
   });
 
+  it("counts a diagram with variables, and not an empty one", () => {
+    const withNode = { content: { type: "Diagram", root: { nodes: { n1: { id: "n1", variable: "v1" } } } } };
+    const empty = { content: { type: "Diagram", root: { nodes: {} } } };
+    expect(classifyDocument(doc([[{ tileId: "d1" }]], { d1: withNode })).summaryCarriesStudentWork).toBe(true);
+    expect(classifyDocument(doc([[{ tileId: "d1" }]], { d1: empty })).summaryCarriesStudentWork).toBe(false);
+    expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: withNode }))).toBe(true);
+    expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: empty }))).toBe(false);
+  });
+
   it("counts a flowchart with shapes, and not an empty one", () => {
     const withShape = { content: { type: "Flowchart", nodes: { n1: { id: "n1", shape: "rectangle", text: "" } } } };
     const empty = { content: { type: "Flowchart", nodes: {} } };

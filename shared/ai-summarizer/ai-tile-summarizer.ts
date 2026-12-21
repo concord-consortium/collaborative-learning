@@ -4,6 +4,7 @@ import {
 import { heading } from "./ai-summarizer-utils";
 import { generateTileDescription } from "./generate-tile-description";
 import { handleDataflowTile } from "./tile-summarizers/handle-dataflow-tile";
+import { handleDiagramTile } from "./tile-summarizers/handle-diagram-tile";
 import { handleDrawingTile } from "./tile-summarizers/handle-drawing-tile";
 import { handleFlowchartTile } from "./tile-summarizers/handle-flowchart-tile";
 import { handleGraphTile } from "./tile-summarizers/handle-graph-tile";
@@ -171,6 +172,7 @@ export function handleQuestionTile(params: TileHandlerParams): string|undefined 
 export const defaultTileHandlers: TileHandler[] = [
   handleAiTile,
   handleDataflowTile,
+  handleDiagramTile,
   handleDrawingTile,
   handleFlowchartTile,
   handleGraphTile,

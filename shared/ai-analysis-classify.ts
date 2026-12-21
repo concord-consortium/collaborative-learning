@@ -58,7 +58,7 @@ export const tileCapabilities: Record<string, TileRepresentationCapability> = {
   Drawing: capability(true, "full", true),
   Image: capability(false, "stub", true),
   Geometry: capability(false, "fallback", true),
-  Diagram: capability(false, "fallback", true),
+  Diagram: capability(false, "full", true),
   BarGraph: capability(false, "fallback", true),
   DataCard: capability(false, "fallback", true),
   Numberline: capability(false, "fallback", true),
@@ -131,6 +131,8 @@ function tileHoldsSummarizableContent(tileType: string, content: any): boolean {
     case "Drawing": return Array.isArray(content?.objects) && content.objects.length > 0;
     // The handler emits a node per shape, so one shape is one node of student work.
     case "Flowchart": return Object.keys(content?.nodes ?? {}).length > 0;
+    // The handler emits a node per variable the diagram shows, with its formula and inputs.
+    case "Diagram": return Object.keys(content?.root?.nodes ?? {}).length > 0;
     // A table's cases live in a shared data set, not in the tile, so there is nothing here to
     // count. It does not matter: a Table is `containsStudentText`, so `hasStudentText` already
     // carries it through the first half of the rule.
@@ -377,6 +379,7 @@ function tileCountsAsStudentWork(tileType: string, content: any): boolean {
     case "Text": return textTileHasContent(content);
     case "Drawing": return Array.isArray(content?.objects) && content.objects.length > 0;
     case "Flowchart": return Object.keys(content?.nodes ?? {}).length > 0;
+    case "Diagram": return Object.keys(content?.root?.nodes ?? {}).length > 0;
     case "Graph": return graphTileHasContent(content);
     default: return !kNeverStudentWorkTypes.has(tileType);
   }

@@ -11,6 +11,8 @@ export interface SharedVariableSnapshot {
   displayName?: string;
   expression?: string;
   id: string;
+  // Ids of the variables this one is computed from. An input deleted out from under it is null.
+  inputs?: (string | null)[];
   labels?: string[];
   name?: string;
   unit?: string;
@@ -90,6 +92,8 @@ export interface NormalizedVariable {
   displayName?: string;
   expression?: string;
   id: string;
+  // Ids of the variables this one is computed from: the arrows into it in a Diagram tile.
+  inputs?: string[];
   // What the variable is FOR, as the shared model records it: "input" or "output", plus the
   // binding that names the device — "sensor:emg-reading", "live-output:Grabber". Without these a
   // variable is a number with a name, and nothing downstream can tell the reading a Dataflow
@@ -132,6 +136,7 @@ export interface INormalizedTile {
   model: ITileModelSnapshotOut;
   number: number;
   sharedDataSet?: NormalizedDataSet
+  sharedVariables?: NormalizedVariable[]
 }
 
 export interface INormalizedRow {

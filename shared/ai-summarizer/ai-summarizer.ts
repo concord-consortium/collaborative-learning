@@ -257,18 +257,32 @@ export function normalize(model: DocumentContentSnapshotType) {
           });
         }
       } else if (sharedModel?.type === "SharedVariables") {
-        (sharedModel.variables ?? []).forEach(v => (variables.push({
+        const tileIds = (entry.tiles ?? []).map(tile => `${tile}`);
+        const modelVariables = (sharedModel.variables ?? []).map(v => ({
           description: v.description,
           displayName: v.displayName,
           expression: v.expression,
           id: v.id,
+          inputs: v.inputs?.filter((input): input is string => typeof input === "string"),
           labels: v.labels,
           name: v.name,
           sharedModelId: sharedModel.id ?? id,
-          tileIds: (entry.tiles ?? []).map(tile => `${tile}`),
+          tileIds,
           unit: v.unit,
           value: v.value
-        })));
+        }));
+        variables.push(...modelVariables);
+
+        // add the variables to the tiles that reference them
+        for (const section of sections) {
+          section.rows.forEach((row) => {
+            row.tiles.forEach((tile) => {
+              if (tileIds.includes(tile.model.id)) {
+                tile.sharedVariables = modelVariables;
+              }
+            });
+          });
+        }
       }
     }
   }

@@ -91,7 +91,7 @@
         "containsStudentText": false,
         "requiresVisualRepresentation": true
       },
-      "handlerTier": "fallback"
+      "handlerTier": "full"
     },
     "drawing": {
       "expectDistinctiveInDefaultSummary": true,

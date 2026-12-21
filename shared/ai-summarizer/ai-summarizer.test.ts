@@ -1680,6 +1680,32 @@ describe('normalize', () => {
     });
   });
 
+  // A diagram's arrows are its variables' inputs, so they have to survive normalization, and each
+  // tile has to be handed the variables it shows.
+  it('keeps a variable\'s inputs and attaches the variables to the tiles that use them', () => {
+    const content = {
+      rowOrder: ['r1'],
+      rowMap: { r1: { id: 'r1', tiles: [{ tileId: 'd1' }, { tileId: 't1' }] } },
+      tileMap: {
+        d1: { id: 'd1', content: { type: 'Diagram', root: { nodes: {} } } },
+        t1: { id: 't1', content: { type: 'Text', text: 'hi' } }
+      },
+      sharedModelMap: {
+        'sm-vars': {
+          sharedModel: { type: 'SharedVariables', id: 'sm-vars', variables: [
+            { id: 'v-a', name: 'a' }, { id: 'v-b', name: 'b', inputs: ['v-a', null] }
+          ] },
+          tiles: ['d1'],
+        },
+      },
+    };
+    const { normalizedModel } = normalize(content as any);
+    expect(normalizedModel.variables[1].inputs).toEqual(['v-a']);
+    const [diagram, text] = normalizedModel.sections[0].rows[0].tiles;
+    expect(diagram.sharedVariables?.map(v => v.id)).toEqual(['v-a', 'v-b']);
+    expect(text.sharedVariables).toBeUndefined();
+  });
+
   it('leaves labels undefined for a variable that carries none', () => {
     const { normalizedModel } = normalize(withVariables([
       { id: 'v-mode', name: 'simulation_mode_key', displayName: 'Simulation Mode', value: 0 },
