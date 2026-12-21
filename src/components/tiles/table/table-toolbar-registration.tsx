@@ -19,37 +19,48 @@ import ViewDataAsGraphIcon from "../../../assets/icons/view-data-as-graph-icon.s
 import LinkGraphIcon from "../../../clue/assets/icons/table/link-graph-icon.svg";
 import ImportDataIcon from "../../../clue/assets/icons/table/import-data-icon.svg";
 import UploadImageIcon from "../../../assets/icons/upload-image/upload-image-icon.svg";
-const DeleteSelectedButton = ({name}: IToolbarButtonComponentProps) => {
+
+// True when the tile's dataset is read-only, so its data can't be changed from this tile.
+const useIsDataSetReadOnly = () => {
+  const model = useContext(TileModelContext);
+  return !!(model && getTileDataSet(model.content)?.readOnly);
+};
+
+export const DeleteSelectedButton = observer(function DeleteSelectedButton({name}: IToolbarButtonComponentProps) {
   const toolbarContext = useContext(TableToolbarContext);
+  const dataReadOnly = useIsDataSetReadOnly();
 
   return (
     <TileToolbarButton
       name={name}
       title="Clear cell"
+      disabled={dataReadOnly}
+      disabledMessage="This data can't be changed"
       onClick={() => toolbarContext?.deleteSelected()}
     >
       <DeleteSelectedIcon />
     </TileToolbarButton>
   );
-};
+});
 
 
-export const SetExpressionButton = ({name}: IToolbarButtonComponentProps) => {
+export const SetExpressionButton = observer(function SetExpressionButton({name}: IToolbarButtonComponentProps) {
   const toolbarContext = useContext(TableToolbarContext);
-  const disabled = toolbarContext ? !toolbarContext.canSetExpression : false;
+  const dataReadOnly = useIsDataSetReadOnly();
+  const disabled = dataReadOnly || (toolbarContext ? !toolbarContext.canSetExpression : false);
 
   return (
     <TileToolbarButton
       name={name}
       title="Set expression"
       disabled={disabled}
-      disabledMessage="This column is calculated for you"
+      disabledMessage={dataReadOnly ? "This data can't be changed" : "This column is calculated for you"}
       onClick={() => toolbarContext?.showExpressionsDialog()}
     >
       <SetExpressionIcon />
     </TileToolbarButton>
   );
-};
+});
 
 // TODO: this exact component can be used in the data-card toolbar
 // The only difference currently is the tooltip text
@@ -110,12 +121,14 @@ export const LinkGraphButton = observer(function LinkGraphButton({name}: IToolba
 
 });
 
-const TableMergeInButton = ({name}: IToolbarButtonComponentProps) => {
-  return <MergeInButton name={name} title="Add data from..."/>;
-};
+const TableMergeInButton = observer(function TableMergeInButton({name}: IToolbarButtonComponentProps) {
+  const dataReadOnly = useIsDataSetReadOnly();
+  return <MergeInButton name={name} title="Add data from..." isDisabled={dataReadOnly}/>;
+});
 
-export const ImportDataButton = ({name}: IToolbarButtonComponentProps) => {
+export const ImportDataButton = observer(function ImportDataButton({name}: IToolbarButtonComponentProps) {
   const toolbarContext = useContext(TableToolbarContext);
+  const dataReadOnly = useIsDataSetReadOnly();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleButtonClick = () => {
@@ -135,6 +148,8 @@ export const ImportDataButton = ({name}: IToolbarButtonComponentProps) => {
       <TileToolbarButton
         name={name}
         title="Import data"
+        disabled={dataReadOnly}
+        disabledMessage="This data can't be changed"
         onClick={handleButtonClick}
       >
         <ImportDataIcon />
@@ -149,7 +164,7 @@ export const ImportDataButton = ({name}: IToolbarButtonComponentProps) => {
       <span className="toolbar-separator" />
     </>
   );
-};
+});
 
 export const TableImageUploadButton = observer(function TableImageUploadButton(
   { name }: IToolbarButtonComponentProps
@@ -161,7 +176,7 @@ export const TableImageUploadButton = observer(function TableImageUploadButton(
   const dataSet = getTileDataSet(model.content);
 
   // The image lands in the selected cell, so there must be one.
-  const disabled = !dataSet?.isAnyCellSelected;
+  const disabled = !dataSet?.isAnyCellSelected || !!dataSet.readOnly;
 
   return (
     <UploadButton

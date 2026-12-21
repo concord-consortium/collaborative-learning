@@ -38,6 +38,13 @@ export const DotPlotDots = observer(function DotPlotDots(props: PlotProps) {
       target.current = select(event.target as SVGSVGElement);
       const aCaseData: CaseData = target.current.node().__data__;
       if (!aCaseData) return;
+      if (dataset?.readOnly) {
+        // A read-only dataset's points can be selected but not dragged.
+        if (target.current.node()?.nodeName === 'circle') {
+          handleClickOnDot(event, aCaseData, dataConfiguration);
+        }
+        return;
+      }
       dataset?.beginCaching();
       didDrag.current = false;
       const tItsID: string = aCaseData.caseID;
