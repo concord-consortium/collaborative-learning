@@ -10,7 +10,7 @@
  * The new event is a Traffic, the only red one.
  *
  * The plot and the handles capture the pointer on pointerdown, so clicks and drags go through the
- * Chrome DevTools Protocol as real pointer input. That limits this spec to Chromium browsers.
+ * Chrome DevTools Protocol as real pointer input, so the suite skips itself in other browsers.
  *
  * Nothing here needs the seismic services: the data range comes from the SharedSeismogram's own
  * start and end times, so the graph can stay blank.
@@ -60,7 +60,7 @@ function armAndOpenAtCenter() {
   });
 }
 
-context("Timeline student event creation", () => {
+context("Timeline student event creation", { browser: { family: "chromium" } }, () => {
   beforeEach(() => {
     cy.visit(documentUrl, {
       onBeforeLoad(win) {
