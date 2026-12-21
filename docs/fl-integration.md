@@ -92,25 +92,35 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   `settings/chatTutor.learnNewSessions` allows it; see "Runtime settings" in
   [functions-v2/README.md](../functions-v2/README.md#runtime-settings). The switch is global, and the
   Learn release describes every unit as computing and robotics with the Dataflow reference, so turn it
-  on only where the units taught are Dataflow units. It is not a kill switch under the `/dev` root,
-  whose documents any signed-in user may write, pin included; only removing the Learn credential
-  stops Learn turns there.
+  on only where the units taught are Dataflow units. It does not stop a conversation that already
+  has a Learn session. Under the `/dev`, `/qa` and `/test` roots a signed-in user may write a
+  conversation's pin and session id, so only removing the Learn credential stops Learn turns there,
+  but a pin with no session is refused, so no root can open a Learn session while the switch is off.
 - **The pin.** The first Learn reply commits `flProtocol: "learn-v1"` and `flLearnTarget` (base URL,
-  assignment id, mode and composition hash) on the parent. Every later turn of that conversation,
-  and every retry of a saved request, goes to that target whatever the switch or the current
-  `FL_LEARN_*` params now say, until Learn closes the session (see below). A conversation with a
-  legacy session (`flSessionId` and no `flProtocol`) stays on the legacy tutor.
+  assignment id, and the mode and composition hash of the release that answered) on the parent.
+  Every later turn of that conversation, and every retry of a saved request, goes to that target
+  whatever the switch or the current `FL_LEARN_*` params now say, until Learn closes the session (see
+  below). A conversation with a legacy session (`flSessionId` and no `flProtocol`) stays on the
+  legacy tutor.
 - **Retained credentials.** A pinned target is answered with `FL_LEARN_API_KEY` when it is the
   current target, and otherwise with its entry in `FL_LEARN_RETAINED_CREDENTIALS`, a JSON array of
   `{baseUrl, assignmentId, apiKey}`. Neither the parent nor the saved request ever holds a key.
-- **The release.** Learn turns use only the release pinned in
-  `shared/fl-packet/learn-audit-release.json`: a target whose mode or composition hash differs is
-  refused before anything is sent, and a receipt naming another one is not shown to the student
-  (the message waits for Check for reply). ForeverLearning's contract names this release, whose name
-  contains "experiment", as the accepted production release. `shared/fl-packet/learn-response.ts` is
-  ForeverLearning's public stream verifier, pinned at the commit its header names: apart from that
-  CLUE header and the eslint directives around the code, keep it identical to upstream, lint
-  warnings included, so the next release's copy can replace it whole.
+- **The release.** With `FL_LEARN_MODE` and `FL_LEARN_COMPOSITION_HASH` empty, as the project files
+  have them, a new conversation takes the release ForeverLearning assigns: the mode from the setup
+  answer, and the hash from the setup answer when it names one, otherwise from the first reply's
+  receipt. That pair becomes the pin, so a new tutor release reaches new conversations with no CLUE
+  change, and a conversation keeps that release until Learn closes its session. With both set, every
+  new conversation is held to that release. Either way the release must be one of CLUE's on Learn
+  (`clue-learn-...`, `kCLUELearnFamily` in `shared/fl-packet/learn-highlight-response.ts`); a setup
+  answer is checked only for what it names: a `composition_hash` must be a 64-character hash and
+  match the pin when there is one, a posture must be `guided`, and an `output_contract` must be
+  `clue.native.v1`; and every reply must pass `parseLearnCluePacket`, the reader for that contract. Anything else is refused before the question is sent (setup) or
+  not shown to the student (receipt, and the message waits for Check for reply). Rolling a release
+  out or back is ForeverLearning's step; `learnNewSessions` stays the off switch.
+  `shared/fl-packet/learn-response.ts` is ForeverLearning's public stream verifier, pinned at the
+  commit its header names: apart from that CLUE header, the changes it lists, and the eslint
+  directives around the code, keep it identical to upstream, lint warnings included, so the next
+  release's copy can replace it whole.
 - **One open session per student.** Learn keeps one session open per student and product, so asking
   in another document or problem closes the session of the first. When a question is refused with
   `403 DEVELOPER_OPERATION_REFUSED` and `GET /v1/session/status` confirms the session `closed`,
@@ -330,10 +340,10 @@ hosted FL reconciliation or teaching behavior.
 - Rotating the key of an unchanged target replaces `FL_LEARN_API_KEY`; it does not add a retained
   entry. Revoke the old key only after a Learn conversation started under it has continued under
   the new one.
-- Moving to a later Learn release is a code change (see "The release" above), and since pinned
-  conversations and saved requests replay under their own release, that change must make the
-  Functions Learn client accept both the earlier and the new release until nothing is pinned to the
-  earlier one.
+- A later Learn release needs no CLUE change while the mode and hash are empty, as long as it is in
+  the `clue-learn-` family and on the `clue.native.v1` contract (see "The release" above). Pinned conversations and saved requests replay under their own release, and are refused
+  if Learn answers them with another, so a release ForeverLearning retires must have no open sessions
+  left on it.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
   blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
   it and no saved request in `chatTutorPendingRequests` names it. A conversation's first question
@@ -350,6 +360,12 @@ hosted FL reconciliation or teaching behavior.
   only once nothing is pinned to it and no saved request names it.
 - Do not roll Functions back to a build without Learn routing while any conversation is pinned to
   Learn or holds a saved Learn request.
+- Roll the Learn client forward, not back, to a build that accepts only one named release. Such a
+  build refuses, before contacting Learn, any saved request that names no release and any
+  conversation pinned to a release it does not list, and its Check for reply and Retry repeat the
+  refusal. It also requires a receipt with exactly seven keys, so a receipt with an added key
+  leaves the turn unconfirmed even on its own release. Such a rollback is safe only once no
+  conversation is pinned to another release and no saved request is waiting.
 - Roll back only to a browser, rules and functions combination that still enforces ownership and
   handles recovery, never to a build without them and never with the rules alone. Old code cannot
   honor saved request identities or recovery fences, so reconcile outstanding saved requests and keep new

@@ -1,7 +1,0 @@
-{
-  "mode": "clue-learn-audit-experiment-20261203",
-  "compositionHash": "6193205ecec174a5a608a25e6be2dd540b618dfe64c85517cdcd06ec0cdc68df",
-  "engine": "quest-v16",
-  "contract": "clue.native.v1",
-  "explicitHighlightTargets": true
-}
