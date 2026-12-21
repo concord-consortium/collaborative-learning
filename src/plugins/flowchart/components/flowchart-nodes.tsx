@@ -245,10 +245,12 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
       if (node?.contains(document.activeElement)) focusNeighbor(node);
     };
   }, []);
-  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.
-  const a11yProps = focusable
-    ? { tabIndex: 0, role: "button", "aria-label": shapeAriaLabel(shape, text), "aria-pressed": selected }
-    : {};
+  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected. While its
+  // label is edited it's a group instead, since a screen reader may skip a text box inside a button.
+  const a11yProps = focusable ? {
+    tabIndex: 0, "aria-label": shapeAriaLabel(shape, text),
+    ...(editor ? { role: "group" } : { role: "button", "aria-pressed": selected })
+  } : {};
   return (
     <div className={classNames("flowchart-node", shape, { selected })}
         data-testid={`flowchart-node-${shape}`} style={{ width, height }} ref={nodeRef} {...a11yProps}>

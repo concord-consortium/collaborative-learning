@@ -354,13 +354,20 @@ describe("FlowchartToolComponent", () => {
       expect(node(diamondId)).toHaveAttribute("aria-pressed", "true");
     });
 
-    it.each(["Enter", " "])("%p on a focused shape selects it alone, cancelling the key's default action", key => {
+    it.each(["Enter", " "])("%p on a focused shape selects it alone, keeping the key from the page", key => {
       const { node } = renderTile();
-      act(() => { content.setSelectedIds([diamondId]); });
-      const event = keyDown(node(rectId), key);
-      expect(content.selectedIds).toEqual(new Set([rectId]));
-      expect(event.defaultPrevented).toBe(true);
-      expect(textBox()).toBeNull();
+      const outside = jest.fn();
+      document.addEventListener("keydown", outside);
+      try {
+        act(() => { content.setSelectedIds([diamondId]); });
+        const event = keyDown(node(rectId), key);
+        expect(content.selectedIds).toEqual(new Set([rectId]));
+        expect(event.defaultPrevented).toBe(true);
+        expect(outside).not.toHaveBeenCalled();
+        expect(textBox()).toBeNull();
+      } finally {
+        document.removeEventListener("keydown", outside);
+      }
     });
 
     it("Enter on a focused shape that is already selected edits its label, then focus returns to it", () => {
@@ -369,9 +376,12 @@ describe("FlowchartToolComponent", () => {
       keyDown(node(rectId), "Enter");
       expect(content.selectedIds).toEqual(new Set([rectId]));
       expect(node(rectId)).toContainElement(textBox());
+      expect(node(rectId)).toHaveAttribute("role", "group");
+      expect(node(rectId)).not.toHaveAttribute("aria-pressed");
       keyDown(textBox()!, "Enter");
       expect(textBox()).toBeNull();
       expect(node(rectId)).toHaveFocus();
+      expect(node(rectId)).toHaveAttribute("role", "button");
     });
 
     it.each(["Enter", " "])("Shift+%p on a focused shape adds it to the selection or takes it out", key => {

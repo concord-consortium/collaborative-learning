@@ -310,6 +310,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id");
     if (focusedId && !otherModifiers && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
+      // Kept from document listeners too, such as Read Aloud's Space to pause.
+      e.stopPropagation();
       if (e.shiftKey) {
         const selected = new Set(content.selectedIds);
         if (!selected.delete(focusedId)) selected.add(focusedId);
