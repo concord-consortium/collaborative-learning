@@ -179,6 +179,16 @@ describe("CustomSelect allowNoSelection", () => {
     expect(screen.getByRole("option", { name: "March" })).not.toHaveAttribute("aria-selected");
   });
 
+  it("shows only what the caller marks, even after a click on an unmarked item", async () => {
+    const items = makeItems("");
+    const { container, rerender } = render(<CustomSelect allowNoSelection items={items} />);
+    openList();
+    await flushOpenEffect();
+    fireEvent.click(screen.getByRole("option", { name: "March" }));
+    rerender(<CustomSelect allowNoSelection items={items} />);
+    expect(container.querySelector(".header")).toHaveTextContent("");
+  });
+
   it("still falls back to the first item without the prop", () => {
     render(<CustomSelect items={makeItems("")} />);
     expect(screen.getByTestId("custom-select-header")).toHaveTextContent(/^January$/);

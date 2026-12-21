@@ -39,8 +39,8 @@ interface IProps {
    *  label's id through `aria-labelledby` instead, alongside the header's own id, concatenates the
    *  two: the field's purpose AND its current value. */
   ariaLabelledBy?: string;
-  /** Leaves nothing selected while no item is marked `selected`, instead of the first item. The
-   *  caller must mark the chosen item `selected`, or the choice reverts on the next render. */
+  /** Shows exactly the item marked `selected`, or nothing, instead of defaulting to the first item.
+   *  The caller must mark the chosen item `selected`. */
   allowNoSelection?: boolean;
 }
 
@@ -57,21 +57,17 @@ export const CustomSelect: React.FC<IProps> = (props) => {
   // references this id alongside the caller's label id) - its text content is the chosen value.
   const headerId = useId();
 
-  const [selected, setSelected] = useState(() =>
-    items.find(item => item.selected)?.text
-      || (allowNoSelection ? "" : items.find(item => !item.isAction)?.text)
-      || ""
+  const [localSelected, setSelected] = useState(() =>
+    items.find(item => item.selected)?.text || items.find(item => !item.isAction)?.text || ""
   );
+  // With allowNoSelection the caller owns the choice, so it is read from the items on every render.
+  const selected = allowNoSelection ? (items.find(item => item.selected)?.text ?? "") : localSelected;
 
   // Sync selected state when items change externally
   useEffect(() => {
     const newSelected = items.find(i => i.selected);
-    if (newSelected) {
-      setSelected(newSelected.text);
-    } else if (allowNoSelection) {
-      setSelected("");
-    }
-  }, [items, allowNoSelection]);
+    if (newSelected) setSelected(newSelected.text);
+  }, [items]);
 
   const handleSelect = useCallback((_element: HTMLElement, index: number) => {
     const item = items[index];
