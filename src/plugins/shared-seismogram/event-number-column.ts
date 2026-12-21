@@ -4,11 +4,14 @@ import { addAttributeToDataSet, IDataSet } from "../../models/data/data-set";
 // reads: "Event Number", as the story asks, not a camelCase key.
 export const kEventNumberAttrName = "Event Number";
 
-// The Timeline draws a case only when both of its times parse and its type is non-empty (see
-// `events` in timeline-content.ts), and numbers what it draws in `windowStart` order. The filter
-// holds this column to the same events, as nearly as the formula language's date parsing matches
-// luxon's: they agree on every ISO form, and differ only on formats a student would have to type
-// on purpose, such as `Feb 1, 2026`.
+// The column numbers, in `windowStart` order, every row whose times both parse and whose type is
+// non-empty. The formula language's date parsing agrees with luxon's on every ISO form, and differs
+// only on formats a student would have to type on purpose, such as `Feb 1, 2026`.
+//
+// The Timeline numbers only the events it draws (see `events` in timeline-content.ts). In a dataset
+// without class labels it draws every such row, so the two numberings match. Once class labels are
+// in the dataset they can differ: the Timeline doesn't draw "isNot" label rows or the model events a
+// label hides, but this column still counts them.
 const kEventNumberFormula =
   `rank(windowStart, isDate(windowStart) and isDate(windowEnd) and eventType != "")`;
 

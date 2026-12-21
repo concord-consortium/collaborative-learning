@@ -1,0 +1,22 @@
+.class-event-editor {
+  border-top: 1px solid #949494;
+  font-size: 13px;
+  margin-top: 8px;
+  padding-top: 6px;
+
+  .editor-row {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+
+  .edit-status {
+    font-weight: bold;
+  }
+
+  button[aria-pressed="true"] {
+    background-color: #cfe9ee;
+  }
+}

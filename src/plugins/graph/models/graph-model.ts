@@ -331,6 +331,13 @@ export const GraphModel = TileContentModel
       }
       return false;
     },
+    /** True when a selected cell is in a dataset whose values may be changed, so Delete can clear it. */
+    get isAnyClearableCellSelected() {
+      return self.layers.some(layer => {
+        const dataset = layer.config.dataset;
+        return !!dataset && !dataset.readOnly && dataset.isAnyCellSelected;
+      });
+    },
     get isAnyAdornmentSelected() {
       return self.adornments.some(adorn => adorn.hasSelectedInstances());
     },
@@ -551,7 +558,8 @@ export const GraphModel = TileContentModel
     clearSelectedCellValues() {
       for (const layer of self.layers) {
         const dataset = layer.config.dataset;
-        if (dataset) {
+        // A read-only dataset's values can't be cleared from the graph.
+        if (dataset && !dataset.readOnly) {
           const newValues: ICase[] = [];
           for (const cell of dataset.selectedCells) {
             if (cell && cell.attributeId) {

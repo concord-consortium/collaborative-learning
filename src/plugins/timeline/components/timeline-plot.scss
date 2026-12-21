@@ -16,7 +16,8 @@
     cursor: grabbing;
   }
 
-  &.placing {
+  &.placing,
+  &.adding {
     cursor: crosshair;
   }
 }

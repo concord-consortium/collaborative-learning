@@ -317,6 +317,42 @@ describe('GraphModel', () => {
     });
   });
 
+  describe('clearing selected values', () => {
+    function setupGraphWithData(readOnly: boolean) {
+      const document = createDocumentModel({ type: "problem", uid: "user-1", key: "document-clear", content: {} });
+      const { tileId } = document.content?.addTileContentInNewRow(getSnapshot(GraphModel.create())) || {};
+      const graphModel = document.content?.getTile(tileId!)?.content as IGraphModel;
+      const sharedDataSet = SharedDataSet.create();
+      const dataSet = sharedDataSet.dataSet;
+      dataSet.addAttributeWithID({ id: "x", name: "x" });
+      dataSet.addCanonicalCasesWithIDs([{ __id__: "c1", x: 1 }, { __id__: "c2", x: 2 }]);
+      const smm = getSharedModelManager(graphModel);
+      smm?.addSharedModel(sharedDataSet);
+      smm?.addTileSharedModel(graphModel, sharedDataSet);
+      graphModel.updateAfterSharedModelChanges(sharedDataSet);
+      if (readOnly) dataSet.setReadOnly(true);
+      dataSet.setSelectedCells([{ attributeId: "x", caseId: "c1" }]);
+      return { graphModel, dataSet };
+    }
+
+    it('clears the selected cell of an ordinary dataset', () => {
+      const { graphModel, dataSet } = setupGraphWithData(false);
+      expect(graphModel.isAnyClearableCellSelected).toBe(true);
+      graphModel.clearSelectedCellValues();
+      expect(dataSet.getStrValue("c1", "x")).toBe("");
+      expect(dataSet.getStrValue("c2", "x")).toBe("2");
+    });
+
+    it("leaves a read-only dataset's values alone", () => {
+      const { graphModel, dataSet } = setupGraphWithData(true);
+      expect(graphModel.isAnyCellSelected).toBe(true);
+      // Nothing the Delete button could clear, so it is disabled.
+      expect(graphModel.isAnyClearableCellSelected).toBe(false);
+      graphModel.clearSelectedCellValues();
+      expect(dataSet.getStrValue("c1", "x")).toBe("1");
+    });
+  });
+
   describe('history entries for createEditableLayer (CLUE-496 regression)', () => {
     it('records exactly one history entry for one createEditableLayer call', async () => {
       const document = createDocumentModel({

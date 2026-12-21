@@ -53,6 +53,11 @@ export interface TColumnAppData {
   showExpressions: boolean;
   expression?: string;
   hasData?: boolean;
+  /**
+   * False when the rows can't be reordered from the header. Sorting rewrites the order of the
+   * dataset's cases and values, so it is a data change and is off for a read-only dataset.
+   */
+  sortable?: boolean;
 
   onBeginHeaderCellEdit: () => boolean | undefined;
   onHeaderCellEditKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => void;

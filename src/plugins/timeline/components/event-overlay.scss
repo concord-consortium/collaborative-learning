@@ -58,3 +58,13 @@
     }
   }
 }
+
+.event-overlay.add-preview {
+  background-color: rgba(128, 128, 128, 0.3);
+  border-color: #707070;
+  border-style: dashed;
+}
+
+.event-overlay.selected {
+  border-width: 2px;
+}

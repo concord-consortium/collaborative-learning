@@ -115,4 +115,28 @@ describe("EventOverlay", () => {
     expect(buttons).toHaveLength(2);
     buttons.forEach(button => expect(button).not.toHaveAttribute("tabindex"));
   });
+
+  it("draws the range being dragged out while adding an event", () => {
+    const content = TimelineContentModel.create();
+    content.setViewRange(dataStart, dataEnd);
+    content.setAddPreview({ windowStart: day(1).toMillis(), windowEnd: day(2).toMillis() });
+    const model = TileModel.create({ content });
+    const { container } = render(
+      <TileModelContext.Provider value={model}>
+        <HiddenEventTypesContext.Provider value={{ types: [], toggle: jest.fn() }}>
+          <EventOverlay />
+        </HiddenEventTypesContext.Provider>
+      </TileModelContext.Provider>
+    );
+    const preview = container.querySelector<HTMLElement>(".add-preview");
+    expect(preview?.style.left).toBe("25%");
+    expect(preview?.style.width).toBe("25%");
+  });
+
+  it("marks the selected event", () => {
+    const { container } = renderOverlay();
+    const overlays = container.querySelectorAll(".event-overlay");
+    expect(overlays[0]).toHaveClass("selected");
+    expect(overlays[1]).not.toHaveClass("selected");
+  });
 });

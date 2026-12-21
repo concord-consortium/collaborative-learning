@@ -29,7 +29,7 @@ export const DataCardRows: React.FC<IProps> = observer(({
 
   return (
     <>
-      { dataSet.attributes.map((attr) => {
+      { content.attributes.map((attr) => {
         return (
           <CaseAttribute
             key={attr.id}

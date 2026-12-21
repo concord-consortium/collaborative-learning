@@ -46,6 +46,8 @@ export const ScatterDots = function ScatterDots(props: PlotProps) {
       target.current = select(targetDot as SVGSVGElement);
       if (!datum || !dataConfiguration || datum.dataConfigID !== dataConfiguration.id) return;
       handleClickOnDot(event.sourceEvent, datum, dataConfiguration);
+      // A read-only dataset's points can be selected but not moved.
+      if (dataset?.readOnly) return;
       graphModel.setInteractionInProgress(true);
       dataset?.beginCaching();
       secondaryAttrIDsRef.current = dataConfiguration.yAttributeIDs || [];
@@ -54,6 +56,7 @@ export const ScatterDots = function ScatterDots(props: PlotProps) {
     }, [dataConfiguration, dataset, enableAnimation, graphModel]),
 
     updatePositions = useCallback((dx: number, dy: number) => {
+      if (dataset?.readOnly) return;
       const
         xAxisScale = layout.getAxisScale('bottom') as ScaleLinear<number, number>,
         xAttrID = dataConfiguration?.attributeID('x') ?? '',

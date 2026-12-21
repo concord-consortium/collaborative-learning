@@ -10,7 +10,9 @@ import { useStores } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { hasSelectionModifier } from "../../../utilities/event-utils";
+import { useClassLabelContext } from "../../shared-seismogram/use-class-label-context";
 import { useTimelineContent } from "../hooks/use-timeline-content";
+import { ClassEventEditContext, ClassEventEditor } from "./class-event-editor";
 import { HiddenEventTypesContext, usePaneHiddenEventTypes } from "./hidden-event-types-context";
 import { Timeline } from "./timeline";
 import { getContentControls } from "./timeline-content-controls";
@@ -52,6 +54,24 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
   useEffect(() => {
     if (!readOnly && !isSelected && content.isPlacingMarker) content.stopPlacingMarker();
   }, [content, content.isPlacingMarker, isSelected, readOnly]);
+  useEffect(() => {
+    if (!readOnly && !isSelected && content.isAddingClassEvent) content.setAddingClassEvent(false);
+  }, [content, content.isAddingClassEvent, isSelected, readOnly]);
+
+  // Only the owner's editable pane gets a context, so only it keeps the events dataset up to date
+  // with the class's labels. The hook returns a new object on every render, so the effect depends
+  // on its fields to keep re-renders from restarting the listener. It starts once the Timeline has
+  // what the refresh needs, and restarts when that changes.
+  const ctx = useClassLabelContext(model.id, readOnly);
+  const { firestoreRoot, userId, classHash } = ctx ?? {};
+  const refreshKey = content.classLabelRefreshKey;
+  useEffect(() => {
+    if (!refreshKey || firestoreRoot === undefined || !userId || !classHash) return;
+    content.startClassLabelRefresh({ firestoreRoot, userId, classHash });
+    return () => content.stopClassLabelRefresh();
+  }, [content, refreshKey, firestoreRoot, userId, classHash]);
+  // The pane that keeps the dataset up to date is the one that may edit class events.
+  const editCtx = ctx && content.canEditClassEvents ? ctx : undefined;
 
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;
@@ -85,6 +105,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
 
   return (
     <HiddenEventTypesContext.Provider value={hiddenEventTypes}>
+    <ClassEventEditContext.Provider value={editCtx}>
     <div className="tile-content timeline-tile">
       <BasicEditableTileTitle>
         <TimelineInfoButton />
@@ -115,6 +136,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
         </div>
         <Timeline />
         <TimelineKey />
+        {editCtx && <ClassEventEditor ctx={editCtx} />}
       </div>
       {!readOnly && (
         <ClueTileAccessibilityBridge
@@ -140,6 +162,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
         />
       )}
     </div>
+    </ClassEventEditContext.Provider>
     </HiddenEventTypesContext.Provider>
   );
 });

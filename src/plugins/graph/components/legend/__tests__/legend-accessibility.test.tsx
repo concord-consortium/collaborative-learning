@@ -14,9 +14,10 @@ import { ReadOnlyContext } from "../../../../../components/document/read-only-co
 describe("AddSeriesButton — aria contract", () => {
   function renderAddSeries(hasUnplottedAttribute: boolean) {
     const dataConfig = {
+      // A hidden attribute is never offered, so it doesn't count as one that could be added.
       dataset: hasUnplottedAttribute
         ? { attributes: [{ id: "att1" }, { id: "att2" }] }
-        : { attributes: [{ id: "att1" }] },
+        : { attributes: [{ id: "att1" }, { id: "att2", hidden: true }] },
       _attributeDescriptions: new Map([["x", { attributeID: "att1" }]]),
       yAttributeDescriptions: [],
       addYAttribute: jest.fn(),

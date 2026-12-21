@@ -74,8 +74,9 @@ export const DataCardContentModel = TileContentModel
     get dataSetName(){
       return self.dataSet.name;
     },
+    /** The attributes shown as fields on the card: all but the hidden ones. */
     get attributes(){
-      return self.dataSet.attributes;
+      return self.dataSet.attributes.filter(attr => !attr.hidden);
     },
     caseByIndex(index:number){
       return self.dataSet.getCanonicalCaseAtIndex(index);
@@ -98,6 +99,12 @@ export const DataCardContentModel = TileContentModel
     },
     existingAttributesWithNames(){
       return self.dataSet.attributes.map((a) => {
+        return { "attrName": a.name, "attrId": a.id };
+      });
+    },
+    /** Names and ids of the attributes shown as fields, for choosing among them. */
+    visibleAttributesWithNames(){
+      return this.attributes.map((a) => {
         return { "attrName": a.name, "attrId": a.id };
       });
     },
