@@ -457,6 +457,19 @@ describe("FlowchartToolComponent", () => {
         expect(wire(backId)).toHaveFocus();
       });
 
+      it("goes on from the shape or wire whose label is being edited", () => {
+        const { node, wire, tab } = renderWires();
+        act(() => { content.setSelectedIds([rectId]); });
+        node(rectId).focus();
+        keyDown(node(rectId), "Enter");
+        expect(document.querySelector(".flowchart-label-editor")).toHaveFocus();
+        expect(tab()).toBe(wire(outId));
+        act(() => { content.setSelectedIds([outId]); });
+        keyDown(wire(outId), "Enter");
+        expect(document.querySelector(".flowchart-label-editor")).toHaveFocus();
+        expect(tab(true)).toBe(node(rectId));
+      });
+
       it("names each wire by its shapes and label for a screen reader, and says whether it is selected", () => {
         const { wire } = renderWires();
         expect(wire(outId)).toHaveAttribute("role", "button");

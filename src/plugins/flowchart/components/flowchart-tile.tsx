@@ -526,7 +526,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               tabHandlers={{
                 content: (e, reverse) => {
                   const stops = canvasRef.current ? flowchartTabStops(canvasRef.current) : [];
-                  const index = stops.findIndex(stop => stop === document.activeElement);
+                  // A label's text box goes on from the shape it's in or the wire it labels.
+                  const active = document.activeElement;
+                  const wireId = active?.closest<HTMLElement>(".flowchart-wire-label")?.dataset.wireid;
+                  const index = stops.findIndex(stop =>
+                    wireId ? stop.dataset.wireid === wireId : stop.contains(active));
                   const next = index < 0 ? undefined : stops[index + (reverse ? -1 : 1)];
                   if (!next) return "exit";
                   e.preventDefault();

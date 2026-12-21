@@ -108,7 +108,7 @@ function FlowchartWire({
       {(text || editor) &&
         // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
-          <div className="flowchart-wire-label"
+          <div className="flowchart-wire-label" data-wireid={id}
               style={{
                 transform: `translate(${labelAlign}) translate(${labelX}px, ${labelY}px)`,
                 fontFamily: defaultFontStack,
