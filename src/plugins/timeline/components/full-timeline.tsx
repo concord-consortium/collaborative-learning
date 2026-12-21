@@ -53,6 +53,7 @@ const FullTimelineStrip = observer(function FullTimelineStrip({
   // The strip and the scrollbar can each be scrubbing at once; the view as the first one began
   const scrubCountRef = useRef(0);
   const scrubStartViewRef = useRef({ start: 0, end: 0 });
+  const scrubOriginRef = useRef<ReturnType<TimelineContentModelType["panOrigin"]>>();
   const { announcerRef, announce } = useLiveAnnouncer();
 
   const totalStart = dataStartTime.toMillis();
@@ -64,18 +65,21 @@ const FullTimelineStrip = observer(function FullTimelineStrip({
   const handleViewChange = (start: number, end: number) => {
     // Whole milliseconds, so that rounding can't change the width of the view as it moves
     const startMs = Math.round(start);
-    content.panView(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(end - start)));
+    content.panView(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(end - start)),
+      scrubOriginRef.current);
   };
   // Each scrub is saved, and undone, as a single change.
   const handleScrubStart = () => {
     if (scrubCountRef.current++ === 0) {
       scrubStartViewRef.current = { start: content.viewStartMs ?? 0, end: content.viewEndMs ?? 0 };
+      scrubOriginRef.current = content.panOrigin();
     }
     content.beginViewPreview();
   };
   const handleScrubEnd = () => {
     content.endViewPreview();
     if (--scrubCountRef.current > 0) return;
+    scrubOriginRef.current = undefined;
     const { start, end } = scrubStartViewRef.current;
     if (content.viewStartMs !== start || content.viewEndMs !== end) announce(describeView(content));
   };

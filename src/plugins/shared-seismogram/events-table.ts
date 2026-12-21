@@ -1,4 +1,4 @@
-import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../../models/data/data-set";
+import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet, newCaseId } from "../../models/data/data-set";
 import { addEventNumberColumn } from "./event-number-column";
 
 export type EventSource = "model" | "student";
@@ -33,13 +33,17 @@ export interface IStudentEventFields {
   createdAtMs: number;
 }
 
-export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields) {
+/** The new row's case id, or undefined if the table has lost a column the Timeline reads. */
+export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields): string | undefined {
+  if (["windowStart", "windowEnd", "eventType"].some(name => !dataSet.attrFromName(name))) return undefined;
   // A table made before student events existed has none of their columns.
   [kModelLabelAttrName, ...kStudentAttrNames].forEach(name => {
     if (!dataSet.attrFromName(name)) addAttributeToDataSet(dataSet, { name });
   });
   const iso = (ms: number) => new Date(ms).toISOString();
+  const caseId = newCaseId();
   addCasesToDataSet(dataSet, [{
+    __id__: caseId,
     windowStart: iso(fields.windowStartMs),
     windowEnd: iso(fields.windowEndMs),
     eventType: fields.eventType,
@@ -48,4 +52,5 @@ export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields) 
     createdAt: iso(fields.createdAtMs)
   }]);
   addEventNumberColumn(dataSet);
+  return caseId;
 }

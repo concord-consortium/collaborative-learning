@@ -8,5 +8,6 @@ describe("eventColorWord", () => {
   it("gives Unknown, and any type outside the labels, the default gray", () => {
     expect(eventColorWord(kUnknownEventType)).toBe(kDefaultColorWord);
     expect(eventColorWord("Avalanche")).toBe(kDefaultColorWord);
+    expect(eventColorWord("constructor")).toBe(kDefaultColorWord);
   });
 });

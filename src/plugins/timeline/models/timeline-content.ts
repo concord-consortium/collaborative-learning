@@ -23,6 +23,17 @@ export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
 }
 
+interface IPendingEvent {
+  startMs: number;
+  endMs: number;
+  eventType?: string;
+}
+
+interface IPanOrigin {
+  viewStartMs?: number;
+  pending?: IPendingEvent;
+}
+
 function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
   if (!ds) return [];
   const windowStartAttr = ds.attrFromName("windowStart");
@@ -39,7 +50,8 @@ function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
     const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
     const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
     if (windowStart.isValid && windowEnd.isValid && eventType) {
-      events.push({ index: 0, windowStart, windowEnd, eventType, source: getEventSource(ds, c.__id__) });
+      const caseId = c.__id__;
+      events.push({ caseId, index: 0, windowStart, windowEnd, eventType, source: getEventSource(ds, caseId) });
     }
   }
   return events;
@@ -66,7 +78,7 @@ export const TimelineContentModel = TileContentModel
     isPlacingMarker: false,
     isCreatingEvent: false,
     // The event being created, before Save Event; and the view to go back to if it is cancelled.
-    pendingEvent: undefined as { startMs: number, endMs: number, eventType?: string } | undefined,
+    pendingEvent: undefined as IPendingEvent | undefined,
     viewBeforePending: undefined as { startISO?: string, endISO?: string } | undefined,
     // The view shown while a preview is active, and the saved view it started from; see
     // `beginViewPreview`.
@@ -399,6 +411,16 @@ export const TimelineContentModel = TileContentModel
         };
         frame = requestAnimationFrame(step);
       },
+      /** Jump a running animation to its end, so that manual navigation starts from there. */
+      settleViewAnimation() {
+        if (frame === undefined || !target) return;
+        cancelAnimationFrame(frame);
+        const { start, end } = target;
+        frame = undefined;
+        target = undefined;
+        self.setViewRange(start, end);
+        self.endViewPreview();
+      },
       /** Where the view is headed: the end of a running animation, or the view itself. */
       settledViewRange(): { startISO?: string, endISO?: string } {
         if (target) return { startISO: target.start.toISO() ?? undefined, endISO: target.end.toISO() ?? undefined };
@@ -408,11 +430,13 @@ export const TimelineContentModel = TileContentModel
   })
   .actions(self => ({
     fitToData() {
+      self.settleViewAnimation();
       if (self.dataStartTime && self.dataEndTime) {
         self.setViewRange(self.dataStartTime, self.dataEndTime);
       }
     },
     zoomToSeconds(seconds: number, center: DateTime) {
+      self.settleViewAnimation();
       const range = self.zoomedRange(seconds, center);
       if (range) self.setViewRange(range.start, range.end);
     },
@@ -437,19 +461,30 @@ export const TimelineContentModel = TileContentModel
     },
     /**
      * A pan takes a pending event's window along at the same place in the view, so a student can
-     * slide it over the data to find where the event begins and ends.
+     * slide it over the data to find where the event begins and ends. A scrub passes the view and
+     * window as it began, so that scrubbing back to where it started restores a window that an edge
+     * of the data had stopped.
      */
-    panView(start: DateTime, end: DateTime) {
-      const shiftMs = self.viewStartMs === undefined ? 0 : start.toMillis() - self.viewStartMs;
+    panView(start: DateTime, end: DateTime, from?: IPanOrigin) {
+      self.settleViewAnimation();
+      const fromViewStartMs = from?.viewStartMs ?? self.viewStartMs;
+      const pending = from?.pending ?? self.pendingEvent;
+      const shiftMs = fromViewStartMs === undefined ? 0 : start.toMillis() - fromViewStartMs;
       self.setViewRange(start, end);
-      const pending = self.pendingEvent;
-      if (!pending || !shiftMs || !self.dataStartTime || !self.dataEndTime) return;
+      if (!self.pendingEvent || !pending || !self.dataStartTime || !self.dataEndTime) return;
       const widthMs = pending.endMs - pending.startMs;
       const startMs = Math.max(self.dataStartTime.toMillis(),
         Math.min(pending.startMs + shiftMs, self.dataEndTime.toMillis() - widthMs));
-      self.pendingEvent = { ...pending, startMs, endMs: startMs + widthMs };
+      if (startMs === self.pendingEvent.startMs) return;
+      self.pendingEvent = { ...self.pendingEvent, startMs, endMs: startMs + widthMs };
+    },
+    /** The view and pending window to measure a scrub's pan from. */
+    panOrigin(): IPanOrigin {
+      self.settleViewAnimation();
+      return { viewStartMs: self.viewStartMs, pending: self.pendingEvent && { ...self.pendingEvent } };
     },
     focusEvent() {
+      self.settleViewAnimation();
       const event = self.selectedEvent;
       if (!event) return;
       // Adjust view to show the event with 25% padding
@@ -470,6 +505,7 @@ export const TimelineContentModel = TileContentModel
   .actions(self => ({
     /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
     panBy(seconds: number) {
+      self.settleViewAnimation();
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
       if (!self.dataStartTime || !self.dataEndTime) return;
 
@@ -483,6 +519,7 @@ export const TimelineContentModel = TileContentModel
     },
     /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
     zoom(factor: number, center?: DateTime) {
+      self.settleViewAnimation();
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
@@ -516,9 +553,11 @@ export const TimelineContentModel = TileContentModel
   }))
   .actions(self => ({
     panLeft() {
+      self.settleViewAnimation();
       if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
     },
     panRight() {
+      self.settleViewAnimation();
       if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
     },
     toggleEventType(eventType: string) {
@@ -559,12 +598,12 @@ export const TimelineContentModel = TileContentModel
       if (!pending?.eventType) return false;
       const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (!dataSet) return false;
-      addStudentEvent(dataSet, {
+      const caseId = addStudentEvent(dataSet, {
         windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
         createdBy, createdAtMs: Date.now()
       });
-      const saved = self.events.find(e => e.source === "student"
-        && e.windowStart.toMillis() === pending.startMs && e.windowEnd.toMillis() === pending.endMs);
+      if (!caseId) return false;
+      const saved = self.events.find(e => e.caseId === caseId);
       if (saved) self.selectedEventIndex = saved.index;
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;

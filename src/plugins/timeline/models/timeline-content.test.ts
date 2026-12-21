@@ -1116,6 +1116,25 @@ describe("creating an event", () => {
     expect(content.viewEndTime?.toMillis()).toBe(DateTime.fromISO(viewEndTimeISO!).toMillis());
   });
 
+  it("a pan or zoom during the zoom to the event starts from where that zoom ends", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.startCreatingEvent();
+    content.beginPendingEvent(click);
+    jest.advanceTimersByTime(kViewAnimationMs / 2);
+    content.panRight();
+    finishAnimation();
+    const shiftMs = kNewEventViewSeconds * 1000 / 4;
+    expect(content.viewRangeSeconds).toBe(kNewEventViewSeconds);
+    expect(content.viewStartMs).toBe(click.toMillis() - kNewEventViewSeconds * 500 + shiftMs);
+    expect(content.pendingEvent!.startMs).toBe(click.toMillis() - kNewEventWindowSeconds * 500 + shiftMs);
+
+    content.cancelEventCreation();
+    jest.advanceTimersByTime(kViewAnimationMs / 2);
+    content.zoom(0.5);
+    finishAnimation();
+    expect(content.viewRangeSeconds).toBe(24 * 3600 / 2);
+  });
+
   describe("panning with the event open", () => {
     const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
     beforeEach(() => {
@@ -1147,6 +1166,19 @@ describe("creating an event", () => {
       expect(content.viewStartMs).toBe(dataStart.toMillis());
       expect(content.pendingEvent!.endMs - content.pendingEvent!.startMs).toBe(widthMs);
       expect(content.pendingEvent!.startMs).toBeGreaterThanOrEqual(dataStart.toMillis());
+    });
+
+    it("restores a window that the data's edge stopped, when a scrub comes back", () => {
+      // Zoomed in until the window starts left of the view, so a scrub to the start stops it early.
+      content.zoom(0.125);
+      const pending = { ...content.pendingEvent };
+      const { viewStartMs, viewEndMs } = content;
+      const origin = content.panOrigin();
+      const range = content.viewRangeMs!;
+      content.panView(dataStart, dataStart.plus({ milliseconds: range }), origin);
+      expect(content.pendingEvent!.startMs).toBe(dataStart.toMillis());
+      content.panView(DateTime.fromMillis(viewStartMs!), DateTime.fromMillis(viewEndMs!), origin);
+      expect(content.pendingEvent).toEqual(pending);
     });
 
     it("stays put on a zoom", () => {
@@ -1280,6 +1312,32 @@ describe("creating an event", () => {
       expect(content.selectedEventLabel).toBe("Event 2");
       expect(content.isCreatingEvent).toBe(false);
       expect(content.pendingEvent).toBeUndefined();
+    });
+
+    it("selects the saved event, not an earlier one with the same window", () => {
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
+      content.setPendingEventType("Traffic");
+      content.saveStudentEvent("uid");
+      expect(content.selectedEvent?.eventType).toBe("Traffic");
+    });
+
+    it("selects the saved event when its window has fractions of a millisecond", () => {
+      const { startMs, endMs } = content.pendingEvent!;
+      content.setPendingEventWindow(startMs + 0.5, endMs + 0.25);
+      content.setPendingEventType("Noise");
+      content.saveStudentEvent("uid");
+      expect(content.selectedEvent?.eventType).toBe("Noise");
+    });
+
+    it("refuses, keeping the event, when the table has lost a column the Timeline reads", () => {
+      model.dataSet.removeAttribute(model.dataSet.attrFromName("eventType")!.id);
+      content.setPendingEventType("Noise");
+      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.pendingEvent).toBeDefined();
+      expect(model.dataSet.cases).toHaveLength(2);
     });
 
     it("selects the saved event, not an earlier one that starts at the same time", () => {

@@ -13,6 +13,7 @@ export const kTimelineDefaultHeight = 395;
 export const kTimelineKeyBottomMargin = 15;
 
 export interface TimelineEvent {
+  caseId: string;
   index: number;
   windowStart: DateTime;
   windowEnd: DateTime;
@@ -45,5 +46,5 @@ const kEventTypeColorWords: Record<string, string> = {
 
 /** Unknown, and any type outside the labels, is the default gray "?". */
 export function eventColorWord(eventType: string): string {
-  return kEventTypeColorWords[eventType] ?? kDefaultColorWord;
+  return Object.hasOwn(kEventTypeColorWords, eventType) ? kEventTypeColorWords[eventType] : kDefaultColorWord;
 }

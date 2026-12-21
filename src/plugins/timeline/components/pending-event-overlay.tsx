@@ -106,7 +106,9 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
       const current = dragRef.current;
       if (current?.pointerId !== e.pointerId) return;
       setDrag(undefined);
-      commit(edge, current.ms);
+      // From where the pointer is now, in case the view panned under a handle held still.
+      const ms = msAtClientX(e.clientX);
+      commit(edge, ms === undefined ? current.ms : constrain(edge, ms));
     },
     onPointerCancel: dropDrag,
     onLostPointerCapture: dropDrag,
