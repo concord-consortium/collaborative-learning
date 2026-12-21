@@ -428,10 +428,9 @@ it mixes labels with the original training data, follow from the CLUE-838 experi
    read-only and carries the new columns (`source`, `kind`, `notes`; the bookkeeping ids are
    hidden in tables). Students lose the ability to edit or extend the events in a table until
    CLUE-446's editing UI lands; datasets made before the merge stay editable and are never
-   refreshed. Before merging, check with the project leaders whether students rely on editing
-   the events table. If they do, add a unit setting (e.g. `settings["wave-runner"].classLabels`,
-   off by default, documented in `docs/unit-configuration.md`) that keeps today's behavior when
-   off. The rules deploy `before` the client release, or the labels reads fail; if Firestore
+   refreshed. That is acceptable (decided 2026-12-21): the current students are done for now,
+   and Chris says they don't really use the table, so no unit setting keeps today's behavior.
+   The rules deploy `before` the client release, or the labels reads fail; if Firestore
    can't be reached, a run still finishes with model rows only.
 2. **A demo on a branch deploy, never merged.** The most basic editing UI on the Timeline (select
    an event, then delete, change type or notes; add by dragging), with plain-text "saving" and
