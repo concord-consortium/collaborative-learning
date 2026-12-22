@@ -7,10 +7,10 @@ export type EventSource = "model" | "student";
 const kModelLabelAttrName = "modelLabel";
 const kStudentLabel = "student";
 
-// A student event's columns use the seismic event database's field names (see `writeEvents` in
-// seismic-event-service.ts). `createdBy` is the CLUE user id, where `writeEvents` stores the
-// Firebase auth uid. Times are ISO strings; Firestore keeps Timestamps.
-const kStudentAttrNames = ["createdBy", "createdAt"];
+// `createdAt` is the seismic event database's field name (see `writeEvents` in seismic-event-service.ts),
+// as an ISO string where Firestore keeps a Timestamp. Who made the event is left out: every column of
+// a dataset can reach the AI summarizer and the de-identified learning packets.
+const kStudentAttrNames = ["createdAt"];
 
 /** The events table the Wave Runner fills and the Timeline draws, before it has any rows. */
 export function createEventsDataSet(): IDataSet {
@@ -29,14 +29,18 @@ export interface IStudentEventFields {
   windowStartMs: number;
   windowEndMs: number;
   eventType: string;
-  createdBy: string;
   createdAtMs: number;
+}
+
+/** Whether the table still has the columns the Timeline reads; a linked Table can rename or remove them. */
+export function hasEventColumns(dataSet: IDataSet) {
+  return ["windowStart", "windowEnd", "eventType"].every(name => !!dataSet.attrFromName(name));
 }
 
 /** The new row's case id, or undefined if the table has lost a column the Timeline reads. */
 export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields): string | undefined {
-  if (["windowStart", "windowEnd", "eventType"].some(name => !dataSet.attrFromName(name))) return undefined;
-  // A table made before student events existed has none of their columns.
+  if (!hasEventColumns(dataSet)) return undefined;
+  // A table gets the student columns with its first student event.
   [kModelLabelAttrName, ...kStudentAttrNames].forEach(name => {
     if (!dataSet.attrFromName(name)) addAttributeToDataSet(dataSet, { name });
   });
@@ -48,7 +52,6 @@ export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields):
     windowEnd: iso(fields.windowEndMs),
     eventType: fields.eventType,
     [kModelLabelAttrName]: kStudentLabel,
-    createdBy: fields.createdBy,
     createdAt: iso(fields.createdAtMs)
   }]);
   addEventNumberColumn(dataSet);

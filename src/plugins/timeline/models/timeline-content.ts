@@ -363,9 +363,9 @@ export const TimelineContentModel = TileContentModel
     let target: { start: DateTime, end: DateTime } | undefined;
     return {
       /**
-       * Move the view to [start, end] over kViewAnimationMs. The range changes by a constant ratio
-       * per frame about the one time that holds its place in the view, so a jump from days to
-       * minutes reads as one steady zoom rather than a snap at the end. It runs as a view preview,
+       * Move the view to [start, end] over kViewAnimationMs. The range changes geometrically, eased,
+       * about the one time that holds its place in the view, so a jump from days to minutes reads as
+       * one zoom rather than a snap at the end. It runs as a view preview,
        * so it is saved and undone as one change; a second call takes over the running one's preview.
        */
       animateViewRange(start: DateTime, end: DateTime) {
@@ -421,7 +421,7 @@ export const TimelineContentModel = TileContentModel
         self.setViewRange(start, end);
         self.endViewPreview();
       },
-      /** Where the view is headed: the end of a running animation, or the view itself. */
+      /** Where the view is headed: the end of a running animation, or the saved view. */
       settledViewRange(): { startISO?: string, endISO?: string } {
         if (target) return { startISO: target.start.toISO() ?? undefined, endISO: target.end.toISO() ?? undefined };
         return { startISO: self.viewStartTimeISO, endISO: self.viewEndTimeISO };
@@ -592,15 +592,15 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
-    /** Whether the event was saved: it needs a type and a table to go in. */
-    saveStudentEvent(createdBy: string): boolean {
+    /** Whether the event was saved: it needs a type, and a table with the columns the Timeline reads. */
+    saveStudentEvent(): boolean {
       const pending = self.pendingEvent;
       if (!pending?.eventType) return false;
       const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (!dataSet) return false;
       const caseId = addStudentEvent(dataSet, {
         windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
-        createdBy, createdAtMs: Date.now()
+        createdAtMs: Date.now()
       });
       if (!caseId) return false;
       const saved = self.events.find(e => e.caseId === caseId);

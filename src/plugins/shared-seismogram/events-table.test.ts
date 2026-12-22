@@ -6,12 +6,11 @@ const fields = {
   windowStartMs: Date.UTC(2026, 1, 1, 0, 0, 0),
   windowEndMs: Date.UTC(2026, 1, 1, 0, 1, 30),
   eventType: "Noise",
-  createdBy: "student-uid",
   createdAtMs: Date.UTC(2026, 11, 18, 12, 0, 0)
 };
 
 describe("events table", () => {
-  it("adds a student event as a row labeled \"student\", with its author", () => {
+  it("adds a student event as a row labeled \"student\", with no author", () => {
     const ds = createEventsDataSet();
     addStudentEvent(ds, fields);
     const id = ds.cases[0].__id__;
@@ -20,7 +19,7 @@ describe("events table", () => {
     expect(value("windowEnd")).toBe("2026-02-01T00:01:30.000Z");
     expect(value("eventType")).toBe("Noise");
     expect(value("modelLabel")).toBe("student");
-    expect(value("createdBy")).toBe("student-uid");
+    expect(ds.attrFromName("createdBy")).toBeUndefined();
     expect(value("createdAt")).toBe("2026-12-18T12:00:00.000Z");
     expect(getEventSource(ds, id)).toBe("student");
     expect(ds.attrFromName(kEventNumberAttrName)).toBeDefined();
@@ -33,6 +32,7 @@ describe("events table", () => {
     addCasesToDataSet(ds, [{ eventType: "Earthquake", windowStart: "2026-02-01T01:00:00Z",
       windowEnd: "2026-02-01T01:01:00Z" }]);
     addStudentEvent(ds, fields);
+    expect(ds.attrFromName("createdAt")).toBeDefined();
     expect(ds.cases.map(c => getEventSource(ds, c.__id__))).toEqual(["model", "student"]);
   });
 });

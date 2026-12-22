@@ -320,7 +320,7 @@ describe("WaveRunnerContent", () => {
       content.recordDetectedEvents();
       addStudentEvent(content.eventsDataSet!.dataSet, {
         windowStartMs: Date.UTC(2026, 1, 1, 5), windowEndMs: Date.UTC(2026, 1, 1, 5, 1), eventType: "Traffic",
-        createdBy: "uid", createdAtMs: 0
+        createdAtMs: 0
       });
 
       expect(content.eventsFound).toBe(1);

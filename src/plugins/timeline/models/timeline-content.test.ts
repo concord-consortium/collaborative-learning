@@ -975,7 +975,7 @@ type StudentEventSpec = { start: string; end: string; eventType: string };
 function withStudentEvents(table: ReturnType<typeof createEventsDataSet>, events: StudentEventSpec[]) {
   events.forEach(e => addStudentEvent(table.dataSet, {
     windowStartMs: Date.parse(e.start), windowEndMs: Date.parse(e.end), eventType: e.eventType,
-    createdBy: "uid", createdAtMs: 0
+    createdAtMs: 0
   }));
   return table;
 }
@@ -1181,6 +1181,14 @@ describe("creating an event", () => {
       expect(content.pendingEvent).toEqual(pending);
     });
 
+    it("stops the window at the end of the data", () => {
+      const widthMs = content.pendingEvent!.endMs - content.pendingEvent!.startMs;
+      const lateStart = dataEnd.minus({ seconds: 60 });
+      content.panView(lateStart, lateStart.plus({ seconds: kNewEventViewSeconds }));
+      expect(content.pendingEvent!.endMs).toBe(dataEnd.toMillis());
+      expect(content.pendingEvent!.endMs - content.pendingEvent!.startMs).toBe(widthMs);
+    });
+
     it("stays put on a zoom", () => {
       const pending = { ...content.pendingEvent };
       content.zoom(2);
@@ -1267,7 +1275,7 @@ describe("creating an event", () => {
     });
 
     it("does nothing until a type is chosen", () => {
-      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.saveStudentEvent()).toBe(false);
       expect(linked).toHaveLength(1);
       expect(content.pendingEvent).toBeDefined();
     });
@@ -1275,7 +1283,7 @@ describe("creating an event", () => {
     // So that a table, data card or graph made from the Timeline shows every event.
     it("adds the event to the model's events table", () => {
       content.setPendingEventType("Noise");
-      expect(content.saveStudentEvent("uid")).toBe(true);
+      expect(content.saveStudentEvent()).toBe(true);
       expect(linked).toHaveLength(1);
       expect(model.dataSet.cases).toHaveLength(3);
     });
@@ -1283,11 +1291,11 @@ describe("creating an event", () => {
     it("makes an events table, once, when the Timeline has none", () => {
       linked.splice(0);
       content.setPendingEventType("Noise");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       content.startCreatingEvent();
       content.beginPendingEvent(DateTime.fromISO("2026-02-01T20:00:00.000Z"));
       content.setPendingEventType(kUnknownEventType);
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       expect(linked).toHaveLength(1);
       expect(content.events.map(e => [e.eventType, e.source])).toEqual([
         ["Noise", "student"], [kUnknownEventType, "student"]
@@ -1301,13 +1309,13 @@ describe("creating an event", () => {
           ? [{ station: kStation, startTime: dataStart, endTime: dataEnd }] : [],
       } as any);
       content.setPendingEventType("Noise");
-      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.saveStudentEvent()).toBe(false);
       expect(content.pendingEvent).toBeDefined();
     });
 
     it("numbers the new event in time order, selects it, and ends creation", () => {
       content.setPendingEventType("Noise");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Noise", "Earthquake"]);
       expect(content.selectedEventLabel).toBe("Event 2");
       expect(content.isCreatingEvent).toBe(false);
@@ -1316,11 +1324,11 @@ describe("creating an event", () => {
 
     it("selects the saved event, not an earlier one with the same window", () => {
       content.setPendingEventType("Noise");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       content.startCreatingEvent();
       content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
       content.setPendingEventType("Traffic");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       expect(content.selectedEvent?.eventType).toBe("Traffic");
     });
 
@@ -1328,27 +1336,27 @@ describe("creating an event", () => {
       const { startMs, endMs } = content.pendingEvent!;
       content.setPendingEventWindow(startMs + 0.5, endMs + 0.25);
       content.setPendingEventType("Noise");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       expect(content.selectedEvent?.eventType).toBe("Noise");
     });
 
     it("refuses, keeping the event, when the table has lost a column the Timeline reads", () => {
       model.dataSet.removeAttribute(model.dataSet.attrFromName("eventType")!.id);
       content.setPendingEventType("Noise");
-      expect(content.saveStudentEvent("uid")).toBe(false);
+      expect(content.saveStudentEvent()).toBe(false);
       expect(content.pendingEvent).toBeDefined();
       expect(model.dataSet.cases).toHaveLength(2);
     });
 
     it("selects the saved event, not an earlier one that starts at the same time", () => {
       content.setPendingEventType("Noise");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       content.startCreatingEvent();
       content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
       const { startMs, endMs } = content.pendingEvent!;
       content.setPendingEventWindow(startMs, endMs - 10_000);
       content.setPendingEventType("Traffic");
-      content.saveStudentEvent("uid");
+      content.saveStudentEvent();
       expect(content.selectedEvent?.eventType).toBe("Traffic");
     });
   });

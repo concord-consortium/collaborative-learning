@@ -36,7 +36,7 @@ describe("DocumentContentModel -- copying a Timeline tile --", () => {
     expect(events.providerId).toBe(sourceId);
     addStudentEvent(events.dataSet, {
       windowStartMs: Date.UTC(2026, 1, 1, 0, 0, 0), windowEndMs: Date.UTC(2026, 1, 1, 0, 1, 30),
-      eventType: "Noise", createdBy: "uid", createdAtMs: 0
+      eventType: "Noise", createdAtMs: 0
     });
 
     content.duplicateTiles(content.getDragTileItems([sourceId]));
