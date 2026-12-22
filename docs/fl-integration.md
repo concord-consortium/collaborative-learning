@@ -80,6 +80,7 @@ The Learn-based tutor also receives `clue_reference.measurements` (`shared/fl-pa
 for each servo, the angle stored on the last run and the value its field shows. The tutor's description of
 the Dataflow devices comes with the CLUE release on ForeverLearning's side (releases from
 `clue-learn-audit-reference-20261221` declare it), so the client sends no device reference of its own.
+An older release gets none; see "Deploying" below.
 
 Shared validation limits capability data to 4096 UTF-8 bytes, 20 unique names per list and 80
 characters per name. Firestore rules enforce the FL-only shape and list lengths; the browser
@@ -349,6 +350,12 @@ hosted FL reconciliation or teaching behavior.
   the `clue-learn-` family and on the `clue.native.v1` contract (see "The release" above). Pinned conversations and saved requests replay under their own release, and are refused
   if Learn answers them with another, so a release ForeverLearning retires must have no open sessions
   left on it.
+- The functions send no Dataflow device reference (see `clue_reference.measurements` above), so every
+  Learn release a conversation can reach must supply one itself: `clue-learn-audit-reference-20261221`
+  or later. Before deploying Functions to a project, check that ForeverLearning assigns such a release,
+  that `FL_LEARN_MODE` and `FL_LEARN_COMPOSITION_HASH` are empty or name one, and that no open session
+  is pinned to an older release. A conversation pinned to an older release keeps it (see "The pin"
+  above), and its tutor has no description of the devices until Learn closes that session.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
   blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
   it and no saved request in `chatTutorPendingRequests` names it. A conversation's first question
