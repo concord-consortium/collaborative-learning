@@ -101,6 +101,8 @@ export interface ViewportQueryResult {
   data: NullableNumberArray[];
   /** Amplitude range for y-axis scaling */
   amplitudeRange: number;
+  /** The min and max of the data */
+  dataRange: { min: number, max: number };
   /** True if any data is still loading */
   isLoading: boolean;
 }

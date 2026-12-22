@@ -326,16 +326,12 @@ export class SeismicQueryService {
     }
 
     // Compute actual data range for y-axis auto-scaling
-    let dataMax = 0;
-    for (let i = 0; i < mins.length; i++) {
-      const min = mins[i];
-      if (min !== null) dataMax = Math.max(dataMax, Math.abs(min));
-      const max = maxs[i];
-      if (max !== null) dataMax = Math.max(dataMax, Math.abs(max));
-    }
+    const max = Math.max(...maxs.filter(num => typeof num === "number"));
+    const min = Math.min(...mins.filter(num => typeof num === "number"));
+    const dataMax = Math.max(Math.abs(max), Math.abs(min));
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
 
-    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, isLoading };
+    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange: { max, min }, isLoading };
   }
 
   // --- Private helpers (raw) ---
@@ -369,9 +365,9 @@ export class SeismicQueryService {
           // Envelope fallback — push as interleaved min/max approximation (use midpoint)
           for (let i = 0; i < fallback.timestamps.length; i++) {
             timestamps.push(fallback.timestamps[i]);
-            const min = fallback.mins[i];
-            const max = fallback.maxs[i];
-            values.push(min !== null && max !== null ? (min + max) / 2 : null);
+            const fallbackMin = fallback.mins[i];
+            const fallbackMax = fallback.maxs[i];
+            values.push(fallbackMin !== null && fallbackMax !== null ? (fallbackMin + fallbackMax) / 2 : null);
           }
         }
         continue;
@@ -391,13 +387,13 @@ export class SeismicQueryService {
     }
 
     // Compute actual data range for y-axis auto-scaling
-    let dataMax = 0;
-    for (let i = 0; i < values.length; i++) {
-      if (values[i] !== null) dataMax = Math.max(dataMax, Math.abs(values[i]!));
-    }
+    const nonNulls = values.filter(num => typeof num === "number");
+    const min = Math.min(...nonNulls);
+    const max = Math.max(...nonNulls);
+    const dataMax = Math.max(Math.abs(min), Math.abs(max));
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
 
-    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, isLoading };
+    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange: { min, max }, isLoading };
   }
 
   private async getAllMetadata(stationId: StationId): Promise<ChannelMetadata[]> {

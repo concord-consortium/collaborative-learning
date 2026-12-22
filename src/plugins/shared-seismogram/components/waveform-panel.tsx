@@ -81,15 +81,23 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
   // Track whether the chart is in envelope mode so we can detect structural changes
   const isEnvelopeRef = useRef<boolean | null>(null);
   // Store the current amplitude range in a ref so the uPlot range callback can read it
-  const amplitudeRangeRef = useRef(0);
+  const amplitudeMaxRangeRef = useRef(0);
+  const amplitudeMinRangeRef = useRef(0);
 
   // Create uPlot when needed (structural changes)
   useEffect(() => {
     if (!containerRef.current || !queryResult) return;
 
-    const isEnvelope = queryResult.level !== "raw";
-    amplitudeRangeRef.current = queryResult.amplitudeRange * AMPLITUDE_RANGE_SCALAR;
+    const { dataRange: { min, max }, level } = queryResult;
+    const isEnvelope = level !== "raw";
     const data = queryResult.data as uPlot.AlignedData;
+
+    // Determine the y range of the waveform
+    const center = (max + min) / 2;
+    const range = Math.max(Math.abs(max - center), Math.abs(center - min));
+    const scaledRange = range * AMPLITUDE_RANGE_SCALAR;
+    amplitudeMaxRangeRef.current = center + scaledRange;
+    amplitudeMinRangeRef.current = center - scaledRange;
 
     // If the series structure hasn't changed, update in place
     if (uplotRef.current && isEnvelopeRef.current === isEnvelope) {
@@ -114,7 +122,7 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
       scales: {
         x: { time: true },
         y: {
-          range: () => [-amplitudeRangeRef.current, amplitudeRangeRef.current],
+          range: () => [amplitudeMinRangeRef.current, amplitudeMaxRangeRef.current],
         },
       },
       axes: [
