@@ -112,6 +112,25 @@ test("a reply the reader refuses is not shown early, and the complete stream dec
   expect(onRelease).not.toHaveBeenCalled();
 });
 
+test("a safety receipt the complete stream would refuse shows nothing early and raises nothing", async () => {
+  const onRelease = jest.fn(async () => undefined);
+  const unevaluated = event({type: "safety_status", schema_version: 1, evaluated: false, level: "clear",
+    response_action: "none", source: "governed_turn"});
+  const {fetcher, release} = gated(released().replace(safety("safety_status", "clear"), unevaluated), rest());
+  release();
+  await expect(flLearnChat("test", {...args, onRelease}, prepareLearnIntent(target, args), fetcher)).rejects.toThrow();
+  expect(onRelease).not.toHaveBeenCalled();
+
+  const onRaise = jest.fn(async () => undefined);
+  const noSource = event({type: "safety_update", schema_version: 1, evaluated: true, level: "critical",
+    response_action: "none"});
+  const second = gated(released() + noSource, rest());
+  second.release();
+  await expect(flLearnChat("test", {...args, onRelease: async () => undefined, onRaise},
+    prepareLearnIntent(target, args), second.fetcher)).rejects.toThrow();
+  expect(onRaise).not.toHaveBeenCalled();
+});
+
 test("a failure to show the reply early does not fail the turn", async () => {
   const {fetcher, release} = gated(released(), rest());
   release();

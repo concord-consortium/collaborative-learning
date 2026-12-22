@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
-import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
+import {isSafetyReceipt, parseQuestStream} from "../../../shared/fl-packet/learn-response";
 import {assertSupportedLearnRelease, kCLUELearnFamily, kLearnCluePacketContract, parseLearnCluePacket}
   from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
@@ -132,7 +132,7 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
       const data = frame.split("\n").filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trimStart()).join("\n");
       if (!data) continue;
-      let event: {type?: unknown; part?: unknown; text?: unknown; level?: unknown};
+      let event: {type?: unknown; part?: unknown; text?: unknown; level?: unknown; [key: string]: unknown};
       try {
         event = JSON.parse(data);
       } catch {
@@ -143,7 +143,7 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
         if (event.type === "error" || event.type === "done") {
           finished = true; return;
         }
-        if (event.type === "safety_update" && isSafetyLevel(event.level) &&
+        if (event.type === "safety_update" && isSafetyReceipt(event) && isSafetyLevel(event.level) &&
             safetyRank(event.level) > safetyRank(shown)) {
           const raised: SafetyLevel = shown = event.level;
           if (onRaise) await notify(() => onRaise(raised));
@@ -158,7 +158,8 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
       } else if (event.type === "display_complete") {
         complete = true;
       } else if (event.type === "safety_status" || event.type === "error" || event.type === "done") {
-        if (event.type !== "safety_status" || !complete || !isSafetyLevel(event.level)) {
+        // The receipt is checked as the complete stream checks it, so a reply is never shown on one it would refuse.
+        if (event.type !== "safety_status" || !complete || !isSafetyReceipt(event) || !isSafetyLevel(event.level)) {
           finished = true; return;
         }
         let reply: LearnEarlyReply;

@@ -150,6 +150,30 @@ test("a recovered retry with no early release replaces the early reply rather th
   expect(replies[0].get("early")).toBeUndefined();
 });
 
+test("a retry that releases the reply again keeps the shown reply's createdAt and raised level", async () => {
+  const id = await queue();
+  const ref = getFirestore().doc(`${kConversation}/messages/reply-${id}`);
+  await expect(processAndDrain(makeCtx(provider(async (persistence) => {
+    await persistence.showEarly!(early);
+    await persistence.raiseEarly!("warning");
+    throw new FlDeliveryError("unknown", "FL_LEARN_STREAM_UNCONFIRMED");
+  })))).rejects.toBeInstanceOf(RecordedDeliveryError);
+  const first = (await ref.get()).data()!;
+  const parentRef = getFirestore().doc(kConversation);
+  await parentRef.set(owner, {merge: true});
+  const recoveryRef = parentRef.collection("messages").doc("recovery-1");
+  await recoveryRef.set({...owner, kind: "recovery", provider: "foreverlearning", action: "retry",
+    recoveryId: (await parentRef.get()).get("delivery.id"), createdAt: FieldValue.serverTimestamp()});
+  let duringRetry: FirebaseFirestore.DocumentData | undefined;
+  await processAndDrain({...makeCtx(provider(async (persistence) => {
+    await persistence.showEarly!(early);
+    duringRetry = (await ref.get()).data();
+    return {assistantText: early.assistantText, safetyLevel: "warning", requestId: "trace-t1", parentUpdate: {}};
+  })), recoveryRef});
+  expect(duringRetry).toMatchObject({early: true, safetyLevel: "warning"});
+  expect(duringRetry!.createdAt.isEqual(first.createdAt)).toBe(true);
+});
+
 test("a turn with no early reply writes its reply under a new id", async () => {
   const id = await queue();
   await processAndDrain(makeCtx(provider(async () => ({assistantText: "A reply.", parentUpdate: {}}))));

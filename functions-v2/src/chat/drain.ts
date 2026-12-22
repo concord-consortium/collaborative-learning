@@ -151,7 +151,15 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
       early.providerRequestId = reply.requestId;
       early.sourceMessageId = doc.id;
     }
-    await ref.set({...early, early: true});
+    // A retry may release the same reply again: the one already shown keeps its createdAt and any raised level.
+    await ref.firestore.runTransaction(async (tx) => {
+      const shown = await tx.get(ref);
+      if (!shown.exists) {
+        tx.set(ref, {...early, early: true});
+      } else if (shown.get("early") === true && safetyRank(reply.safetyLevel) > safetyRank(shown.get("safetyLevel"))) {
+        tx.update(ref, {safetyLevel: reply.safetyLevel});
+      }
+    });
   };
   // Raise-only, and only while the reply is still early: the turn's commit carries its final level itself.
   const raiseEarly = async (level: SafetyLevel) => {
