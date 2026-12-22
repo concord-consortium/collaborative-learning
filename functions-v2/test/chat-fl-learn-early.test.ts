@@ -131,6 +131,15 @@ test("a safety receipt the complete stream would refuse shows nothing early and 
   expect(onRaise).not.toHaveBeenCalled();
 });
 
+test("a stream that names another session shows nothing early", async () => {
+  const onRelease = jest.fn(async () => undefined);
+  const otherSession = released().replace("\"sessionId\":\"learn-session\"", "\"sessionId\":\"other-session\"");
+  const {fetcher, release} = gated(otherSession, rest());
+  release();
+  await expect(flLearnChat("test", {...args, onRelease}, prepareLearnIntent(target, args), fetcher)).rejects.toThrow();
+  expect(onRelease).not.toHaveBeenCalled();
+});
+
 test("a failure to show the reply early does not fail the turn", async () => {
   const {fetcher, release} = gated(released(), rest());
   release();

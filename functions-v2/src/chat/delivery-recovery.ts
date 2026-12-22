@@ -1,5 +1,5 @@
-import {CollectionReference, DocumentData, DocumentReference, FieldValue, QueryDocumentSnapshot, Timestamp}
-  from "firebase-admin/firestore";
+import {CollectionReference, DocumentData, DocumentReference, DocumentSnapshot, FieldValue, QueryDocumentSnapshot,
+  Timestamp} from "firebase-admin/firestore";
 import {ChatDelivery, deliveryMessage, kNewSessionMessage, readChatDelivery, recoveryAction}
   from "../../../shared/chat-delivery";
 import {FlDeliveryError} from "./fl-delivery-error";
@@ -63,6 +63,12 @@ export function earlyReplyRefOf(messages: CollectionReference, messageId: string
   return messages.doc(`reply-${messageId}`);
 }
 
+// Clients may write messages under any id, but only as kind user or recovery (firestore.rules), so an early
+// assistant document at that id can only be the server's.
+export function isEarlyReply(snapshot: DocumentSnapshot | undefined): boolean {
+  return !!snapshot?.exists && snapshot.get("kind") === "assistant" && snapshot.get("early") === true;
+}
+
 export async function recordDeliveryFailure(parentRef: DocumentReference, source: QueryDocumentSnapshot,
   error: unknown): Promise<void> {
   const pending = createTurnPersistence(source.ref, source.data());
@@ -82,7 +88,8 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   // safety_update, is kept on the notice so it is not lost with it.
   const ends = failure.state === "failed" || failure.state === "blocked";
   const earlyRef = earlyReplyRefOf(parentRef.collection("messages"), source.id);
-  const shown = ends ? (await earlyRef.get()).data() : undefined;
+  const earlySnap = ends ? await earlyRef.get() : undefined;
+  const shown = isEarlyReply(earlySnap) ? earlySnap!.data() : undefined;
   const batch = parentRef.firestore.batch();
   batch.set(parentRef, {delivery, status: "error", lockedAt: FieldValue.delete()}, {merge: true});
   if (reserved.exists) batch.update(pending.ref, {failure: delivery});
@@ -94,7 +101,7 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   });
   // A message that ends here has no reply, so an early one comes down with the notice. One that can still be
   // recovered keeps it: the recovered reply has the same words and replaces it, early release or not.
-  if (ends) batch.delete(earlyRef);
+  if (shown) batch.delete(earlyRef);
   await batch.commit();
 }
 

@@ -156,8 +156,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   sooner. A later `safety_update` raises its `safetyLevel` when it arrives (never lowers it). The turn's own
   commit replaces it in place: the same words, with the turn's final safety level and no `early`, keeping its
   `createdAt` so it stays above any question asked after it appeared. Until then
-  the reply is unconfirmed: anything that reads chat history as saved output (reports, exports, analysis,
-  memory) must skip `early: true`. Today only the chat panel reads these documents. A failure that can still
+  the reply is unconfirmed: anything that reads chat history as saved output (reports, research exports,
+  analysis, memory) must skip `early: true`. The chat panel shows it, and its copy button copies what is shown. Today only the chat panel reads these documents. A failure that can still
   be recovered keeps the early reply, since the recovered reply is the same, and the recovered reply replaces it
   whether or not Learn releases it early again; a failure that ends the message
   removes it with the notice, which keeps the level it showed as `shownSafetyLevel`. A release that does not
@@ -307,7 +307,10 @@ in `prepareRecovery` (`functions-v2/src/chat/delivery-recovery.ts`), done by han
    - when a saved request existed, set `flTurn` and `flTraceId` from its `parentUpdate` (or, if that
      is missing, `flTurn` to the parent's value plus one), set `flContent` from the source message's
      `rightContent` when it is a non-empty string, and delete the saved request;
-   - merge `{resolved: true, resolution: "continued"}` into `messages/delivery-<messageId>`.
+   - merge `{resolved: true, resolution: "continued"}` into `messages/delivery-<messageId>`;
+   - delete `messages/reply-<messageId>` when it is an early reply (`kind: "assistant"` and
+     `early: true`): this procedure does not add the reply to the transcript, so a reply shown early
+     comes down with it.
 3. If the learner sent messages after the source message, start the drain for them: after the
    transaction commits, write a `messages` doc with `kind: "recovery"`, `provider: "foreverlearning"`,
    `action: "retry"`, the parent's `uid`, `context_id` and `problemPath`, any `recoveryId` (such as
@@ -339,6 +342,10 @@ hosted FL reconciliation or teaching behavior.
 
 ## Deploying
 
+- Before rolling Functions back to a version without early replies, check for messages with
+  `early: true`. Each belongs to a turn that is still running or waiting for recovery; the older
+  version would add its reply beside it, or leave it in place after a failure. Let running turns
+  finish, then delete any early reply that is left.
 - Deploy the functions while no tutor turn is generating: a turn the old code is part-way through
   would be resent by the new code under a new `Idempotency-Key`, so FL could answer it twice.
 - Do not change `FL_BASE_URL` or `FL_SOLUTION_ID` while failed saved legacy requests exist: a saved legacy

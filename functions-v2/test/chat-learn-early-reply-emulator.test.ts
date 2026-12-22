@@ -38,7 +38,7 @@ const early = {assistantText: "Your 1 is already at the top.", safetyLevel: "cle
 
 async function clear() {
   const conversation = getFirestore().doc(kConversation);
-  for (const id of ["question-1", "question-2"]) {
+  for (const id of ["question-1", "question-2", "reply-question-1"]) {
     await createTurnPersistence(conversation.collection("messages").doc(id), {}).ref.delete();
   }
   await getFirestore().recursiveDelete(conversation);
@@ -172,6 +172,38 @@ test("a retry that releases the reply again keeps the shown reply's createdAt an
   })), recoveryRef});
   expect(duringRetry).toMatchObject({early: true, safetyLevel: "warning"});
   expect(duringRetry!.createdAt.isEqual(first.createdAt)).toBe(true);
+});
+
+// A client may write a user message under any id, including the one an early reply would take.
+async function queueAtReplyId(id: string) {
+  const ref = getFirestore().doc(kConversation).collection("messages").doc(`reply-${id}`);
+  await ref.set({...owner, kind: "user", provider: "foreverlearning", text: "Another question",
+    createdAt: FieldValue.serverTimestamp()});
+  return ref;
+}
+
+test("a client message at the early reply's id is neither shown over nor replaced by the turn's reply", async () => {
+  const id = await queue();
+  const occupant = await queueAtReplyId(id);
+  await processAndDrain(makeCtx(provider(async (persistence) => {
+    await persistence.showEarly!(early);
+    return {assistantText: early.assistantText, requestId: "trace-t1", parentUpdate: {}};
+  })));
+  expect((await occupant.get()).get("kind")).toBe("user");
+  const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");
+  expect(replies.filter((doc) => doc.get("sourceMessageId") === id)).toHaveLength(1);
+});
+
+test("a failure that ends the message leaves a client message at the early reply's id alone", async () => {
+  const id = await queue();
+  const occupant = await queueAtReplyId(id);
+  await expect(processAndDrain(makeCtx(provider(async (persistence) => {
+    await persistence.showEarly!(early);
+    throw new FlDeliveryError("failed", "REQUEST_FAILED");
+  })))).rejects.toBeInstanceOf(RecordedDeliveryError);
+  expect((await occupant.get()).get("kind")).toBe("user");
+  expect((await getFirestore().doc(`${kConversation}/messages/delivery-${id}`).get()).get("shownSafetyLevel"))
+    .toBeUndefined();
 });
 
 test("a turn with no early reply writes its reply under a new id", async () => {

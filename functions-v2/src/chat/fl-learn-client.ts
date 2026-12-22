@@ -109,10 +109,11 @@ export interface LearnEarlyReply {
 // later. Once all three have arrived, the reply is read with the same reader as the final one and shown once. A
 // later safety_update raises the shown reply's level when it arrives (onRaise), never lowers it.
 // Anything unexpected shows nothing early and leaves the turn to the complete stream: this never fails a turn.
-function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, sent: ContextPacket,
+function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, sent: ContextPacket, session: string,
   onRaise?: (level: SafetyLevel) => Promise<void>) {
   const decoder = new TextDecoder("utf-8", {fatal: true});
   let buffer = ""; let display = ""; let complete = false; let finished = false; let shown: SafetyLevel | undefined;
+  let identified = false;
   const notify = async (step: () => Promise<void>) => {
     try {
       await step();
@@ -137,6 +138,14 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
         event = JSON.parse(data);
       } catch {
         finished = true; return;
+      }
+      // The stream must name this turn's session first, as the complete stream's reader requires.
+      if (event.type === "metadata" || !identified) {
+        if (identified || event.type !== "metadata" || typeof event.request_id !== "string" ||
+            event.sessionId !== session) {
+          finished = true; return;
+        }
+        identified = true; continue;
       }
       if (shown !== undefined) {
         // After the early reply: only a raise of its level, until the turn ends.
@@ -327,7 +336,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     JSON.stringify({...JSON.parse(intent.turn.body), session_id: sessionId}) : intent.turn.body;
   // Only a turn shows a reply early; a closeout has nothing to show.
   const watch = args.onRelease && !intent.turn.path.endsWith("/end") ?
-    releaseWatcher(args.onRelease, JSON.parse(intent.turn.body).context, args.onRaise) : undefined;
+    releaseWatcher(args.onRelease, JSON.parse(intent.turn.body).context, sessionId, args.onRaise) : undefined;
   const response = await post(intent.turn.path, body, intent.turn.key, watch);
   try {
     if (response.type !== "text/event-stream") throw new Error("Expected SSE");

@@ -14,8 +14,8 @@ import {
 import {EarlyReply, TurnResult, TutorProvider} from "./provider";
 import {SafetyLevel, safetyRank} from "../../../shared/chat-tutor-safety";
 import {createTurnPersistence} from "./turn-persistence";
-import {earlyReplyRefOf, pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession}
-  from "./delivery-recovery";
+import {earlyReplyRefOf, isEarlyReply, pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure,
+  reopenClosedSession} from "./delivery-recovery";
 import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
@@ -156,7 +156,7 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
       const shown = await tx.get(ref);
       if (!shown.exists) {
         tx.set(ref, {...early, early: true});
-      } else if (shown.get("early") === true && safetyRank(reply.safetyLevel) > safetyRank(shown.get("safetyLevel"))) {
+      } else if (isEarlyReply(shown) && safetyRank(reply.safetyLevel) > safetyRank(shown.get("safetyLevel"))) {
         tx.update(ref, {safetyLevel: reply.safetyLevel});
       }
     });
@@ -166,8 +166,8 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
     const ref = earlyReplyRef;
     if (!ref) return;
     await ref.firestore.runTransaction(async (tx) => {
-      const shown = (await tx.get(ref)).data();
-      if (shown?.early !== true || safetyRank(level) <= safetyRank(shown.safetyLevel)) return;
+      const shown = await tx.get(ref);
+      if (!isEarlyReply(shown) || safetyRank(level) <= safetyRank(shown.get("safetyLevel"))) return;
       tx.update(ref, {safetyLevel: level});
     });
   };
@@ -284,8 +284,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       const earlyReplyRef = earlyReplyRefOf(messagesCol, next.id);
       // Only a dispatched request can be released early, and dispatch always follows a reservation.
       const early = pendingRequestRef ? await earlyReplyRef.get() : undefined;
-      writeBatch.set(early?.exists ? earlyReplyRef : messagesCol.doc(),
-        early?.exists ? {...assistant, createdAt: early.get("createdAt")} : assistant);
+      writeBatch.set(isEarlyReply(early) ? earlyReplyRef : messagesCol.doc(),
+        isEarlyReply(early) ? {...assistant, createdAt: early!.get("createdAt")} : assistant);
       writeBatch.set(parentRef, {
         ...parentUpdate,
         lastProcessedCreatedAt: next.get("createdAt"),
