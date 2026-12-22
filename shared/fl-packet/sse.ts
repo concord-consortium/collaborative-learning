@@ -120,6 +120,8 @@ export interface CollectedStream {
   sessionEnded?: boolean;
   /** Set only by the verified Learn client: the turn's final safety level, after any safety_update. */
   safetyLevel?: import("../chat-tutor-safety").SafetyLevel;
+  /** Set only by the verified Learn client: the release that answered, which a new conversation is pinned to. */
+  learnRelease?: {mode: string; compositionHash: string};
 }
 
 export function emptyStream(): CollectedStream {

@@ -1,10 +1,20 @@
 import {ContextPacket} from "./packet";
 import {TutorHighlight} from "../chat-tutor-highlight";
-import auditRelease from "./learn-audit-release.json";
 
-/** Throws unless the target is the one Learn release this code reads. */
+/** CLUE's releases on Learn. A Learn conversation is answered only by one of them. */
+export const kCLUELearnFamily = /^clue-learn-[a-z0-9][a-z0-9-]{0,88}$/;
+
+/** The reply format `parseLearnCluePacket` reads. A release that names another is refused. */
+export const kLearnCluePacketContract = "clue.native.v1";
+
+/**
+ * Throws unless the target is one of CLUE's releases on Learn. Any release matching `kCLUELearnFamily`
+ * is accepted, so a release ForeverLearning assigns later needs no CLUE change; every reply must still
+ * pass `parseLearnCluePacket`.
+ */
 export function assertSupportedLearnRelease(target: {mode: string; compositionHash: string}) {
-  if (target.mode !== auditRelease.mode || target.compositionHash !== auditRelease.compositionHash) {
+  if (typeof target.mode !== "string" || typeof target.compositionHash !== "string" ||
+      !kCLUELearnFamily.test(target.mode) || !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
     throw new Error("Unknown CLUE release pin");
   }
 }

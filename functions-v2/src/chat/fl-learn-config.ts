@@ -1,5 +1,14 @@
 import type {FlClientConfig} from "./fl-client";
-import {kLearnAssignmentIdPattern} from "./fl-learn-client";
+import {kLearnAssignmentIdPattern, LearnRelease} from "./fl-learn-client";
+
+// Both empty: follow the release ForeverLearning assigns. Both set: hold that one release. One alone is
+// passed on as it is, so the target is refused, and logged here by name.
+export function learnReleaseParams(mode: string, compositionHash: string): Partial<LearnRelease> {
+  if (!mode !== !compositionHash) {
+    console.error("FL_LEARN_MODE and FL_LEARN_COMPOSITION_HASH must both be set or both be empty");
+  }
+  return {...(mode ? {mode} : {}), ...(compositionHash ? {compositionHash} : {})};
+}
 
 // Operator-owned secret allowlist. Never accept a destination or credential from a learner message.
 export function readRetainedLearnTargets(raw: string): NonNullable<FlClientConfig["learnRetainedTargets"]> {

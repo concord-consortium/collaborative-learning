@@ -7,7 +7,7 @@ import {FlClientConfig} from "../src/chat/fl-client";
 import {createFlProvider} from "../src/chat/fl-provider";
 import {processAndDrain} from "../src/chat/drain";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import auditRelease from "./learn-audit-release.json";
 
 jest.setTimeout(30000);
 const app = initializeApp({projectId: "demo-clue-learn"});

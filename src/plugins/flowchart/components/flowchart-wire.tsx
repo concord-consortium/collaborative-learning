@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
+import { kWireClass, kWireLabelClass } from "./flowchart-dom";
 import {
   focusNeighbor, IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelEditor
 } from "./flowchart-nodes";
@@ -95,8 +96,7 @@ function FlowchartWire({
   };
   return (
     <>
-      <g className="flowchart-wire" data-wireid={id} data-source={source} data-target={target} ref={wireRef}
-          {...a11yProps}>
+      <g className={kWireClass} data-wireid={id} data-source={source} ref={wireRef} {...a11yProps}>
         {selected &&
           <path d={path} fill="none" stroke={kSelectionColor}
             strokeWidth={kSelectionBandWidth} strokeOpacity={kSelectionBandOpacity} strokeLinecap="round"
@@ -108,7 +108,7 @@ function FlowchartWire({
       {(text || editor) &&
         // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
-          <div className="flowchart-wire-label" data-wireid={id}
+          <div className={kWireLabelClass} data-wireid={id}
               style={{
                 transform: `translate(${labelAlign}) translate(${labelX}px, ${labelY}px)`,
                 fontFamily: defaultFontStack,
@@ -116,7 +116,7 @@ function FlowchartWire({
                 lineHeight: `${kFlowchartLabelLineHeight}px`
               }}>
             {editor
-              ? <LabelEditor text={text} editor={editor} ariaLabel="Wire label" layout={editorLayout} owner={wireRef} />
+              ? <LabelEditor text={text} editor={editor} ariaLabel="Wire label" layout={editorLayout} />
               : layoutWireLabel(text).lines.join("\n")
             }
           </div>
