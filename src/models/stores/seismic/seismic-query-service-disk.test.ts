@@ -1,7 +1,7 @@
 import { DateTime } from "luxon";
 import { joinRecords, makeMiniseedRecord } from "../../../../shared/seismic/miniseed-test-record";
 import { dayIndex, utcDay } from "../../../../shared/seismic/seismic-day";
-import { SeismicViewportParams } from "../../../../shared/seismic/seismic-types";
+import { RawSegment, SeismicViewportParams } from "../../../../shared/seismic/seismic-types";
 import { SeismicQueryService, SeismicQueryServiceOptions, rawCacheKey } from "./seismic-query-service";
 
 const stationData = { network: "AK", station: "K204", channel: "HNZ" };
@@ -53,6 +53,20 @@ describe("SeismicQueryService day files", () => {
     expect(service.rawCache.get(rawCacheKey(stationData, S / 7200)))
       .toMatchObject([{ startTime: S, sampleRate: 10 }]);
     expect(dataRequests()).toEqual([]);
+  });
+
+  it("gives a sample on the edge between chunks to the later chunk, despite rounding", async () => {
+    // At 40 Hz the second sample falls on S. Computed from the record's start, its index is a hair over 1.
+    const service = makeService({
+      readDayChunk: async () => joinRecords(makeMiniseedRecord(S - 0.025, 40, count(0, 100)))
+    });
+    const params = view(S - 60, S + 60);
+    service.loadViewport("caller", params);
+    await flush();
+    expect(service.query(params).data[1]).toEqual(count(0, 100));
+    const [laterSegment] = service.rawCache.get(rawCacheKey(stationData, S / 7200)) as RawSegment[];
+    expect(laterSegment.startTime).toBeCloseTo(S, 6);
+    expect(laterSegment.samples[0]).toBe(1);
   });
 
   it.each<[string, Partial<SeismicQueryServiceOptions["dayCache"]>]>([
