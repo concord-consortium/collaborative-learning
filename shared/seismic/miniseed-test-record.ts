@@ -3,11 +3,23 @@
 import { dayIndex, dayToYearDoy } from "./seismic-day";
 
 const DATA_OFFSET = 64;
-const BLOCKETTE_OFFSET = 48;
+const FIRST_BLOCKETTE_OFFSET = 48;
+/** Blockette 1001 is 8 bytes, so it and the length blockette both fit ahead of the data. */
+const BLOCKETTE_1001_LENGTH = 8;
+
+export interface MiniseedRecordOptions {
+  /** Bytes in the record, a power of 2. Defaults to 512. */
+  recordLength?: number;
+  /** How the header gives the rate, if not as `sampleRate` × 1. A negative value divides by it. */
+  rate?: { factor: number, multiplier: number };
+  /** Put a blockette 1001 ahead of the length blockette. */
+  leadingBlockette?: boolean;
+}
 
 /** One big-endian miniSEED 2 record holding `samples` as 32-bit integers. */
 export function makeMiniseedRecord(
-  startSec: number, sampleRate: number, samples: number[], recordLength = 512
+  startSec: number, sampleRate: number, samples: number[],
+  { recordLength = 512, rate = { factor: sampleRate, multiplier: 1 }, leadingBlockette }: MiniseedRecordOptions = {}
 ): Uint8Array {
   const bytes = new Uint8Array(recordLength);
   const view = new DataView(bytes.buffer);
@@ -22,17 +34,22 @@ export function makeMiniseedRecord(
   view.setUint8(26, start.getUTCSeconds());
   view.setUint16(28, start.getUTCMilliseconds() * 10);
   view.setUint16(30, samples.length);
-  view.setInt16(32, sampleRate);
-  view.setInt16(34, 1);                         // sample rate multiplier
-  view.setUint8(39, 1);                         // number of blockettes
+  view.setInt16(32, rate.factor);
+  view.setInt16(34, rate.multiplier);
+  view.setUint8(39, leadingBlockette ? 2 : 1);  // number of blockettes
   view.setUint16(44, DATA_OFFSET);
-  view.setUint16(46, BLOCKETTE_OFFSET);
+  view.setUint16(46, FIRST_BLOCKETTE_OFFSET);
 
-  view.setUint16(BLOCKETTE_OFFSET, 1000);       // blockette type
-  view.setUint16(BLOCKETTE_OFFSET + 2, 0);      // no next blockette
-  view.setUint8(BLOCKETTE_OFFSET + 4, 3);       // encoding: 32-bit integers
-  view.setUint8(BLOCKETTE_OFFSET + 5, 1);       // big-endian
-  view.setUint8(BLOCKETTE_OFFSET + 6, Math.log2(recordLength));
+  const lengthBlockette = FIRST_BLOCKETTE_OFFSET + (leadingBlockette ? BLOCKETTE_1001_LENGTH : 0);
+  if (leadingBlockette) {
+    view.setUint16(FIRST_BLOCKETTE_OFFSET, 1001);
+    view.setUint16(FIRST_BLOCKETTE_OFFSET + 2, lengthBlockette);
+  }
+  view.setUint16(lengthBlockette, 1000);        // blockette type
+  view.setUint16(lengthBlockette + 2, 0);       // no next blockette
+  view.setUint8(lengthBlockette + 4, 3);        // encoding: 32-bit integers
+  view.setUint8(lengthBlockette + 5, 1);        // big-endian
+  view.setUint8(lengthBlockette + 6, Math.log2(recordLength));
 
   samples.forEach((sample, i) => view.setInt32(DATA_OFFSET + i * 4, sample));
   return bytes;
