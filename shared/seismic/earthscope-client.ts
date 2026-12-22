@@ -35,6 +35,11 @@ export interface EarthscopeOptions {
   baseUrl?: string | null;
   /** How raw data requests use the browser's cache. Only the proxy honors this, not the local or mock modes. */
   cache?: RequestCache;
+  /**
+   * Ask the proxy's path that CloudFront keeps for only a few minutes, for data that may still
+   * change. CloudFront keeps the default path's replies for a year.
+   */
+  live?: boolean;
   proxy?: boolean;
   signal?: AbortSignal;
 }
@@ -133,8 +138,8 @@ async function fetchFromProxy(
     net: network, sta: station, cha: channel, loc: location || "--",
     start: startTime, end: endTime,
   });
-  const url = `${base}/earthscope/cached/dataselect/1/query?${params}`;
-  const { cache, signal } = options ?? {};
+  const { cache, live, signal } = options ?? {};
+  const url = `${base}/earthscope/${live ? "live" : "cached"}/dataselect/1/query?${params}`;
   let response = await fetch(url, { cache, signal });
   if (!response.ok && cache === "force-cache") {
     // The browser also stores error responses, and "force-cache" would return the same one every

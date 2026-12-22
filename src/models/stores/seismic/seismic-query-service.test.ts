@@ -370,14 +370,15 @@ describe("SeismicQueryService browser cache", () => {
   afterEach(() => jest.restoreAllMocks());
 
   it.each([
-    ["force-cache", "a week", kWeek],
-    ["no-store", "just under a week", kWeek - 1],
-  ])("uses %s for a chunk that ended %s ago", async (cache, _label, age) => {
+    ["force-cache", "cached", "a week", kWeek],
+    ["no-store", "live", "just under a week", kWeek - 1],
+  ])("uses %s and the proxy's %s path for a chunk that ended %s ago", async (cache, path, _label, age) => {
     mockFetch.mockReset();
     mockRawChunks();
     jest.spyOn(Date, "now").mockReturnValue((kChunkSeconds + age) * 1000);
     await showChunk(new SeismicQueryService(), "caller", 0);
     const rawCall = mockFetch.mock.calls.find(([url]) => url.includes("dataselect"));
+    expect(rawCall?.[0]).toContain(`/earthscope/${path}/dataselect/`);
     expect(rawCall?.[1]).toMatchObject({ cache });
   });
 

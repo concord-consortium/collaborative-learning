@@ -504,10 +504,13 @@ export class SeismicQueryService {
     // without checking the data's age, and "force-cache" would reuse those.
     const toQueryTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
     const query = { ...stationData, startTime: toQueryTime(range.start), endTime: toQueryTime(range.end) };
-    // Newer data is kept out of the browser's cache altogether. Otherwise a copy that was stored too
-    // early would be reused once the data itself is old enough.
-    const cache = isSettledCopy(range.end, Date.now() / 1000) ? "force-cache" : "no-store";
-    const response = await fetchRawSeismicData(query, { cache, signal });
+    // Newer data is kept out of the browser's cache altogether, and asked for on the proxy's live
+    // path, which CloudFront keeps for only a few minutes. Otherwise a copy that was stored too early
+    // would be reused once the data itself is old enough.
+    const settled = isSettledCopy(range.end, Date.now() / 1000);
+    const response = await fetchRawSeismicData(query, {
+      cache: settled ? "force-cache" : "no-store", live: !settled, signal
+    });
     return this.parseRaw(await response.arrayBuffer(), stationData, range, metadata);
   }
 

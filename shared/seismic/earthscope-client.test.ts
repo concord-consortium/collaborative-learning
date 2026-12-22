@@ -106,6 +106,18 @@ describe("fetchRawSeismicData", () => {
     expect(calledUrl).toContain("loc=01");
   });
 
+  it("asks the proxy's long-cached path by default", async () => {
+    fetchMock.mockResponseOnce("data");
+    await fetchRawSeismicData(stationTimeRange);
+    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/cached/dataselect/");
+  });
+
+  it("asks the proxy's short-cached path for live data", async () => {
+    fetchMock.mockResponseOnce("data");
+    await fetchRawSeismicData(stationTimeRange, { live: true });
+    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/live/dataselect/");
+  });
+
   it("passes the cache mode to the proxy request", async () => {
     fetchMock.mockResponseOnce("data");
     await fetchRawSeismicData(stationTimeRange, { cache: "no-store" });
