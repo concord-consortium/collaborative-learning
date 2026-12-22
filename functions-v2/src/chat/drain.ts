@@ -11,9 +11,13 @@ import {
   Query, QueryDocumentSnapshot, Timestamp, getFirestore,
 } from "firebase-admin/firestore";
 
-import {TurnResult, TutorProvider} from "./provider";
+import {EarlyReply, TurnResult, TutorProvider} from "./provider";
+import {kSafetyLevels, SafetyLevel} from "../../../shared/chat-tutor-safety";
+
+const safetyRank = (level: unknown) => kSafetyLevels.indexOf(level as SafetyLevel);
 import {createTurnPersistence} from "./turn-persistence";
-import {pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession} from "./delivery-recovery";
+import {earlyReplyRefOf, pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession}
+  from "./delivery-recovery";
 import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
@@ -117,6 +121,8 @@ export function buildAssistantDoc(
 interface UnitResult {
   // written even for a userText:null reply so the client's "awaiting" indicator clears
   assistant: Record<string, unknown>;
+  // Where an early reply was shown, so the final reply replaces it rather than adding a second.
+  earlyReplyRef?: DocumentReference;
   // parent-doc fields the provider earned this turn (conversation/session ids, flags, seq)
   parentUpdate: Record<string, unknown>;
   pendingRequestRef?: DocumentReference;
@@ -139,7 +145,29 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
     throw new ChatOwnershipError("CHAT_OWNER_MISMATCH");
   }
   const persistence = createTurnPersistence(doc.ref, data, pendingDeliveryReceipt(parentRef, doc));
-  const turnResult = await provider.processTurn(parent, data, persistence);
+  // An early reply lands where the final one will (earlyReplyRefOf) and is marked early until the turn commits.
+  let earlyReplyRef: DocumentReference | undefined;
+  const showEarly = async (reply: EarlyReply) => {
+    if (earlyReplyRef) return;
+    const ref = earlyReplyRef = earlyReplyRefOf(ctx.messagesCol, doc.id);
+    const early = buildAssistantDoc({...reply, parentUpdate: {}}, ownerFields);
+    if (reply.requestId) {
+      early.providerRequestId = reply.requestId;
+      early.sourceMessageId = doc.id;
+    }
+    await ref.set({...early, early: true});
+  };
+  // Raise-only, and only while the reply is still early: the turn's commit carries its final level itself.
+  const raiseEarly = async (level: SafetyLevel) => {
+    const ref = earlyReplyRef;
+    if (!ref) return;
+    await ref.firestore.runTransaction(async (tx) => {
+      const shown = (await tx.get(ref)).data();
+      if (shown?.early !== true || safetyRank(level) <= safetyRank(shown.safetyLevel)) return;
+      tx.update(ref, {safetyLevel: level});
+    });
+  };
+  const turnResult = await provider.processTurn(parent, data, {reserve: persistence.reserve, showEarly, raiseEarly});
   const {parentUpdate} = turnResult;
   assertProviderOwnsFields(parentUpdate);
 
@@ -151,7 +179,7 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
     assistant.sourceMessageId = doc.id;
   }
 
-  return {assistant, parentUpdate, sessionClosed: turnResult.sessionClosed,
+  return {assistant, parentUpdate, sessionClosed: turnResult.sessionClosed, earlyReplyRef,
     ...(persistence.reserved ? {pendingRequestRef: persistence.ref} : {})};
 }
 
@@ -235,7 +263,7 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
     // A message whose session was just reopened is finished in this invocation, as a saved request is.
     if (ctx.handOffLaterTurns && answered > 0 && next.id !== reopenedFor && await handOff(parentRef, next)) return;
     try {
-      const {assistant, parentUpdate, pendingRequestRef, sessionClosed} = await processUnit(ctx, next);
+      const {assistant, parentUpdate, pendingRequestRef, sessionClosed, earlyReplyRef} = await processUnit(ctx, next);
 
       lastSnap = next;
       // Reply, earned session state, cursor and removal of the reservation commit atomically.
@@ -247,7 +275,8 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       if ((await noticeRef.get()).exists) {
         writeBatch.set(noticeRef, {resolved: true, resolution: "recovered"}, {merge: true});
       }
-      writeBatch.set(messagesCol.doc(), assistant);
+      // The final reply replaces an early one in place: the same words, with the turn's final safety level.
+      writeBatch.set(earlyReplyRef ?? messagesCol.doc(), assistant);
       writeBatch.set(parentRef, {
         ...parentUpdate,
         lastProcessedCreatedAt: next.get("createdAt"),

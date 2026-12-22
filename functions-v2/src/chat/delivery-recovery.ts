@@ -1,4 +1,5 @@
-import {DocumentData, DocumentReference, FieldValue, QueryDocumentSnapshot, Timestamp} from "firebase-admin/firestore";
+import {CollectionReference, DocumentData, DocumentReference, FieldValue, QueryDocumentSnapshot, Timestamp}
+  from "firebase-admin/firestore";
 import {ChatDelivery, deliveryMessage, kNewSessionMessage, readChatDelivery, recoveryAction}
   from "../../../shared/chat-delivery";
 import {FlDeliveryError} from "./fl-delivery-error";
@@ -56,6 +57,12 @@ export function pendingDeliveryReceipt(parentRef: DocumentReference, source: Que
   };
 }
 
+// Where a message's early reply is shown (drain.ts showEarly): one place for each message, so the final reply
+// replaces it and a failure that ends the message can take it away.
+export function earlyReplyRefOf(messages: CollectionReference, messageId: string): DocumentReference {
+  return messages.doc(`reply-${messageId}`);
+}
+
 export async function recordDeliveryFailure(parentRef: DocumentReference, source: QueryDocumentSnapshot,
   error: unknown): Promise<void> {
   const pending = createTurnPersistence(source.ref, source.data());
@@ -71,6 +78,11 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
     state: failure.state, code: failure.code, ...(requestId ? {requestId} : {})};
   const message = source.data();
+  // A message that ends here loses its early reply (below); the level that reply showed, raised by any
+  // safety_update, is kept on the notice so it is not lost with it.
+  const ends = failure.state === "failed" || failure.state === "blocked";
+  const earlyRef = earlyReplyRefOf(parentRef.collection("messages"), source.id);
+  const shown = ends ? (await earlyRef.get()).data() : undefined;
   const batch = parentRef.firestore.batch();
   batch.set(parentRef, {delivery, status: "error", lockedAt: FieldValue.delete()}, {merge: true});
   if (reserved.exists) batch.update(pending.ref, {failure: delivery});
@@ -78,7 +90,11 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
     kind: "delivery", text: deliveryMessage(delivery.state, delivery.code), sourceMessageId: source.id,
     uid: message.uid, context_id: message.context_id, problemPath: message.problemPath,
     code: delivery.code, state: delivery.state, resolved: false, createdAt: FieldValue.serverTimestamp(),
+    ...(shown?.safetyLevel ? {shownSafetyLevel: shown.safetyLevel} : {}),
   });
+  // A message that ends here has no reply, so an early one comes down with the notice. One that can still be
+  // recovered keeps it: the recovered reply has the same words.
+  if (ends) batch.delete(earlyRef);
   await batch.commit();
 }
 
