@@ -32,11 +32,12 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
   return `${getStationChannelPrefix(stationData)}/raw/${chunkIndex}`;
 }
 
-// Finds the min and max of the numbers in the given arrays, or undefined if there are none.
+// Finds the min, max, average, and largest absolute value of the numbers in the given arrays,
+// or undefined if there are none.
 function getDataRange(...arrays: NullableNumberArray[]) {
   let min = Infinity;
   let max = -Infinity;
-  let dataMax = -Infinity;
+  let absMax = -Infinity;
   let total = 0;
   let count = 0;
   for (const array of arrays) {
@@ -45,12 +46,12 @@ function getDataRange(...arrays: NullableNumberArray[]) {
       const abs = Math.abs(value);
       if (value < min) min = value;
       if (value > max) max = value;
-      if (abs > dataMax) dataMax = abs;
+      if (abs > absMax) absMax = abs;
       total += value;
       count++;
     }
   }
-  return min <= max ? { min, max, average: total / count, dataMax } : undefined;
+  return min <= max ? { min, max, average: total / count, absMax } : undefined;
 }
 
 export class SeismicQueryService {
@@ -348,9 +349,9 @@ export class SeismicQueryService {
 
     // Compute actual data range for y-axis auto-scaling
     const valueRange = getDataRange(mins, maxs);
-    const dataMax = valueRange?.dataMax ?? 0;
+    const absMax = valueRange?.absMax ?? 0;
     const average = valueRange?.average ?? 0;
-    const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
+    const autoRange = absMax > 0 ? absMax : amplitudeRange;
     const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
     return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange, average, isLoading };
@@ -410,9 +411,9 @@ export class SeismicQueryService {
 
     // Compute actual data range for y-axis auto-scaling
     const valueRange = getDataRange(values);
-    const dataMax = valueRange?.dataMax ?? 0;
+    const absMax = valueRange?.absMax ?? 0;
     const average = valueRange?.average ?? 0;
-    const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
+    const autoRange = absMax > 0 ? absMax : amplitudeRange;
     const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
     return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange, average, isLoading };
