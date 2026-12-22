@@ -36,14 +36,21 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
 function getDataRange(...arrays: NullableNumberArray[]) {
   let min = Infinity;
   let max = -Infinity;
+  let dataMax = -Infinity;
+  let total = 0;
+  let count = 0;
   for (const array of arrays) {
     for (const value of array) {
       if (typeof value !== "number") continue;
+      const abs = Math.abs(value);
       if (value < min) min = value;
       if (value > max) max = value;
+      if (abs > dataMax) dataMax = abs;
+      total += value;
+      count++;
     }
   }
-  return min <= max ? { min, max } : undefined;
+  return min <= max ? { min, max, average: total / count, dataMax } : undefined;
 }
 
 export class SeismicQueryService {
@@ -341,11 +348,12 @@ export class SeismicQueryService {
 
     // Compute actual data range for y-axis auto-scaling
     const valueRange = getDataRange(mins, maxs);
-    const dataMax = valueRange ? Math.max(Math.abs(valueRange.max), Math.abs(valueRange.min)) : 0;
+    const dataMax = valueRange?.dataMax ?? 0;
+    const average = valueRange?.average ?? 0;
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
     const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
-    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange, isLoading };
+    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange, average, isLoading };
   }
 
   // --- Private helpers (raw) ---
@@ -402,11 +410,12 @@ export class SeismicQueryService {
 
     // Compute actual data range for y-axis auto-scaling
     const valueRange = getDataRange(values);
-    const dataMax = valueRange ? Math.max(Math.abs(valueRange.max), Math.abs(valueRange.min)) : 0;
+    const dataMax = valueRange?.dataMax ?? 0;
+    const average = valueRange?.average ?? 0;
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
     const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
-    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange, isLoading };
+    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange, average, isLoading };
   }
 
   private async getAllMetadata(stationId: StationId): Promise<ChannelMetadata[]> {

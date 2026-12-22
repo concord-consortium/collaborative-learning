@@ -88,16 +88,15 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
   useEffect(() => {
     if (!containerRef.current || !queryResult) return;
 
-    const { dataRange: { min, max }, level } = queryResult;
+    const { dataRange: { min, max }, average, level } = queryResult;
     const isEnvelope = level !== "raw";
     const data = queryResult.data as uPlot.AlignedData;
 
     // Determine the y range of the waveform
-    const center = (max + min) / 2;
-    const range = Math.max(Math.abs(max - center), Math.abs(center - min));
+    const range = Math.max(Math.abs(max - average), Math.abs(average - min));
     const scaledRange = range * AMPLITUDE_RANGE_SCALAR;
-    amplitudeMaxRangeRef.current = center + scaledRange;
-    amplitudeMinRangeRef.current = center - scaledRange;
+    amplitudeMaxRangeRef.current = average + scaledRange;
+    amplitudeMinRangeRef.current = average - scaledRange;
 
     // If the series structure hasn't changed, update in place
     if (uplotRef.current && isEnvelopeRef.current === isEnvelope) {

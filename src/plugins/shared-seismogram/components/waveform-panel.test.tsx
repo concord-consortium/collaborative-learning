@@ -20,6 +20,7 @@ const mockQuery = jest.fn().mockReturnValue({
   data: [[1], [1], [-1]],
   amplitudeRange: 0.05,
   dataRange: { min: -1, max: 1 },
+  average: 0,
   isLoading: false,
 });
 const mockLoadViewport = jest.fn();
