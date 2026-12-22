@@ -6,6 +6,7 @@ import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {DrainContext, processAndDrain} from "../src/chat/drain";
 import {TurnResult, TutorProvider, TurnPersistence} from "../src/chat/provider";
 import {FlDeliveryError, RecordedDeliveryError} from "../src/chat/fl-delivery-error";
+import {createTurnPersistence} from "../src/chat/turn-persistence";
 
 const app = initializeApp({projectId: "demo-clue-early-reply"});
 const kConversation = "testSupport/isolated/scopes/early-reply/chatTutor/conv1";
@@ -30,11 +31,14 @@ async function messages() {
 }
 const early = {assistantText: "Your 1 is already at the top.", safetyLevel: "clear" as const, requestId: "trace-t1"};
 
-beforeEach(async () => {
-  await getFirestore().recursiveDelete(getFirestore().doc(kConversation));
-});
+async function clear() {
+  const conversation = getFirestore().doc(kConversation);
+  await createTurnPersistence(conversation.collection("messages").doc("question-1"), {}).ref.delete();
+  await getFirestore().recursiveDelete(conversation);
+}
+beforeEach(clear);
 afterAll(async () => {
-  await getFirestore().recursiveDelete(getFirestore().doc(kConversation));
+  await clear();
   await deleteApp(app);
 });
 
@@ -101,6 +105,45 @@ test("a failure that ends the message takes the early reply away with the notice
   const docs = await messages();
   expect(docs.some((doc) => doc.id === `reply-${id}`)).toBe(false);
   expect(docs.find((doc) => doc.id === `delivery-${id}`)?.get("state")).toBe("failed");
+});
+
+test("a question asked after the early reply stays below the reply once the turn commits", async () => {
+  const id = await queue();
+  const messagesCol = getFirestore().doc(kConversation).collection("messages");
+  await processAndDrain(makeCtx({processTurn: async (_parent, message, persistence) => {
+    if (message.text === "And the gripper?") return {assistantText: "It clamps.", parentUpdate: {}};
+    await persistence!.showEarly!(early);
+    await messagesCol.doc("question-2").set({...owner, kind: "user", provider: "foreverlearning",
+      text: "And the gripper?", createdAt: FieldValue.serverTimestamp()});
+    return {assistantText: early.assistantText, requestId: "trace-t1", parentUpdate: {}};
+  }}));
+  const ordered = (await messagesCol.orderBy("createdAt").get()).docs.map((doc) => doc.id);
+  expect(ordered.slice(0, 3)).toEqual([id, `reply-${id}`, "question-2"]);
+  expect(ordered).toHaveLength(4);
+});
+
+test("a recovered retry with no early release replaces the early reply rather than adding a second", async () => {
+  const id = await queue();
+  // Recovery replays a saved request, so both attempts reserve one.
+  const reserve = (persistence: TurnPersistence) => persistence.reserve(async () => ({body: "saved"}));
+  await expect(processAndDrain(makeCtx(provider(async (persistence) => {
+    await reserve(persistence);
+    await persistence.showEarly!(early);
+    throw new FlDeliveryError("unknown", "FL_LEARN_STREAM_UNCONFIRMED");
+  })))).rejects.toBeInstanceOf(RecordedDeliveryError);
+  const parentRef = getFirestore().doc(kConversation);
+  // A retry control is accepted only from the conversation's owner.
+  await parentRef.set(owner, {merge: true});
+  const recoveryRef = parentRef.collection("messages").doc("recovery-1");
+  await recoveryRef.set({...owner, kind: "recovery", provider: "foreverlearning", action: "retry",
+    recoveryId: (await parentRef.get()).get("delivery.id"), createdAt: FieldValue.serverTimestamp()});
+  await processAndDrain({...makeCtx(provider(async (persistence) => {
+    await reserve(persistence);
+    return {assistantText: early.assistantText, safetyLevel: "clear", requestId: "trace-t1", parentUpdate: {}};
+  })), recoveryRef});
+  const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");
+  expect(replies.map((doc) => doc.id)).toEqual([`reply-${id}`]);
+  expect(replies[0].get("early")).toBeUndefined();
 });
 
 test("a turn with no early reply writes its reply as before", async () => {

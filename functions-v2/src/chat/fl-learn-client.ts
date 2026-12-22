@@ -7,7 +7,7 @@ import {assertSupportedLearnRelease, kCLUELearnFamily, kLearnCluePacketContract,
 import {CollectedStream} from "../../../shared/fl-packet/sse";
 import {ContextPacket} from "../../../shared/fl-packet/packet";
 import {TutorHighlight} from "../../../shared/chat-tutor-highlight";
-import {isSafetyLevel, kSafetyLevels, SafetyLevel} from "../../../shared/chat-tutor-safety";
+import {isSafetyLevel, SafetyLevel, safetyRank} from "../../../shared/chat-tutor-safety";
 import {kLearnNetworkBudgetMs, kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
@@ -103,9 +103,6 @@ export interface LearnEarlyReply {
   highlights: TutorHighlight[];
   safetyLevel?: SafetyLevel;
 }
-
-// The order of safety levels; a level only ever rises within a turn ("unknown" is below "clear").
-const safetyRank = (level: SafetyLevel) => kSafetyLevels.indexOf(level);
 
 // Watches a turn's stream as it arrives. When Learn sends a CLUE reply early, it sends the reply's content, then
 // display_complete, then safety_status, as soon as it has checked the reply; the receipts and done follow seconds

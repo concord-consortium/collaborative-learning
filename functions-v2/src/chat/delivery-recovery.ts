@@ -93,7 +93,7 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
     ...(shown?.safetyLevel ? {shownSafetyLevel: shown.safetyLevel} : {}),
   });
   // A message that ends here has no reply, so an early one comes down with the notice. One that can still be
-  // recovered keeps it: the recovered reply has the same words.
+  // recovered keeps it: the recovered reply has the same words and replaces it, early release or not.
   if (ends) batch.delete(earlyRef);
   await batch.commit();
 }

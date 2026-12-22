@@ -154,13 +154,16 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   and `done` follow). The client then writes the reply at once, read by the same reader as the final
   one, as the assistant message `reply-<message id>` marked `early: true`, so the student reads it
   sooner. A later `safety_update` raises its `safetyLevel` when it arrives (never lowers it). The turn's own
-  commit replaces it in place: the same words, with the turn's final safety level and no `early`. Until then
+  commit replaces it in place: the same words, with the turn's final safety level and no `early`, keeping its
+  `createdAt` so it stays above any question asked after it appeared. Until then
   the reply is unconfirmed: anything that reads chat history as saved output (reports, exports, analysis,
   memory) must skip `early: true`. Today only the chat panel reads these documents. A failure that can still
-  be recovered keeps the early reply, since the recovered reply is the same; a failure that ends the message
+  be recovered keeps the early reply, since the recovered reply is the same, and the recovered reply replaces it
+  whether or not Learn releases it early again; a failure that ends the message
   removes it with the notice, which keeps the level it showed as `shownSafetyLevel`. A release that does not
   send early, a reply the reader refuses, and a closeout show nothing early; a failure to write it never
-  fails the turn. It costs one more Firestore write per reply (two when a raise arrives); with a release
+  fails the turn. It costs one more Firestore write per reply (two when a raise arrives), and every turn's
+  commit reads `reply-<message id>` once to find an early reply; with a release
   that sends its reply only at the end, the early write lands a moment before the commit.
 - **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
   the document it was asked about. A highlight whose tile or node the sent snapshot does not hold
