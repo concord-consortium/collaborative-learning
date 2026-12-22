@@ -78,9 +78,13 @@ application configuration. No synthetic tile is created for availability.
 
 The Learn-based tutor also receives `clue_reference.measurements` (`shared/fl-packet/learn-context.ts`):
 for each servo, the angle stored on the last run and the value its field shows. The tutor's description of
-the Dataflow devices comes with the CLUE release on ForeverLearning's side (releases from
-`clue-learn-audit-reference-20261221` declare it), so the client sends no device reference of its own.
-An older release gets none; see "Deploying" below.
+the Dataflow devices comes with the CLUE release on ForeverLearning's side, so the functions send no
+device reference of their own. An older release gets none; see "Deploying" below. That description is
+ForeverLearning's copy of how CLUE's Dataflow devices behave, taken from
+`src/plugins/dataflow/nodes/{demo-output-node,live-output-node,logic-node,timer-node}.ts`,
+`src/plugins/dataflow/model/utilities/node.ts` and `src/plugins/dataflow/nodes/utilities/servo.ts`. A change
+to how those devices behave (a new output type, a different clamp or display) needs a new Learn release
+from ForeverLearning, so tell them when one ships.
 
 Shared validation limits capability data to 4096 UTF-8 bytes, 20 unique names per list and 80
 characters per name. Firestore rules enforce the FL-only shape and list lengths; the browser

@@ -4,7 +4,7 @@ import {ProjectedDataflowTile} from "./dataflow-tile";
 // The clue.context_packet.v2 both tutors are built from, plus a clue_reference block carrying the servo
 // measurements (each servo's stored angle and the value its field shows); facts only, no teaching
 // classification. The Dataflow device reference is not sent: ForeverLearning's CLUE release supplies it
-// (releases that declare deviceReference "composition").
+// (see "Deploying" in docs/fl-integration.md for the releases that do).
 export function learnContext(source: ContextPacket) {
   const context = structuredClone(source);
   if (Object.prototype.hasOwnProperty.call(context, "clue_reference")) {

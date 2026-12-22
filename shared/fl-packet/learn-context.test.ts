@@ -51,6 +51,14 @@ function packet(unitMode: "degrees" | "proportion", tileMode?: "degrees" | "prop
 const displayed = (context: ContextPacket) =>
   learnContext(context).clue_reference.measurements.map(m => [m.node_id, m.displayed_value, m.display_status]);
 
+// Sets the tile's title so the packet sits 20 bytes under the cap: fewer than even an empty
+// clue_reference block (`,"clue_reference":{"measurements":[]}`, 37 bytes) adds.
+const fillToNearCap = (source: ContextPacket, tile: PacketTile) => {
+  tile.title = "";
+  tile.title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
+  expect(Buffer.byteLength(JSON.stringify(source))).toBe(kMaxPacketBytes - 20);
+};
+
 describe("learnContext", () => {
   it("sends only the servo measurements under clue_reference, not a device reference", () => {
     const reference = learnContext(packet("proportion")).clue_reference;
@@ -110,8 +118,7 @@ describe("learnContext", () => {
       .clue_reference.measurements.map(m => m.node_id)).toEqual(["n-demo", "n-live", "m-demo", "m-live"]);
 
     // Under the cap as the legacy tutor sends it, and over it once the servo measurements are added.
-    dropped.title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
-    expect(JSON.stringify(source).length).toBeLessThan(kMaxPacketBytes);
+    fillToNearCap(source, dropped);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-1"]);
     expect(result.workspace_state?.omitted).toEqual([{ kind: "tiles", count: 3 }]);
@@ -128,7 +135,7 @@ describe("learnContext", () => {
     source.workspace_state!.tiles = [copy, ran];
     expect(source.run_state!.values.length).toBeGreaterThan(0);
     // The measurements block alone (empty here: a copied tile repeats the servo ids) takes it over the cap.
-    ran.title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
+    fillToNearCap(source, ran);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-0"]);
     expect(result.run_state).toBeUndefined();
@@ -137,7 +144,7 @@ describe("learnContext", () => {
   it("replaces an over-cap workspace with a declared omission and leaves its input alone", () => {
     const source = packet("proportion");
     source.activity_context = { task_prompt: "x".repeat(kMaxPacketBytes - 12000) } as ContextPacket["activity_context"];
-    source.workspace_state!.tiles[0].title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
+    fillToNearCap(source, source.workspace_state!.tiles[0]);
     const before = JSON.stringify(source);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles).toEqual([]);
