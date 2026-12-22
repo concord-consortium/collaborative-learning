@@ -1,3 +1,4 @@
+import { miniseed } from "seisplotjs";
 import { extractMiniseedRecords } from "./miniseed-records";
 import { joinRecords, makeMiniseedRecord, MiniseedRecordOptions } from "./miniseed-test-record";
 import { utcDay } from "./seismic-day";
@@ -44,6 +45,16 @@ describe("extractMiniseedRecords", () => {
   it("finds the length blockette when another blockette comes first", () => {
     const inside = record(S + 60, { leadingBlockette: true, recordLength: 4096 });
     expect(extract(inside, record(S + 120))).toEqual(joined(inside, record(S + 120)));
+  });
+
+  it.each([false, true])("takes the rate from a blockette 100, as seisplotjs does (1001 first: %s)", leading => {
+    // The header's 1000 Hz would end these 100 samples a tenth of a second in, but blockette 100's
+    // 10 Hz ends them 10 seconds in, so the record reaches 5 seconds into the range.
+    const rate = { factor: 1000, multiplier: 1 };
+    const endsInRange = record(S - 5, { rate, blockette100Rate: 10, leadingBlockette: leading });
+    const [parsed] = miniseed.parseDataRecords(joinRecords(endsInRange));
+    expect(parsed.header.endTime.toSeconds()).toBeCloseTo(S + 4.9);
+    expect(extract(endsInRange)).toEqual(joined(endsInRange));
   });
 
   it("doesn't follow a blockette chain backward, since a corrupt one could loop forever", () => {

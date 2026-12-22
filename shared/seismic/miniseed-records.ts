@@ -3,6 +3,8 @@ import { TimeRange } from "./seismic-types";
 
 /** The blockette that holds a record's length. */
 const LENGTH_BLOCKETTE_TYPE = 1000;
+/** The blockette that gives a record's rate more exactly than the header's factor and multiplier. */
+const RATE_BLOCKETTE_TYPE = 100;
 
 interface RecordInfo extends TimeRange {
   /** Bytes in the whole record. */
@@ -25,27 +27,34 @@ function readRecordInfo(view: DataView, offset: number): RecordInfo {
   // The rate is the product of a factor and a multiplier. A negative one means to divide by it.
   const factor = view.getInt16(offset + 32);
   const multiplier = view.getInt16(offset + 34);
-  const sampleRate = (factor > 0 ? factor : -1 / factor) * (multiplier > 0 ? multiplier : -1 / multiplier);
+  const headerRate = (factor > 0 ? factor : -1 / factor) * (multiplier > 0 ? multiplier : -1 / multiplier);
+  const { length, blocketteRate } = readBlockettes(view, offset);
+  // seisplotjs, which parses the data, uses a blockette 100's rate over the header's. Using the
+  // same one keeps a record it would place in the range from being dropped here.
+  const sampleRate = blocketteRate ?? headerRate;
   if (!(sampleRate > 0 && sampleRate < Infinity)) {
     throw new Error(`miniSEED record at byte ${offset} has no sample rate`);
   }
 
-  return { start, end: start + sampleCount / sampleRate, length: readRecordLength(view, offset) };
+  return { start, end: start + sampleCount / sampleRate, length };
 }
 
-function readRecordLength(view: DataView, offset: number): number {
+function readBlockettes(view: DataView, offset: number) {
+  let length: number | undefined;
+  let blocketteRate: number | undefined;
   // Blockettes are a chain, where each gives the offset of the next and 0 ends it. Offsets only
   // increase in a valid record, so requiring that keeps a corrupt one from looping forever.
   let previous = 0;
   let blockette = view.getUint16(offset + 46);
   while (blockette > previous) {
-    if (view.getUint16(offset + blockette) === LENGTH_BLOCKETTE_TYPE) {
-      return 2 ** view.getUint8(offset + blockette + 6);
-    }
+    const type = view.getUint16(offset + blockette);
+    if (type === LENGTH_BLOCKETTE_TYPE) length = 2 ** view.getUint8(offset + blockette + 6);
+    if (type === RATE_BLOCKETTE_TYPE) blocketteRate = view.getFloat32(offset + blockette + 4);
     previous = blockette;
     blockette = view.getUint16(offset + blockette + 2);
   }
-  throw new Error(`miniSEED record at byte ${offset} has no length`);
+  if (length === undefined) throw new Error(`miniSEED record at byte ${offset} has no length`);
+  return { length, blocketteRate };
 }
 
 /**
