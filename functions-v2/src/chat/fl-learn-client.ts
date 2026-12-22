@@ -108,7 +108,7 @@ export interface LearnEarlyReply {
 // display_complete, then safety_status, as soon as it has checked the reply; the receipts and done follow seconds
 // later. Once all three have arrived, the reply is read with the same reader as the final one and shown once. A
 // later safety_update raises the shown reply's level when it arrives (onRaise), never lowers it.
-// Anything unexpected shows nothing early, and the complete stream decides as before: this never fails a turn.
+// Anything unexpected shows nothing early and leaves the turn to the complete stream: this never fails a turn.
 function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, sent: ContextPacket,
   onRaise?: (level: SafetyLevel) => Promise<void>) {
   const decoder = new TextDecoder("utf-8", {fatal: true});

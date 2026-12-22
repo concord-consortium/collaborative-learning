@@ -162,8 +162,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   whether or not Learn releases it early again; a failure that ends the message
   removes it with the notice, which keeps the level it showed as `shownSafetyLevel`. A release that does not
   send early, a reply the reader refuses, and a closeout show nothing early; a failure to write it never
-  fails the turn. It costs one more Firestore write per reply (two when a raise arrives), and every turn's
-  commit reads `reply-<message id>` once to find an early reply; with a release
+  fails the turn. It costs one more Firestore write per reply (two when a raise arrives), and the commit of a turn
+  that saved its request reads `reply-<message id>` once to find an early reply; with a release
   that sends its reply only at the end, the early write lands a moment before the commit.
 - **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
   the document it was asked about. A highlight whose tile or node the sent snapshot does not hold

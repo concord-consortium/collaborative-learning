@@ -274,9 +274,10 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       // An early reply, shown by this attempt or by one that failed and was retried, is replaced in place, with
       // the turn's final safety level. It keeps its createdAt, so it stays above any question asked after it.
       const earlyReplyRef = earlyReplyRefOf(messagesCol, next.id);
-      const early = await earlyReplyRef.get();
-      writeBatch.set(early.exists ? earlyReplyRef : messagesCol.doc(),
-        early.exists ? {...assistant, createdAt: early.get("createdAt")} : assistant);
+      // Only a dispatched request can be released early, and dispatch always follows a reservation.
+      const early = pendingRequestRef ? await earlyReplyRef.get() : undefined;
+      writeBatch.set(early?.exists ? earlyReplyRef : messagesCol.doc(),
+        early?.exists ? {...assistant, createdAt: early.get("createdAt")} : assistant);
       writeBatch.set(parentRef, {
         ...parentUpdate,
         lastProcessedCreatedAt: next.get("createdAt"),

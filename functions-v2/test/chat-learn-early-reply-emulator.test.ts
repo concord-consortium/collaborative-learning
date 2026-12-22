@@ -13,8 +13,13 @@ const kConversation = "testSupport/isolated/scopes/early-reply/chatTutor/conv1";
 const owner = {uid: "student-1", context_id: "class-hash-1", problemPath: "sas/1/1"};
 
 type Step = (persistence: TurnPersistence) => Promise<TurnResult>;
+// Like the real provider, it saves the request before dispatch, which is the only way a reply is released early.
+const reserve = (persistence: TurnPersistence) => persistence.reserve(async () => ({body: "saved"}));
 function provider(step: Step): TutorProvider {
-  return {processTurn: async (_parent, _message, persistence) => step(persistence!)};
+  return {processTurn: async (_parent, _message, persistence) => {
+    await reserve(persistence!);
+    return step(persistence!);
+  }};
 }
 function makeCtx(p: TutorProvider): DrainContext {
   const parentRef = getFirestore().doc(kConversation);
@@ -33,7 +38,9 @@ const early = {assistantText: "Your 1 is already at the top.", safetyLevel: "cle
 
 async function clear() {
   const conversation = getFirestore().doc(kConversation);
-  await createTurnPersistence(conversation.collection("messages").doc("question-1"), {}).ref.delete();
+  for (const id of ["question-1", "question-2"]) {
+    await createTurnPersistence(conversation.collection("messages").doc(id), {}).ref.delete();
+  }
   await getFirestore().recursiveDelete(conversation);
 }
 beforeEach(clear);
@@ -111,6 +118,7 @@ test("a question asked after the early reply stays below the reply once the turn
   const id = await queue();
   const messagesCol = getFirestore().doc(kConversation).collection("messages");
   await processAndDrain(makeCtx({processTurn: async (_parent, message, persistence) => {
+    await reserve(persistence!);
     if (message.text === "And the gripper?") return {assistantText: "It clamps.", parentUpdate: {}};
     await persistence!.showEarly!(early);
     await messagesCol.doc("question-2").set({...owner, kind: "user", provider: "foreverlearning",
@@ -124,10 +132,7 @@ test("a question asked after the early reply stays below the reply once the turn
 
 test("a recovered retry with no early release replaces the early reply rather than adding a second", async () => {
   const id = await queue();
-  // Recovery replays a saved request, so both attempts reserve one.
-  const reserve = (persistence: TurnPersistence) => persistence.reserve(async () => ({body: "saved"}));
   await expect(processAndDrain(makeCtx(provider(async (persistence) => {
-    await reserve(persistence);
     await persistence.showEarly!(early);
     throw new FlDeliveryError("unknown", "FL_LEARN_STREAM_UNCONFIRMED");
   })))).rejects.toBeInstanceOf(RecordedDeliveryError);
@@ -137,16 +142,15 @@ test("a recovered retry with no early release replaces the early reply rather th
   const recoveryRef = parentRef.collection("messages").doc("recovery-1");
   await recoveryRef.set({...owner, kind: "recovery", provider: "foreverlearning", action: "retry",
     recoveryId: (await parentRef.get()).get("delivery.id"), createdAt: FieldValue.serverTimestamp()});
-  await processAndDrain({...makeCtx(provider(async (persistence) => {
-    await reserve(persistence);
-    return {assistantText: early.assistantText, safetyLevel: "clear", requestId: "trace-t1", parentUpdate: {}};
-  })), recoveryRef});
+  await processAndDrain({...makeCtx(provider(async () =>
+    ({assistantText: early.assistantText, safetyLevel: "clear", requestId: "trace-t1", parentUpdate: {}}))),
+  recoveryRef});
   const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");
   expect(replies.map((doc) => doc.id)).toEqual([`reply-${id}`]);
   expect(replies[0].get("early")).toBeUndefined();
 });
 
-test("a turn with no early reply writes its reply as before", async () => {
+test("a turn with no early reply writes its reply under a new id", async () => {
   const id = await queue();
   await processAndDrain(makeCtx(provider(async () => ({assistantText: "A reply.", parentUpdate: {}}))));
   const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");

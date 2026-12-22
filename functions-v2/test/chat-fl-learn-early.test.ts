@@ -101,7 +101,7 @@ test("a stream with no display_complete (a release that does not send early) sho
   expect(onRelease).not.toHaveBeenCalled();
 });
 
-test("a reply the reader refuses is not shown early, and the turn decides as before", async () => {
+test("a reply the reader refuses is not shown early, and the complete stream decides the turn", async () => {
   const onRelease = jest.fn(async () => undefined);
   // A packet answering another request: the reader refuses it, early and at the end alike.
   const other = {...packet(), in_reply_to: {...packet().in_reply_to, client_request_id: "another-request"}};
