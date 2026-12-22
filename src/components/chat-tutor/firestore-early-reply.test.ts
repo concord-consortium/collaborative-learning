@@ -38,7 +38,7 @@ it("renders an early reply, then replaces it in place with the final reply", () 
   f.setHistory([question, ["reply-m1", {kind: "assistant", userText: "Because.", safetyLevel: "clear", early: true}]]);
   expect(f.lastTurns()).toEqual([
     {id: "m1", sender: "user", text: "Why?", pending: false},
-    {id: "reply-m1", sender: "assistant", text: "Because.", safetyLevel: "clear", early: true},
+    {id: "reply-m1", sender: "assistant", text: "Because.", safetyLevel: "clear"},
   ]);
   expect(f.lastStatus()).toEqual(["generating", pending]);
 

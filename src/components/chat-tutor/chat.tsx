@@ -143,8 +143,12 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
     if (clicked.action === "new_session") setOutcome(kNewSessionMessage);
   }, [delivery, recover]);
   const showNotice = !!delivery && !pending;
-  // The turn is still saving, but its reply is already on screen, so Ada is no longer typing it.
-  const typing = pending && !turns.at(-1)?.early;
+  // A reply after the latest question means Ada is no longer typing, even while that turn is still saving: an
+  // early reply shows before its turn saves, and the saved reply can arrive before the parent says it is done.
+  const typing = useMemo(() => {
+    const lastQuestion = turns.map(turn => turn.sender).lastIndexOf("user");
+    return pending && !(lastQuestion >= 0 && turns.slice(lastQuestion + 1).some(turn => turn.sender === "assistant"));
+  }, [pending, turns]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   // Identifies the newest submit. Once the release timer below frees the composer, an earlier send

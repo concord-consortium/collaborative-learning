@@ -171,8 +171,9 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
     beside the notice until support clears the delivery (see "Clearing a delivery that needs
     support").
   - **What shows nothing early.** A stream whose `display_complete` does not come before its
-    `safety_status` (a release that does not send early), a reply the reader refuses, anything else
-    unexpected in the stream, and a closeout. An error writing the early reply never fails the turn,
+    `safety_status` (a release that does not send early), a reply the reader refuses, any other event
+    out of place or malformed, and a closeout. Event types the watcher does not know are skipped, as
+    the complete stream's reader skips them. An error writing the early reply never fails the turn,
     but the write runs inside the turn's network deadline, so one that stalls past it leaves the turn
     `unknown`.
   - **Cost.** A read and a write to show the reply, and another of each for every raise; the commit

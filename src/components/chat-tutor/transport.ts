@@ -39,8 +39,6 @@ export interface ChatTurn {
   highlights?: TutorHighlight[];
   // The reply's final safety level (see shared/chat-tutor-safety.ts).
   safetyLevel?: SafetyLevel;
-  // A reply shown before its turn finished saving; the saved reply replaces it under the same id.
-  early?: true;
 }
 
 export interface ChatTransport {

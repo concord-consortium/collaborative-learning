@@ -34,7 +34,6 @@ export function turnFromDoc(id: string, data: any, hasPendingWrites: boolean): C
     const turn: ChatTurn = { id, sender: "assistant", text: data.userText };
     if (highlights) turn.highlights = highlights;
     if (isSafetyLevel(data.safetyLevel)) turn.safetyLevel = data.safetyLevel;
-    if (data.early === true) turn.early = true;
     return turn;
   }
   return undefined;

@@ -12,17 +12,17 @@ const savingTurn = (turns: ChatTurn[]): UseChatResult => ({
 });
 
 const question: ChatTurn = { id: "m1", sender: "user", text: "Why?" };
-const earlyReply: ChatTurn = { id: "reply-m1", sender: "assistant", text: "Because.", early: true };
+const reply: ChatTurn = { id: "reply-m1", sender: "assistant", text: "Because." };
 
-describe("Chat while a turn with an early reply is saving", () => {
+describe("Chat while a turn whose reply is already shown is saving", () => {
   it("shows the typing dots until the reply arrives", () => {
     render(<Chat chat={savingTurn([question])} />);
     expect(screen.getByTestId("chat-typing")).toBeInTheDocument();
     expect(screen.getByTestId("chat-live")).toHaveTextContent("");
   });
 
-  it("hides the dots and announces the early reply, with the composer still locked and no notice", () => {
-    render(<Chat chat={savingTurn([question, earlyReply])} />);
+  it("hides the dots and announces the reply, with the composer still locked and no notice", () => {
+    render(<Chat chat={savingTurn([question, reply])} />);
     expect(screen.queryByTestId("chat-typing")).not.toBeInTheDocument();
     expect(screen.getByTestId("chat-live")).toHaveTextContent("Ada said: Because.");
     expect(screen.getByTestId("chat-input")).toHaveAttribute("readonly");
@@ -30,9 +30,19 @@ describe("Chat while a turn with an early reply is saving", () => {
     expect(screen.queryByRole("button", { name: "Check for reply" })).not.toBeInTheDocument();
   });
 
-  it("keeps the dots while an earlier reply that was not early is the newest turn", () => {
-    const saved: ChatTurn = { id: "a0", sender: "assistant", text: "Earlier." };
-    render(<Chat chat={savingTurn([saved])} />);
+  // The saved reply and the parent's idle status reach the panel separately.
+  it("keeps the announcement in place when the saving turn finishes", () => {
+    const { rerender } = render(<Chat chat={savingTurn([question, reply])} />);
+    rerender(<Chat chat={savingTurn([question, { ...reply, safetyLevel: "clear" }])} />);
+    expect(screen.getByTestId("chat-live")).toHaveTextContent("Ada said: Because.");
+    rerender(<Chat chat={{ ...savingTurn([question, reply]), status: "idle", pending: false, delivery: undefined }} />);
+    expect(screen.getByTestId("chat-live")).toHaveTextContent("Ada said: Because.");
+  });
+
+  it("shows the dots for a new question asked after an earlier reply", () => {
+    const earlier: ChatTurn[] =
+      [{ id: "m0", sender: "user", text: "Hi" }, { id: "a0", sender: "assistant", text: "Hello." }];
+    render(<Chat chat={savingTurn([...earlier, question])} />);
     expect(screen.getByTestId("chat-typing")).toBeInTheDocument();
   });
 });
