@@ -32,6 +32,20 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
   return `${getStationChannelPrefix(stationData)}/raw/${chunkIndex}`;
 }
 
+// Finds the min and max of the numbers in the given arrays, or undefined if there are none.
+function getDataRange(...arrays: NullableNumberArray[]) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const array of arrays) {
+    for (const value of array) {
+      if (typeof value !== "number") continue;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
+  }
+  return min <= max ? { min, max } : undefined;
+}
+
 export class SeismicQueryService {
   /** Envelope tile cache keyed by "{network}_{station}/{location}/{channel}/L{level}/{tileIndex}" */
   envelopeCache: Map<string, EnvelopeCacheEntry> = observable.map();
@@ -326,12 +340,12 @@ export class SeismicQueryService {
     }
 
     // Compute actual data range for y-axis auto-scaling
-    const max = Math.max(...maxs.filter(num => typeof num === "number"));
-    const min = Math.min(...mins.filter(num => typeof num === "number"));
-    const dataMax = Math.max(Math.abs(max), Math.abs(min));
+    const valueRange = getDataRange(mins, maxs);
+    const dataMax = valueRange ? Math.max(Math.abs(valueRange.max), Math.abs(valueRange.min)) : 0;
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
+    const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
-    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange: { max, min }, isLoading };
+    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange, isLoading };
   }
 
   // --- Private helpers (raw) ---
@@ -387,13 +401,12 @@ export class SeismicQueryService {
     }
 
     // Compute actual data range for y-axis auto-scaling
-    const nonNulls = values.filter(num => typeof num === "number");
-    const min = Math.min(...nonNulls);
-    const max = Math.max(...nonNulls);
-    const dataMax = Math.max(Math.abs(min), Math.abs(max));
+    const valueRange = getDataRange(values);
+    const dataMax = valueRange ? Math.max(Math.abs(valueRange.max), Math.abs(valueRange.min)) : 0;
     const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
+    const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
 
-    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange: { min, max }, isLoading };
+    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange, isLoading };
   }
 
   private async getAllMetadata(stationId: StationId): Promise<ChannelMetadata[]> {
