@@ -27,10 +27,14 @@ export interface ISize {
   height: number;
 }
 
-// The smallest a shape can be.
-export const kFlowchartMinSize: Record<FlowchartShape, ISize> = {
-  rectangle: { width: 120, height: 60 },
-  diamond: { width: 120, height: 80 }
+export interface IFlowchartShapeInfo {
+  name: string;
+  minSize: ISize;
+}
+
+export const kFlowchartShapeInfo: Record<FlowchartShape, IFlowchartShapeInfo> = {
+  rectangle: { name: "Rectangle", minSize: { width: 120, height: 60 } },
+  diamond: { name: "Diamond", minSize: { width: 120, height: 80 } }
 };
 
 // Where new shapes go (see nextNodePosition in flowchart-content.ts).

@@ -2,8 +2,9 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { Handle, NodeProps, NodeTypes, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
-import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints } from "../flowchart-types";
+import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints, kFlowchartShapeInfo } from "../flowchart-types";
 import { kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel } from "../flowchart-label";
+import { getCanvas, getTabbableShape, getTabbableShapes, kLabelEditorClass, kShapeClass } from "./flowchart-dom";
 
 // How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
@@ -28,7 +29,7 @@ export interface IFlowchartNodeData extends ISize {
   wireStart?: FlowchartPoint;
   // Whether a wire tool is in use, which lets a wire be dragged from a point.
   wiring?: boolean;
-  // Whether Tab reaches the shape, which it doesn't in a read-only copy or while a wire tool is in use.
+  // Whether Tab reaches the shape.
   focusable?: boolean;
 }
 
@@ -130,8 +131,7 @@ function isComposing(e: KeyboardEvent) {
  * no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
-  const returnTo = textArea?.closest<HTMLElement>(".flowchart-node[tabindex='0']")
-    ?? textArea?.closest<HTMLElement>(".flowchart-canvas");
+  const returnTo = getTabbableShape(textArea) ?? getCanvas(textArea);
   end();
   returnTo?.focus();
 }
@@ -182,7 +182,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILab
   };
   return (
     // nodrag: React Flow would otherwise start dragging the shape on a press in the text box.
-    <textarea ref={textAreaRef} className="flowchart-label-editor nodrag"
+    <textarea ref={textAreaRef} className={classNames(kLabelEditorClass, "nodrag")}
       data-testid="flowchart-label-editor" aria-label={ariaLabel}
       value={text} onChange={handleChange}
       onKeyDown={handleKeyDown} onBlur={editor.onSave}
@@ -211,21 +211,19 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
   return <LabelEditor text={text} editor={editor} ariaLabel="Shape label" layout={layout} />;
 }
 
-const kShapeNames: Record<FlowchartShape, string> = { rectangle: "Rectangle", diamond: "Diamond" };
-
-/** What a screen reader calls a shape: its type and its text, as the Drawing tile names its objects. */
 function shapeAriaLabel(shape: FlowchartShape, text: string) {
   const words = text.replace(/\s+/g, " ").trim();
-  return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
+  const { name } = kFlowchartShapeInfo[shape];
+  return words ? `${name}: ${words}` : `${name} (empty)`;
 }
 
 /** Gives focus to the shape after this one, or else the one before it, or else the canvas. */
 function focusNeighbor(node: HTMLElement) {
-  const shapes = Array.from(node.closest(".react-flow__nodes")
-    ?.querySelectorAll<HTMLElement>(".flowchart-node[tabindex='0']") ?? []);
+  const canvas = getCanvas(node);
+  const shapes = getTabbableShapes(canvas);
   const index = shapes.indexOf(node);
   const neighbor = index < 0 ? undefined : shapes[index + 1] ?? shapes[index - 1];
-  (neighbor ?? node.closest<HTMLElement>(".flowchart-canvas"))?.focus();
+  (neighbor ?? canvas)?.focus();
 }
 
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
@@ -252,7 +250,7 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
     ...(editor ? { role: "group" } : { role: "button", "aria-pressed": selected })
   } : {};
   return (
-    <div className={classNames("flowchart-node", shape, { selected })}
+    <div className={classNames(kShapeClass, shape, { selected })}
         data-testid={`flowchart-node-${shape}`} style={{ width, height }} ref={nodeRef} {...a11yProps}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
