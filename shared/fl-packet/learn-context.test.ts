@@ -52,6 +52,11 @@ const displayed = (context: ContextPacket) =>
   learnContext(context).clue_reference.measurements.map(m => [m.node_id, m.displayed_value, m.display_status]);
 
 describe("learnContext", () => {
+  it("sends only the servo measurements under clue_reference, not a device reference", () => {
+    const reference = learnContext(packet("proportion")).clue_reference;
+    expect(Object.keys(reference)).toEqual(["measurements"]);
+  });
+
   it("describes both servo outputs as a percent rotation in proportion mode", () => {
     expect(displayed(packet("proportion"))).toEqual([
       ["n-demo", "50% rotation", "derived_from_stored_value"],
@@ -104,8 +109,8 @@ describe("learnContext", () => {
       tiles: [source.workspace_state!.tiles[0], { ...dropped, title: "short" }] } })
       .clue_reference.measurements.map(m => m.node_id)).toEqual(["n-demo", "n-live", "m-demo", "m-live"]);
 
-    // Under the cap without the reference, as the legacy tutor sends it, and over it with the reference.
-    dropped.title = "t".repeat(kMaxPacketBytes - 1000 - JSON.stringify(source).length);
+    // Under the cap as the legacy tutor sends it, and over it once the servo measurements are added.
+    dropped.title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
     expect(JSON.stringify(source).length).toBeLessThan(kMaxPacketBytes);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-1"]);
@@ -122,7 +127,8 @@ describe("learnContext", () => {
     const copy = projectDataflowTile({ type: "Dataflow", program: { ...program, recentTicks: [] } }, "tile-0");
     source.workspace_state!.tiles = [copy, ran];
     expect(source.run_state!.values.length).toBeGreaterThan(0);
-    ran.title = "t".repeat(kMaxPacketBytes - 1000 - JSON.stringify(source).length);
+    // The measurements block alone (empty here: a copied tile repeats the servo ids) takes it over the cap.
+    ran.title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-0"]);
     expect(result.run_state).toBeUndefined();
@@ -130,8 +136,8 @@ describe("learnContext", () => {
 
   it("replaces an over-cap workspace with a declared omission and leaves its input alone", () => {
     const source = packet("proportion");
-    source.workspace_state!.tiles[0].title = "t".repeat(8000);
     source.activity_context = { task_prompt: "x".repeat(kMaxPacketBytes - 12000) } as ContextPacket["activity_context"];
+    source.workspace_state!.tiles[0].title = "t".repeat(kMaxPacketBytes - 20 - JSON.stringify(source).length);
     const before = JSON.stringify(source);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles).toEqual([]);

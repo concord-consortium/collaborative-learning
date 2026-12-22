@@ -76,6 +76,11 @@ Both Demo and Live Servo use the application mode: proportion input 0..1, degree
 Stored tile `content.outputConfig` mirrors are preserved where valid, separately from current
 application configuration. No synthetic tile is created for availability.
 
+The Learn-based tutor also receives `clue_reference.measurements` (`shared/fl-packet/learn-context.ts`):
+for each servo, the angle stored on the last run and the value its field shows. The tutor's description of
+the Dataflow devices comes with the CLUE release on ForeverLearning's side (releases from
+`clue-learn-audit-reference-20261221` declare it), so the client sends no device reference of its own.
+
 Shared validation limits capability data to 4096 UTF-8 bytes, 20 unique names per list and 80
 characters per name. Firestore rules enforce the FL-only shape and list lengths; the browser
 and backend validate element content. Full context remains within 24576 bytes. Oversized workspace

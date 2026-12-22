@@ -1,9 +1,10 @@
 import {ContextPacket, kMaxPacketBytes} from "./packet";
 import {ProjectedDataflowTile} from "./dataflow-tile";
-import reference from "./learn-reference.json";
 
-// The clue.context_packet.v2 both tutors are built from, plus a clue_reference block (the Dataflow
-// reference and servo measurements); facts only, no teaching classification.
+// The clue.context_packet.v2 both tutors are built from, plus a clue_reference block carrying the servo
+// measurements (each servo's stored angle and the value its field shows); facts only, no teaching
+// classification. The Dataflow device reference is not sent: ForeverLearning's CLUE release supplies it
+// (releases that declare deviceReference "composition").
 export function learnContext(source: ContextPacket) {
   const context = structuredClone(source);
   if (Object.prototype.hasOwnProperty.call(context, "clue_reference")) {
@@ -43,9 +44,9 @@ export function learnContext(source: ContextPacket) {
         display_status: display === null ? "unknown_mode" : "derived_from_stored_value"});
     }
   }
-  const result = {...context, clue_reference: {...structuredClone(reference), measurements}};
+  const result = {...context, clue_reference: {measurements}};
   const fits = () => Buffer.byteLength(JSON.stringify(result)) <= kMaxPacketBytes;
-  // The reference has to fit the same public context cap. Tiles are dropped from the end, each with the
+  // The measurements have to fit the same public context cap. Tiles are dropped from the end, each with the
   // run values, shared models and measurements only it gave meaning to, and the drop is declared.
   const workspace = context.workspace_state;
   for (let kept = (workspace?.tiles.length ?? 0) - 1; kept >= 1 && !fits(); kept--) {
