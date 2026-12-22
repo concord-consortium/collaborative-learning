@@ -321,17 +321,6 @@ describe("SeismicQueryService raw cache limit", () => {
     await showChunk(service, "caller", 3);
     expect(chunkKeys(service)).toEqual([0, 2, 3]);
   });
-
-  it("keeps a chunk that is still loading", async () => {
-    const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
-    const serveChunk = mockFetch.getMockImplementation()!;
-    mockFetch.mockImplementation((url: string) =>
-      url.includes("start=1970-01-01T18") ? new Promise(() => undefined) : serveChunk(url));
-    await showChunk(service, "slow", 9); // 18:00 on the first day
-    for (const chunk of [0, 1, 2]) await showChunk(service, "caller", chunk);
-    expect(service.rawCache.get(rawCacheKey(stationData, 9))).toBe("loading");
-    expect(chunkKeys(service)).toEqual([2, 9]);
-  });
 });
 
 describe("SeismicQueryService visible chunks", () => {
@@ -396,25 +385,58 @@ describe("SeismicQueryService browser cache", () => {
 });
 
 describe("SeismicQueryService loads shared by two callers", () => {
-  /** Holds back every data response until `respond` is called, and rejects the canceled ones. */
+  /**
+   * Holds back every data response until `respond` is called, and rejects the canceled ones.
+   * `aborted` lists the start times of the canceled requests.
+   */
   function holdResponses() {
     mockFetch.mockReset();
     mockRawChunks();
     const serve = mockFetch.getMockImplementation()!;
     let respond: () => void = () => undefined;
+    const aborted: string[] = [];
     const released = new Promise<void>(resolve => { respond = resolve; });
     mockFetch.mockImplementation((url: string, options?: { signal?: AbortSignal }) => {
       if (url.includes("/station/")) return serve(url);
       return new Promise((resolve, reject) => {
-        options?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        options?.signal?.addEventListener("abort", () => {
+          aborted.push(new URL(url).searchParams.get("start") ?? url);
+          reject(new DOMException("Aborted", "AbortError"));
+        });
         released.then(() => resolve(serve(url)));
       });
     });
-    return () => respond();
+    return { aborted, respond: () => respond() };
   }
 
+  const chunk100Start = "1970-01-09T08:00:00Z";
+
+  it("cancels a raw download once neither caller shows its chunk", async () => {
+    const { aborted } = holdResponses();
+    const service = new SeismicQueryService();
+    await showChunk(service, "first", 100);
+    await showChunk(service, "second", 100); // already loading, so this starts nothing
+    await showChunk(service, "first", 101);
+    expect(aborted).toEqual([]);
+    await showChunk(service, "second", 102);
+    expect(aborted).toEqual([chunk100Start]);
+    expect(service.rawCache.has(rawCacheKey(stationData, 100))).toBe(false);
+  });
+
+  it("cancels a raw download when the caller that started it is released", async () => {
+    const { aborted } = holdResponses();
+    const service = new SeismicQueryService();
+    await showChunk(service, "first", 100);
+    await showChunk(service, "second", 100);
+    service.releaseViewport("first");
+    expect(aborted).toEqual([]);
+    service.releaseViewport("second");
+    expect(aborted).toEqual([chunk100Start]);
+    expect(service.rawCache.has(rawCacheKey(stationData, 100))).toBe(false);
+  });
+
   it("finishes loading a raw chunk for one caller when the other scrolls away", async () => {
-    const respond = holdResponses();
+    const { respond } = holdResponses();
     const service = new SeismicQueryService();
     await showChunk(service, "scroller", 100);
     await showChunk(service, "still", 100); // already loading, so this starts nothing
@@ -425,7 +447,7 @@ describe("SeismicQueryService loads shared by two callers", () => {
   });
 
   it("finishes loading an envelope tile for one caller when the other scrolls away", async () => {
-    const respond = holdResponses();
+    const { respond } = holdResponses();
     const service = new SeismicQueryService();
     const zoomedOut = { ...chunkView(100), pixelWidth: 1 };
     service.loadViewport("scroller", zoomedOut);

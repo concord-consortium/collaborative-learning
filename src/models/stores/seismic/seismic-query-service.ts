@@ -139,9 +139,9 @@ export class SeismicQueryService {
   }
 
   /**
-   * Triggers fetches for missing data. Cancels stale fetches from previous
-   * call with the same callerId. Raw chunks in the viewport stay cached until
-   * the caller's next call, or until it calls releaseViewport.
+   * Triggers fetches for missing data, and cancels fetches that no caller shows
+   * any more. Raw chunks in the viewport stay cached until the caller's next
+   * call, or until it calls releaseViewport.
    */
   loadViewport(callerId: string, params: SeismicViewportParams): void {
     const { startTime, endTime, pixelWidth } = params;
@@ -150,11 +150,12 @@ export class SeismicQueryService {
   }
 
   /**
-   * Let a caller's raw chunks be evicted. Call this when its viewport is no longer shown.
-   * Fetches already underway continue, since another caller may be waiting on the same chunk.
+   * Let a caller's raw chunks be evicted, and cancel fetches that no caller is waiting for any more.
+   * Call this when its viewport is no longer shown.
    */
   releaseViewport(callerId: string): void {
     this.visibleKeys.delete(callerId);
+    this.cancelStale();
     this.evictRawCache();
   }
 
@@ -274,8 +275,7 @@ export class SeismicQueryService {
 
     this.visibleKeys.set(callerId, neededKeys);
 
-    // Cancel stale fetches for this caller
-    this.cancelStale(callerId);
+    this.cancelStale();
 
     if (toFetch.length === 0) return;
 
@@ -575,7 +575,8 @@ export class SeismicQueryService {
 
   /**
    * Evict the least recently used chunks until the samples are within the limit. Chunks that are
-   * loading or being shown are kept, even if that leaves the cache over the limit.
+   * being shown are kept, even if that leaves the cache over the limit. So are chunks that are
+   * loading, since cancelStale cancels the loads of chunks that aren't shown.
    */
   private evictRawCache(): void {
     let total = 0;
@@ -584,7 +585,7 @@ export class SeismicQueryService {
     for (const key of [...this.rawCacheOrder.keys()]) {
       if (total <= this.maxRawCacheBytes) return;
       const entry = this.rawCache.get(key);
-      if (entry === "loading" || this.isVisible(key)) continue;
+      if (this.isVisible(key)) continue;
       total -= rawEntryBytes(entry);
       this.deleteRawCache(key);
     }
@@ -592,15 +593,16 @@ export class SeismicQueryService {
 
   // --- Cancellation helpers ---
 
-  private cancelStale(callerId: string): void {
-    const callerInflight = this.inflightByCallerId.get(callerId);
-    if (!callerInflight) return;
-
-    for (const [key, controller] of callerInflight) {
-      // Another caller may be waiting on this fetch, since only the first to need a key starts one
-      if (!this.isVisible(key)) {
+  /**
+   * Cancel the fetches that no caller is showing. A fetch is started by the first caller to need
+   * its key, and other callers wait on it, so it is canceled only once none of them shows the key.
+   */
+  private cancelStale(): void {
+    for (const [callerId, callerInflight] of [...this.inflightByCallerId]) {
+      for (const [key, controller] of [...callerInflight]) {
+        if (this.isVisible(key)) continue;
         controller.abort();
-        callerInflight.delete(key);
+        this.removeInflight(callerId, key, controller);
 
         if (this.envelopeCache.get(key) === "loading") {
           this.envelopeCache.delete(key);

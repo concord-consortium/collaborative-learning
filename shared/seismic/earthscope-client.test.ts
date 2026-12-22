@@ -119,6 +119,13 @@ describe("fetchRawSeismicData", () => {
     expect(fetchMock.mock.calls.map(call => call[1]?.cache)).toEqual(["force-cache", "reload"]);
   });
 
+  it("lets the second request be canceled too", async () => {
+    fetchMock.mockResponses(["", { status: 503 }], ["data", { status: 200 }]);
+    const { signal } = new AbortController();
+    await fetchRawSeismicData(stationTimeRange, { cache: "force-cache", signal });
+    expect(fetchMock.mock.calls.map(call => call[1]?.signal)).toEqual([signal, signal]);
+  });
+
   it("throws when the second request fails too", async () => {
     fetchMock.mockResponses(["", { status: 503 }], ["", { status: 503 }]);
     await expect(fetchRawSeismicData(stationTimeRange, { cache: "force-cache" })).rejects.toThrow("503");
