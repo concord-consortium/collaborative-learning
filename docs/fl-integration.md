@@ -171,7 +171,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   included. The console report's Key dropdown shows one key's turns and charges; "All live keys"
   adds CLUE and the Activity Player together.
 - **Order, per project, staging first.** Create the key and the two secrets; commit the Learn params
-  to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); deploy as the
+  to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); check that the
+  Learn release it will reach supplies the device reference (see "Deploying"); deploy as the
   release sets out; then, once that project serves the client release that shows Learn replies (on
   staging, `staging.html`), set `learnNewSessions` to `true`. To roll back, turn the switch off first
   (see "Deploying").
@@ -179,7 +180,8 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   `firebaseEnv=staging`; without it the client writes to production Firebase. No test can judge the
   tutor's answers, so a person checks them: it says its name is Ada; over several turns it brings a
   student who changes the subject back to the lesson; on a percent-mode servo unit, a servo set to 50
-  is explained as a proportion, not degrees; asking in problem A, then B, then A again answers in A
+  is explained as a proportion, not degrees; a Demo Device set to Gripper is explained as clamping its
+  input to 0..1 and showing percent closed; asking in problem A, then B, then A again answers in A
   under the new-conversation notice; deleting a highlighted node hides its button; with the switch
   off, a pinned conversation still answers on Learn while a problem not yet used starts on the
   legacy tutor. The parent's `flProtocol` and the key's report show which tutor answered.
