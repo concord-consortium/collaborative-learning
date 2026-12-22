@@ -35,7 +35,7 @@ import {parseProtectionClasses, splitListParam} from "../../shared/fl-packet/env
 import {createOpenAIClient} from "./chat/openai";
 import {createOpenAIProvider} from "./chat/openai-provider";
 import {createFlProvider} from "./chat/fl-provider";
-import {retainedLearnTargets} from "./chat/fl-learn-config";
+import {learnReleaseParams, retainedLearnTargets} from "./chat/fl-learn-config";
 import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
 import {learnNewSessionsEnabled} from "./chat/tutor-settings";
 import {createRoutingProvider} from "./chat/routing-provider";
@@ -124,7 +124,8 @@ export const chatTutorOnWrite = functionsV1
               learnRetainedTargets: retainedLearnTargets(flLearnRetained.value()),
               ...(flLearnAssignmentId.value() ? {learnApiKey: flLearnKey.value(),
                 learn: {baseUrl: flLearnBaseUrl.value(), assignmentId: flLearnAssignmentId.value(),
-                  mode: flLearnMode.value(), compositionHash: flLearnCompositionHash.value()}} : {}),
+                  ...learnReleaseParams(flLearnMode.value(), flLearnCompositionHash.value())}} :
+                {}),
             },
             learnNewSessions: () => learnNewSessionsEnabled(db),
             catalogCommit: flCatalogCommit.value(),

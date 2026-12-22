@@ -2,18 +2,31 @@ import {createHash} from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
 import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
-import {assertSupportedLearnRelease, parseLearnCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
+import {assertSupportedLearnRelease, kCLUELearnFamily, kLearnCluePacketContract, parseLearnCluePacket}
+  from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
 import {kLearnNetworkBudgetMs, kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
 
+/**
+ * Where a Learn conversation goes. With mode and compositionHash it is pinned to that release. Without
+ * both, it follows the release ForeverLearning assigns: the mode comes from the setup answer and the hash
+ * from the setup answer or else the first reply's receipt, and the provider saves that pair as the
+ * conversation's pin.
+ */
 export interface LearnConfig {
   baseUrl: string;
   assignmentId: string;
+  mode?: string;
+  compositionHash?: string;
+}
+export interface LearnRelease {
   mode: string;
   compositionHash: string;
 }
+const isPinned = (target: LearnConfig): target is LearnConfig & LearnRelease =>
+  target.mode !== undefined && target.compositionHash !== undefined;
 export interface LearnIntent {
   version: 1;
   target: LearnConfig;
@@ -33,13 +46,15 @@ function operationKey(identity: string, operation: string) {
 
 // Build before reservation: recovery sends the saved bytes, including reference facts and the original setup.
 export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): LearnIntent {
-  assertSupportedLearnRelease(target);
+  if ((target.mode === undefined) !== (target.compositionHash === undefined)) throw new Error("Invalid Learn target");
+  if (isPinned(target)) assertSupportedLearnRelease(target);
   const url = new URL(target.baseUrl);
   if (url.protocol !== "https:" || url.origin !== target.baseUrl ||
-      !kLearnAssignmentIdPattern.test(target.assignmentId) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(target.mode) ||
-      !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
+      !kLearnAssignmentIdPattern.test(target.assignmentId)) {
     throw new Error("Invalid Learn target");
   }
+  // A following target learns its release at setup, so only a new session can follow.
+  if (!isPinned(target) && args.sessionId) throw new Error("Learn session pin missing");
   const requestId = args.context.envelope.trace.request_id;
   if (!requestId) throw new Error("Missing durable turn identity");
   const identity = JSON.stringify([target.assignmentId, args.userId, requestId]);
@@ -48,10 +63,11 @@ export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): Learn
   const body = closing ? {operation_id: operationKey(identity, "end")} :
     {prompt: args.prompt, context: learnContext(args.context), posture: "guided",
       quest: {operation: "turn"}, ...(args.sessionId ? {session_id: args.sessionId} : {})};
-  const {baseUrl, assignmentId, mode, compositionHash} = target;
+  const {baseUrl, assignmentId} = target;
+  const release = isPinned(target) ? {mode: target.mode, compositionHash: target.compositionHash} : {};
   const setup = !args.sessionId && !closing ?
     {setup: {body: JSON.stringify({setup: learnSetup(args.context)}), key: operationKey(identity, "setup")}} : {};
-  return {version: 1, target: {baseUrl, assignmentId, mode, compositionHash}, ...setup,
+  return {version: 1, target: {baseUrl, assignmentId, ...release}, ...setup,
     turn: {path: closing ? `/v1/sessions/${args.sessionId}/end` : "/v1/chat",
       body: JSON.stringify(body), key: operationKey(identity, closing ? "end" : "turn")}};
 }
@@ -80,7 +96,9 @@ async function smallBody(response: Response): Promise<string | undefined> {
 
 export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: LearnIntent,
   fetchImpl: typeof fetch = fetch, deadlineAt?: number): Promise<CollectedStream> {
-  assertSupportedLearnRelease(intent.target);
+  const pinned = isPinned(intent.target) ? intent.target : undefined;
+  if (pinned) assertSupportedLearnRelease(pinned);
+  else if (!intent.setup) throw new FlDeliveryError("blocked", "FL_LEARN_RELEASE_UNKNOWN");
   if (args.prompt.trim() === "/end" && !args.sessionId) {
     throw new FlDeliveryError("failed", "FL_NO_CONFIRMED_SESSION_TO_CLOSE");
   }
@@ -193,6 +211,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
         totalMs: Date.now() - started, bytes, outcome});
     }
   };
+  let mode = pinned?.mode; let setupHash: string | undefined;
   if (intent.setup) {
     const response = await post("/v1/quest/sessions", intent.setup.body, intent.setup.key);
     let saved;
@@ -206,10 +225,17 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
         typeof saved.session_id !== "string" || !kLearnSessionIdPattern.test(saved.session_id) ||
         // "closed" answers a replay whose session has since closed. The turn still goes out, and its
         // saved reply comes back.
-        saved.content_release !== intent.target.mode || !["prepared", "active", "closed"].includes(saved.status)) {
+        typeof saved.content_release !== "string" || !["prepared", "active", "closed"].includes(saved.status) ||
+        (pinned ? saved.content_release !== pinned.mode : !kCLUELearnFamily.test(saved.content_release)) ||
+        // Optional in the answer; checked when present, before the first charged question.
+        (saved.composition_hash !== undefined && (typeof saved.composition_hash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(saved.composition_hash) ||
+          (pinned && saved.composition_hash !== pinned.compositionHash))) ||
+        (saved.setup?.posture !== undefined && saved.setup.posture !== "guided") ||
+        (saved.output_contract !== undefined && saved.output_contract !== kLearnCluePacketContract)) {
       throw new FlDeliveryError("unknown", "FL_LEARN_SETUP_UNCONFIRMED");
     }
-    sessionId = saved.session_id;
+    sessionId = saved.session_id; mode = saved.content_release; setupHash = saved.composition_hash;
   }
   if (!sessionId) throw new FlDeliveryError("unknown", "FL_LEARN_SESSION_MISSING");
   // The only value unavailable at reservation time is the id returned by the idempotent setup operation.
@@ -220,13 +246,19 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     if (response.type !== "text/event-stream") throw new Error("Expected SSE");
     const ending = intent.turn.path.endsWith("/end");
     const result = parseQuestStream(response.text, ending, sessionId, true);
-    if (result.quest.mode !== intent.target.mode || result.quest.composition_hash !== intent.target.compositionHash ||
+    // The receipt must name the release that answers (see LearnConfig).
+    const learnRelease: LearnRelease = pinned ??
+      {mode: mode!, compositionHash: setupHash ?? result.quest.composition_hash};
+    const contract = (result.quest as Record<string, unknown>).output_contract;
+    if (contract !== undefined && contract !== kLearnCluePacketContract) throw new Error("Unknown contract");
+    if (result.quest.mode !== learnRelease.mode || result.quest.composition_hash !== learnRelease.compositionHash ||
         result.quest.posture !== "guided" || result.quest.team_dialog) throw new Error("Wrong composition");
     const presentation = parseLearnCluePacket(result.parts.map((part) => part.text).join(""),
       ending ? null : JSON.parse(intent.turn.body).context);
     return {conversation: presentation.text, display: "", learnHighlights: presentation.highlights,
       complete: true, displayComplete: true, sessionId, sessionEnded: result.session_ended,
-      stopReason: result.stop_reason, safetyLevel: result.safety_status.level};
+      stopReason: result.stop_reason, safetyLevel: result.safety_status.level,
+      learnRelease: {mode: learnRelease.mode, compositionHash: learnRelease.compositionHash}};
   } catch {
     throw new FlDeliveryError("unknown", "FL_LEARN_RECEIPT_UNCONFIRMED");
   }
