@@ -348,6 +348,14 @@ describe("SeismicQueryService visible chunks", () => {
     expect(chunkKeys(service)).toEqual([101]);
   });
 
+  it("evicts a chunk a caller leaves for one that is already cached", async () => {
+    const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
+    await showChunk(service, "a", 100);
+    await showChunk(service, "b", 101);
+    await showChunk(service, "b", 100);
+    expect(chunkKeys(service)).toEqual([100]);
+  });
+
   it("stops keeping a caller's chunk once it zooms out to envelopes", async () => {
     const service = new SeismicQueryService({ maxRawCacheBytes: kChunkBytes });
     await showChunk(service, "zoomer", 100);

@@ -276,6 +276,8 @@ export class SeismicQueryService {
     this.visibleKeys.set(callerId, neededKeys);
 
     this.cancelStale();
+    // The chunks this caller left can go now, even if everything it needs is cached
+    this.evictRawCache();
 
     if (toFetch.length === 0) return;
 
