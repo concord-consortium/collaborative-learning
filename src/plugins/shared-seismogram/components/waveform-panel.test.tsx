@@ -149,4 +149,14 @@ describe("WaveformPanel", () => {
       jest.useRealTimers();
     }
   });
+
+  it("releases its view when it unmounts after getting a station", () => {
+    const noStation = SharedSeismogram.create();
+    const { unmount } = render(
+      <WaveformPanel sharedSeismogram={noStation} startTime={START} endTime={END} />
+    );
+    act(() => { noStation.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ" }); });
+    unmount();
+    expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+  });
 });
