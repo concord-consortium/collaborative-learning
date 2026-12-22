@@ -31,6 +31,8 @@ const view = (startSec: number, endSec: number): SeismicViewportParams => ({
 });
 
 describe("SeismicQueryService day files", () => {
+  afterEach(() => jest.restoreAllMocks());
+
   beforeEach(() => {
     mockFetch.mockReset();
     // The network serves one record of 100 samples, all 7, at the start of the requested range.
@@ -69,21 +71,24 @@ describe("SeismicQueryService day files", () => {
     expect(laterSegment.samples[0]).toBe(1);
   });
 
-  it.each<[string, Partial<SeismicQueryServiceOptions["dayCache"]>]>([
-    ["there is no day file", { dayWrittenAt: async () => null }],
-    ["the day file was written too soon", { dayWrittenAt: async () => kSettled - 1 }],
+  it.each<[string, Partial<SeismicQueryServiceOptions["dayCache"]>, boolean]>([
+    ["there is no day file", { dayWrittenAt: async () => null }, false],
+    ["the day file was written too soon", { dayWrittenAt: async () => kSettled - 1 }, false],
     ["the day file has nothing in the chunk", {
       readDayChunk: async () => joinRecords(makeMiniseedRecord(S + 7200, 10, count(0, 100)))
-    }],
-    ["the day file can't be read", { readDayChunk: async () => new ArrayBuffer(512) }],
-    ["disk storage isn't available", { dayWrittenAt: async () => { throw new TypeError("no OPFS"); } }],
-  ])("downloads the chunk when %s", async (_label, dayCache) => {
+    }, false],
+    ["the day file can't be read", { readDayChunk: async () => new ArrayBuffer(512) }, true],
+    ["the day file can't be opened", { readDayChunk: async () => { throw new Error("locked"); } }, true],
+    ["disk storage isn't available", { dayWrittenAt: async () => { throw new TypeError("no OPFS"); } }, false],
+  ])("downloads the chunk when %s", async (_label, dayCache, warns) => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
     const service = makeService(dayCache);
     const params = view(S, S + 60);
     service.loadViewport("caller", params);
     await flush();
     expect(dataRequests()).toHaveLength(1);
     expect(service.query(params).data[1]).toEqual(new Array(100).fill(7));
+    expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0);
   });
 
   it("uses each day's own file for a view that crosses midnight", async () => {

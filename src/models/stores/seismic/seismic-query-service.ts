@@ -483,16 +483,24 @@ export class SeismicQueryService {
   private async readRawFromDisk(
     stationData: StationData, range: TimeRange, metadata: ChannelMetadata[]
   ): Promise<RawSegment[] | null> {
+    const day = dayIndex(range.start);
+    let writtenAt: number | null;
     try {
-      const day = dayIndex(range.start);
-      const writtenAt = await this.dayCache.dayWrittenAt(stationData, day);
-      if (writtenAt === null || !isSettledCopy(dayRange(day).end, writtenAt)) return null;
+      writtenAt = await this.dayCache.dayWrittenAt(stationData, day);
+    } catch {
+      return null; // This browser can't store files, which needs no warning
+    }
+    if (writtenAt === null || !isSettledCopy(dayRange(day).end, writtenAt)) return null;
+    try {
       const dayBuffer = await this.dayCache.readDayChunk(stationData, day);
       if (!dayBuffer) return null;
       // Parsing a whole day can block the page for seconds, so parse only this chunk's records.
-      const segments = this.parseRaw(extractMiniseedRecords(dayBuffer, range), stationData, range, metadata);
+      const records = extractMiniseedRecords(dayBuffer, range);
+      if (records.byteLength === 0) return null;
+      const segments = this.parseRaw(records, stationData, range, metadata);
       return segments.length > 0 ? segments : null;
-    } catch {
+    } catch (error) {
+      console.warn("Couldn't use this device's file of raw seismic data, so downloading the data instead", error);
       return null;
     }
   }
