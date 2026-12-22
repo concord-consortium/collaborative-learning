@@ -63,8 +63,9 @@ export function earlyReplyRefOf(messages: CollectionReference, messageId: string
   return messages.doc(`reply-${messageId}`);
 }
 
-// Clients may write messages under any id, but only as kind user or recovery (firestore.rules), so an early
-// assistant document at that id can only be the server's.
+// Clients may write messages under any id, but under the authed and demo roots only as kind user or recovery
+// (firestore.rules), so there an early assistant document at that id can only be the server's. The dev, qa and
+// test roots let a client write anything, this included.
 export function isEarlyReply(snapshot: DocumentSnapshot | undefined): boolean {
   return !!snapshot?.exists && snapshot.get("kind") === "assistant" && snapshot.get("early") === true;
 }
@@ -84,8 +85,8 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
     state: failure.state, code: failure.code, ...(requestId ? {requestId} : {})};
   const message = source.data();
-  // A message that ends here loses its early reply (below); the level that reply showed, raised by any
-  // safety_update, is kept on the notice so it is not lost with it.
+  // A message that ends here has no reply, so its early reply is deleted and the notice keeps the level it carried.
+  // One that can still be recovered keeps it, since replaying the saved request gives the same words.
   const ends = failure.state === "failed" || failure.state === "blocked";
   const earlyRef = earlyReplyRefOf(parentRef.collection("messages"), source.id);
   const earlySnap = ends ? await earlyRef.get() : undefined;
@@ -99,8 +100,6 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
     code: delivery.code, state: delivery.state, resolved: false, createdAt: FieldValue.serverTimestamp(),
     ...(shown?.safetyLevel ? {shownSafetyLevel: shown.safetyLevel} : {}),
   });
-  // A message that ends here has no reply, so an early one comes down with the notice. One that can still be
-  // recovered keeps it: the recovered reply has the same words and replaces it, early release or not.
   if (shown) batch.delete(earlyRef);
   await batch.commit();
 }

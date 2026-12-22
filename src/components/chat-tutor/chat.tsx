@@ -143,6 +143,8 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
     if (clicked.action === "new_session") setOutcome(kNewSessionMessage);
   }, [delivery, recover]);
   const showNotice = !!delivery && !pending;
+  // The turn is still saving, but its reply is already on screen, so Ada is no longer typing it.
+  const typing = pending && !turns.at(-1)?.early;
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   // Identifies the newest submit. Once the release timer below frees the composer, an earlier send
@@ -224,7 +226,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
     if (listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [turns, pending]);
+  }, [turns, typing]);
 
   // Refocus the composer when a send finishes (sending true → false) so focus returns
   // to the input after the send button briefly takes it. Initial focus on open is
@@ -378,7 +380,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
                   : null}
               </div>
         ))}
-        {(pending || sending) &&
+        {(typing || sending) &&
           <div className="chat-row assistant" data-testid="chat-row-typing">
             <div className="chat-bubble typing" role="status" aria-label="Ada is typing"
                  data-testid="chat-typing">
@@ -393,7 +395,7 @@ export const Chat: React.FC<IProps> = ({ chat, onClose, closeLabel, transcriptTi
 
       {/* single polite live region announcing the completed assistant reply */}
       <div className="visually-hidden" aria-live="polite" data-testid="chat-live">
-        {!pending && !timedOut && lastAssistantText
+        {!typing && !timedOut && lastAssistantText
           ? <>Ada said: <TutorReplyText text={lastAssistantText} announce /></>
           : ""}
       </div>

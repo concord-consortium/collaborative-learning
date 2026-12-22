@@ -105,7 +105,7 @@ export interface LearnEarlyReply {
 }
 
 // Watches a turn's stream as it arrives. When Learn sends a CLUE reply early, it sends the reply's content, then
-// display_complete, then safety_status, as soon as it has checked the reply; the receipts and done follow seconds
+// display_complete, then safety_status, as soon as it has checked the reply; quest_receipt and done follow seconds
 // later. Once all three have arrived, the reply is read with the same reader as the final one and shown once. A
 // later safety_update raises the shown reply's level when it arrives (onRaise), never lowers it.
 // Anything unexpected shows nothing early and leaves the turn to the complete stream: this never fails a turn.
@@ -141,7 +141,7 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
       }
       // The stream must name this turn's session first, as the complete stream's reader requires.
       if (event.type === "metadata" || !identified) {
-        if (identified || event.type !== "metadata" || typeof event.request_id !== "string" ||
+        if (identified || event.type !== "metadata" || typeof event.request_id !== "string" || !event.request_id ||
             event.sessionId !== session) {
           finished = true; return;
         }
@@ -159,8 +159,9 @@ function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, se
         }
         continue;
       }
-      if (event.type === "content" && !complete) {
-        if (event.part !== "display" || typeof event.text !== "string") {
+      if (event.type === "content") {
+        // The complete stream adds content after display_complete to the reply, so it would differ from this one.
+        if (complete || event.part !== "display" || typeof event.text !== "string") {
           finished = true; return;
         }
         display += event.text;

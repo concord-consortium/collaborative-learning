@@ -31,8 +31,8 @@ export interface TutorProvider {
   processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult>;
 }
 
-// A reply that is complete before its turn is. Learn sends a CLUE reply as soon as it has checked it, several
-// seconds before the turn's receipts; the student can read it then.
+// A reply that is complete before its turn is, so the student can read it sooner (see releaseWatcher in
+// fl-learn-client.ts).
 export interface EarlyReply {
   assistantText: string;
   highlights?: TutorHighlight[];

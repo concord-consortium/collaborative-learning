@@ -279,13 +279,22 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       if ((await noticeRef.get()).exists) {
         writeBatch.set(noticeRef, {resolved: true, resolution: "recovered"}, {merge: true});
       }
-      // An early reply, shown by this attempt or by one that failed and was retried, is replaced in place, with
-      // the turn's final safety level. It keeps its createdAt, so it stays above any question asked after it.
+      // An early reply, shown by this attempt or by one that failed and was retried, is replaced in place. It
+      // keeps its createdAt, so it stays above any question asked after it, and, when it came from the same
+      // request, any level raised on it that this attempt's stream did not repeat.
       const earlyReplyRef = earlyReplyRefOf(messagesCol, next.id);
       // Only a dispatched request can be released early, and dispatch always follows a reservation.
       const early = pendingRequestRef ? await earlyReplyRef.get() : undefined;
-      writeBatch.set(isEarlyReply(early) ? earlyReplyRef : messagesCol.doc(),
-        isEarlyReply(early) ? {...assistant, createdAt: early!.get("createdAt")} : assistant);
+      if (isEarlyReply(early)) {
+        const shownLevel = early!.get("safetyLevel");
+        const sameRequest = !!assistant.providerRequestId &&
+          early!.get("providerRequestId") === assistant.providerRequestId;
+        writeBatch.set(earlyReplyRef, {...assistant, createdAt: early!.get("createdAt"),
+          ...(sameRequest && safetyRank(shownLevel) > safetyRank(assistant.safetyLevel) ?
+            {safetyLevel: shownLevel} : {})});
+      } else {
+        writeBatch.set(messagesCol.doc(), assistant);
+      }
       writeBatch.set(parentRef, {
         ...parentUpdate,
         lastProcessedCreatedAt: next.get("createdAt"),

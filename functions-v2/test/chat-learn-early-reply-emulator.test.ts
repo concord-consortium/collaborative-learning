@@ -1,6 +1,6 @@
 // An early reply lands where the turn's final reply will, and the turn's own commit replaces it: one reply for the
-// student either way. A failure that can still be recovered keeps it (the recovered reply is the same words); a
-// failure that ends the message takes it away with the notice. Firestore emulator, a fake provider.
+// student either way. A failure that can still be recovered keeps it (replaying the saved request gives the same
+// words); a failure that ends the message takes it away with the notice. Firestore emulator, a fake provider.
 import {deleteApp, initializeApp} from "firebase-admin/app";
 import {FieldValue, getFirestore} from "firebase-admin/firestore";
 import {DrainContext, processAndDrain} from "../src/chat/drain";
@@ -91,7 +91,7 @@ test("a later raise reaches the early reply at once, and a lower level never rep
   expect(duringTurn).toMatchObject({early: true, safetyLevel: "warning"});
 });
 
-test("a message that ends after a raise keeps the level the student was shown on its notice", async () => {
+test("a message that ends after a raise keeps the level its early reply carried on its notice", async () => {
   const id = await queue();
   await expect(processAndDrain(makeCtx(provider(async (persistence) => {
     await persistence.showEarly!(early);
@@ -103,16 +103,18 @@ test("a message that ends after a raise keeps the level the student was shown on
   expect(docs.find((doc) => doc.id === `delivery-${id}`)?.get("shownSafetyLevel")).toBe("critical");
 });
 
-test("a failure that ends the message takes the early reply away with the notice", async () => {
-  const id = await queue();
-  await expect(processAndDrain(makeCtx(provider(async (persistence) => {
-    await persistence.showEarly!(early);
-    throw new FlDeliveryError("failed", "REQUEST_FAILED");
-  })))).rejects.toBeInstanceOf(RecordedDeliveryError);
-  const docs = await messages();
-  expect(docs.some((doc) => doc.id === `reply-${id}`)).toBe(false);
-  expect(docs.find((doc) => doc.id === `delivery-${id}`)?.get("state")).toBe("failed");
-});
+test.each(["failed", "blocked"] as const)("a %s message loses its early reply, which the notice replaces",
+  async (state) => {
+    const id = await queue();
+    await expect(processAndDrain(makeCtx(provider(async (persistence) => {
+      await persistence.showEarly!(early);
+      throw new FlDeliveryError(state, "REQUEST_FAILED");
+    })))).rejects.toBeInstanceOf(RecordedDeliveryError);
+    const docs = await messages();
+    expect(docs.some((doc) => doc.id === `reply-${id}`)).toBe(false);
+    expect(docs.find((doc) => doc.id === `delivery-${id}`)?.data())
+      .toMatchObject({state, shownSafetyLevel: "clear"});
+  });
 
 test("a question asked after the early reply stays below the reply once the turn commits", async () => {
   const id = await queue();
@@ -130,10 +132,11 @@ test("a question asked after the early reply stays below the reply once the turn
   expect(ordered).toHaveLength(4);
 });
 
-test("a recovered retry with no early release replaces the early reply rather than adding a second", async () => {
+// The first attempt shows the early reply and fails in a way that can be recovered; the student then retries.
+async function failThenRetry(first: Step, retry: Step) {
   const id = await queue();
   await expect(processAndDrain(makeCtx(provider(async (persistence) => {
-    await persistence.showEarly!(early);
+    await first(persistence);
     throw new FlDeliveryError("unknown", "FL_LEARN_STREAM_UNCONFIRMED");
   })))).rejects.toBeInstanceOf(RecordedDeliveryError);
   const parentRef = getFirestore().doc(kConversation);
@@ -142,36 +145,67 @@ test("a recovered retry with no early release replaces the early reply rather th
   const recoveryRef = parentRef.collection("messages").doc("recovery-1");
   await recoveryRef.set({...owner, kind: "recovery", provider: "foreverlearning", action: "retry",
     recoveryId: (await parentRef.get()).get("delivery.id"), createdAt: FieldValue.serverTimestamp()});
-  await processAndDrain({...makeCtx(provider(async () =>
-    ({assistantText: early.assistantText, safetyLevel: "clear", requestId: "trace-t1", parentUpdate: {}}))),
-  recoveryRef});
+  await processAndDrain({...makeCtx(provider(retry)), recoveryRef});
   const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");
   expect(replies.map((doc) => doc.id)).toEqual([`reply-${id}`]);
   expect(replies[0].get("early")).toBeUndefined();
+  return replies[0];
+}
+const showsEarly = (level?: "warning" | "critical"): Step => async (persistence) => {
+  await persistence.showEarly!(early);
+  if (level) await persistence.raiseEarly!(level);
+  return {assistantText: "", parentUpdate: {}};
+};
+const answers = (safetyLevel: "unknown" | "clear" | "warning", requestId = "trace-t1"): Step => async () =>
+  ({assistantText: early.assistantText, safetyLevel, requestId, parentUpdate: {}});
+
+test("a recovered retry with no early release replaces the early reply rather than adding a second", async () => {
+  const reply = await failThenRetry(showsEarly(), answers("clear"));
+  expect(reply.get("userText")).toBe(early.assistantText);
 });
 
 test("a retry that releases the reply again keeps the shown reply's createdAt and raised level", async () => {
-  const id = await queue();
-  const ref = getFirestore().doc(`${kConversation}/messages/reply-${id}`);
-  await expect(processAndDrain(makeCtx(provider(async (persistence) => {
-    await persistence.showEarly!(early);
-    await persistence.raiseEarly!("warning");
-    throw new FlDeliveryError("unknown", "FL_LEARN_STREAM_UNCONFIRMED");
-  })))).rejects.toBeInstanceOf(RecordedDeliveryError);
-  const first = (await ref.get()).data()!;
-  const parentRef = getFirestore().doc(kConversation);
-  await parentRef.set(owner, {merge: true});
-  const recoveryRef = parentRef.collection("messages").doc("recovery-1");
-  await recoveryRef.set({...owner, kind: "recovery", provider: "foreverlearning", action: "retry",
-    recoveryId: (await parentRef.get()).get("delivery.id"), createdAt: FieldValue.serverTimestamp()});
+  const ref = getFirestore().doc(`${kConversation}/messages/reply-question-1`);
+  let first: FirebaseFirestore.DocumentData | undefined;
   let duringRetry: FirebaseFirestore.DocumentData | undefined;
-  await processAndDrain({...makeCtx(provider(async (persistence) => {
+  const reply = await failThenRetry(async (persistence) => {
+    await showsEarly("warning")(persistence);
+    first = (await ref.get()).data();
+    return {assistantText: "", parentUpdate: {}};
+  }, async (persistence) => {
     await persistence.showEarly!(early);
     duringRetry = (await ref.get()).data();
-    return {assistantText: early.assistantText, safetyLevel: "warning", requestId: "trace-t1", parentUpdate: {}};
-  })), recoveryRef});
+    return answers("clear")(persistence);
+  });
   expect(duringRetry).toMatchObject({early: true, safetyLevel: "warning"});
-  expect(duringRetry!.createdAt.isEqual(first.createdAt)).toBe(true);
+  expect(duringRetry!.createdAt.isEqual(first!.createdAt)).toBe(true);
+  expect(reply.get("createdAt").isEqual(first!.createdAt)).toBe(true);
+  expect(reply.get("safetyLevel")).toBe("warning");
+});
+
+test("a retry that releases the reply at a higher level raises the shown reply", async () => {
+  let duringRetry: FirebaseFirestore.DocumentData | undefined;
+  await failThenRetry(showsEarly(), async (persistence) => {
+    await persistence.showEarly!({...early, safetyLevel: "warning"});
+    duringRetry = (await getFirestore().doc(`${kConversation}/messages/reply-question-1`).get()).data();
+    return answers("warning")(persistence);
+  });
+  expect(duringRetry).toMatchObject({early: true, safetyLevel: "warning"});
+});
+
+test("a recovered reply keeps a level raised on its early reply that its own stream did not repeat", async () => {
+  const reply = await failThenRetry(showsEarly("critical"), answers("clear"));
+  expect(reply.get("safetyLevel")).toBe("critical");
+});
+
+test("a recovered reply that Learn did not evaluate keeps the clear level its early reply carried", async () => {
+  const reply = await failThenRetry(showsEarly(), answers("unknown"));
+  expect(reply.get("safetyLevel")).toBe("clear");
+});
+
+test("a recovered reply from another request takes its own level, not the early reply's", async () => {
+  const reply = await failThenRetry(showsEarly("critical"), answers("clear", "trace-t2"));
+  expect(reply.get("safetyLevel")).toBe("clear");
 });
 
 // A client may write a user message under any id, including the one an early reply would take.
@@ -185,11 +219,13 @@ async function queueAtReplyId(id: string) {
 test("a client message at the early reply's id is neither shown over nor replaced by the turn's reply", async () => {
   const id = await queue();
   const occupant = await queueAtReplyId(id);
+  const before = (await occupant.get()).data();
   await processAndDrain(makeCtx(provider(async (persistence) => {
-    await persistence.showEarly!(early);
+    await persistence.showEarly!({...early, safetyLevel: "warning"});
+    await persistence.raiseEarly!("critical");
     return {assistantText: early.assistantText, requestId: "trace-t1", parentUpdate: {}};
   })));
-  expect((await occupant.get()).get("kind")).toBe("user");
+  expect((await occupant.get()).data()).toEqual(before);
   const replies = (await messages()).filter((doc) => doc.get("kind") === "assistant");
   expect(replies.filter((doc) => doc.get("sourceMessageId") === id)).toHaveLength(1);
 });
@@ -197,11 +233,12 @@ test("a client message at the early reply's id is neither shown over nor replace
 test("a failure that ends the message leaves a client message at the early reply's id alone", async () => {
   const id = await queue();
   const occupant = await queueAtReplyId(id);
+  const before = (await occupant.get()).data();
   await expect(processAndDrain(makeCtx(provider(async (persistence) => {
     await persistence.showEarly!(early);
     throw new FlDeliveryError("failed", "REQUEST_FAILED");
   })))).rejects.toBeInstanceOf(RecordedDeliveryError);
-  expect((await occupant.get()).get("kind")).toBe("user");
+  expect((await occupant.get()).data()).toEqual(before);
   expect((await getFirestore().doc(`${kConversation}/messages/delivery-${id}`).get()).get("shownSafetyLevel"))
     .toBeUndefined();
 });

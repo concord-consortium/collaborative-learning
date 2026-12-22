@@ -3,7 +3,7 @@ jest.mock("firebase/app", () => ({__esModule: true,
 import { FirestoreTransport } from "./firestore-transport";
 
 // The server writes an early reply as `reply-<message id>` with `early: true`, then either sets the same
-// document to the final reply or deletes it when the message ends in failure (functions-v2/src/chat/drain.ts).
+// document to the final reply (drain.ts) or deletes it when the message ends in failure (delivery-recovery.ts).
 function setup() {
   let history: (snapshot: any) => void = () => undefined;
   let parent: (snapshot: any) => void = () => undefined;
@@ -27,18 +27,20 @@ function setup() {
 
 const question: [string, any] = ["m1", {kind: "user", text: "Why?"}];
 
+const pending = {id: "d1", messageId: "m1", state: "unknown", code: "FL_REQUEST_PENDING"};
+
 it("renders an early reply, then replaces it in place with the final reply", () => {
   const f = setup();
-  f.setParent({status: "generating"});
+  f.setParent({status: "generating", delivery: pending});
   f.setHistory([question]);
-  expect(f.lastStatus()).toEqual(["generating", undefined]);
+  expect(f.lastStatus()).toEqual(["generating", pending]);
 
   f.setHistory([question, ["reply-m1", {kind: "assistant", userText: "Because.", safetyLevel: "clear", early: true}]]);
   expect(f.lastTurns()).toEqual([
     {id: "m1", sender: "user", text: "Why?", pending: false},
-    {id: "reply-m1", sender: "assistant", text: "Because.", safetyLevel: "clear"},
+    {id: "reply-m1", sender: "assistant", text: "Because.", safetyLevel: "clear", early: true},
   ]);
-  expect(f.lastStatus()).toEqual(["idle", undefined]);
+  expect(f.lastStatus()).toEqual(["generating", pending]);
 
   f.setHistory([question, ["reply-m1", {kind: "assistant", userText: "Because.", safetyLevel: "watch"}]]);
   f.setParent({status: "idle"});

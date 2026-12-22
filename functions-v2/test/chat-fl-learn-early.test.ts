@@ -1,6 +1,5 @@
-// The Learn client shows a CLUE reply as soon as Learn has released it: after its content, display_complete and
-// safety_status, before the receipts and done. Shown once, read by the same reader as the final reply, and never a
-// reason for the turn to fail.
+// The Learn client shows a CLUE reply as soon as Learn has released it (releaseWatcher in fl-learn-client.ts):
+// shown once, read by the same reader as the final reply, and never a reason for the turn to fail.
 import {ReadableStream, ReadableStreamDefaultController} from "node:stream/web";
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import auditRelease from "./learn-audit-release.json";
@@ -60,8 +59,8 @@ function gated(first: string, second: string, chunkBytes?: number) {
   const fetcher = jest.fn(async () => new Response(init, {headers: {"content-type": "text/event-stream"}}));
   return {fetcher, release};
 }
-async function settled() {
-  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+async function settled(until = () => false) {
+  for (let i = 0; i < 20 || (!until() && i < 5000); i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
 test("a released reply is shown once, before the rest of the turn arrives", async () => {
@@ -82,12 +81,13 @@ test("a released reply is shown once, before the rest of the turn arrives", asyn
 
 test("frames split anywhere, even inside a character, still show the reply once", async () => {
   const shown: LearnEarlyReply[] = [];
-  const {fetcher, release} = gated(released(), rest(), 3);
+  // One byte per chunk splits every frame, line and multi-byte character (the reply has a Ç).
+  const {fetcher, release} = gated(released(), rest(), 1);
   const turn = flLearnChat("test", {...args, onRelease: async (reply) => {
     shown.push(reply);
   }},
   prepareLearnIntent(target, args), fetcher);
-  await settled();
+  await settled(() => shown.length > 0);
   expect(shown.map((reply) => reply.text)).toEqual([packet().learner_message.text]);
   release(); await turn;
 });
@@ -129,6 +129,25 @@ test("a safety receipt the complete stream would refuse shows nothing early and 
   await expect(flLearnChat("test", {...args, onRelease: async () => undefined, onRaise},
     prepareLearnIntent(target, args), second.fetcher)).rejects.toThrow();
   expect(onRaise).not.toHaveBeenCalled();
+});
+
+test("a stream whose metadata has an empty request id shows nothing early", async () => {
+  const onRelease = jest.fn(async () => undefined);
+  const {fetcher, release} = gated(released().replace("\"request_id\":\"learn-request\"", "\"request_id\":\"\""),
+    rest());
+  release();
+  await expect(flLearnChat("test", {...args, onRelease}, prepareLearnIntent(target, args), fetcher)).rejects.toThrow();
+  expect(onRelease).not.toHaveBeenCalled();
+});
+
+test("content after display_complete shows nothing early", async () => {
+  const onRelease = jest.fn(async () => undefined);
+  const late = event({type: "content", part: "display", text: " "});
+  const {fetcher, release} = gated(released().replace(event({type: "display_complete"}),
+    event({type: "display_complete"}) + late), rest());
+  release();
+  await flLearnChat("test", {...args, onRelease}, prepareLearnIntent(target, args), fetcher).catch(() => undefined);
+  expect(onRelease).not.toHaveBeenCalled();
 });
 
 test("a stream that names another session shows nothing early", async () => {
