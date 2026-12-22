@@ -70,6 +70,8 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // A drag measures from the view as it is now, so a running zoom has to finish first.
+    content.settleViewAnimation();
     const { viewStartMs, viewRangeMs } = content;
     const width = e.currentTarget.getBoundingClientRect().width;
     if (e.button !== 0 || dragRef.current || viewStartMs == null || !viewRangeMs || width <= 0) return;
@@ -103,6 +105,8 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       // the picker's header rather than in the list.
       const picker = focused?.closest(".pending-event-type");
       if (picker?.querySelector(".list.show")) return;
+      // Escape on a grabbed handle only drops it.
+      if (focused?.matches(".pending-event-handle.grabbed")) return;
       e.stopPropagation();
       if (content.isPlacingMarker) {
         content.stopPlacingMarker();
@@ -178,7 +182,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     if (content.isCreatingEvent) {
       if (!content.pendingEvent) {
         content.beginPendingEvent(time);
-        announce(describeEventStarted(time));
+        announce(describeEventStarted(content));
       }
       return;
     }

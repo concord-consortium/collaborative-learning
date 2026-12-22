@@ -52,6 +52,9 @@ export const EventOverlay = observer(function EventOverlay() {
               className={classNames("event-label-button", colorClass)}
               style={labelStyle}
               onClick={onLabelClick}
+              // Off while an event is being created, as Prev and Next are: selecting an event moves the
+              // view away from the one being made.
+              disabled={content.isCreatingEvent}
               tabIndex={readOnly ? undefined : -1}
             >
               {event.index + 1}

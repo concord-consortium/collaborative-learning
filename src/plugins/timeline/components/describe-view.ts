@@ -6,8 +6,9 @@ export function formatTime(time: DateTime) {
 
 export const kEventCreationCancelled = "Event creation cancelled.";
 
-export function describeEventStarted(time: DateTime) {
-  return `Event started at ${formatTime(time)}. Choose its type, adjust its edges, then Save Event.`;
+export function describeEventStarted({ pendingEvent }: { pendingEvent?: { startMs: number } }) {
+  const start = pendingEvent ? ` at ${formatTime(DateTime.fromMillis(pendingEvent.startMs))}` : "";
+  return `Event started${start}. Choose its type, adjust its edges, then Save Event.`;
 }
 
 /** Describes the visible time range for screen readers, in announcements and as the scrollbar's value. */

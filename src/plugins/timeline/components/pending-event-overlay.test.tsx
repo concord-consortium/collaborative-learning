@@ -24,6 +24,7 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { TimelineContentModel } from "../models/timeline-content";
+import { HiddenEventTypesContext } from "./hidden-event-types-context";
 import { PendingEventOverlay } from "./pending-event-overlay";
 import { TimelinePlot } from "./timeline-plot";
 
@@ -68,7 +69,8 @@ describe("PendingEventOverlay", () => {
     mockedGetSharedModelManager.mockReset();
   });
 
-  function renderOverlay({ pending = true, readOnly = false } = {}) {
+  const noHiddenTypes = () => ({ types: [] as string[], toggle: jest.fn() });
+  function renderOverlay({ pending = true, readOnly = false, hiddenTypes = noHiddenTypes() } = {}) {
     const content = TimelineContentModel.create();
     content.fitToData();
     if (pending) {
@@ -81,7 +83,9 @@ describe("PendingEventOverlay", () => {
       <Provider stores={specStores({ user })}>
         <ReadOnlyContext.Provider value={readOnly}>
           <TileModelContext.Provider value={model}>
-            <PendingEventOverlay />
+            <HiddenEventTypesContext.Provider value={hiddenTypes}>
+              <PendingEventOverlay />
+            </HiddenEventTypesContext.Provider>
           </TileModelContext.Provider>
         </ReadOnlyContext.Provider>
       </Provider>
@@ -105,6 +109,14 @@ describe("PendingEventOverlay", () => {
 
   const viewPctOf = (content: ReturnType<typeof renderOverlay>["content"], ms: number) =>
     content.timeToViewPct(DateTime.fromMillis(ms));
+
+  /** Enter grabs a handle, after which the arrow and paging keys move it. */
+  function pressOnHandle(name: string, key: string) {
+    const handle = screen.getByRole("slider", { name });
+    fireEvent.keyDown(handle, { key: "Enter" });
+    fireEvent.keyDown(handle, { key });
+    fireEvent.keyDown(handle, { key: "Enter" });
+  }
 
   function chooseType(type: string) {
     fireEvent.click(screen.getByTestId("pending-event-type-header"));
@@ -143,7 +155,7 @@ describe("PendingEventOverlay", () => {
     screen.getAllByRole("option").forEach(o => expect(o).not.toHaveAttribute("aria-selected"));
   });
 
-  it("saves the event as the current user's and stops drawing it", () => {
+  it("saves the event without its author and stops drawing it", () => {
     const { content } = renderOverlay();
     chooseType("Earthquake");
 
@@ -151,22 +163,31 @@ describe("PendingEventOverlay", () => {
 
     const ds = content.sharedDataSet!.dataSet;
     expect(ds.cases).toHaveLength(1);
-    expect(ds.getStrValue(ds.cases[0].__id__, ds.attrFromName("createdBy")!.id)).toBe("student-7");
+    expect(ds.attrFromName("createdBy")).toBeUndefined();
     expect(screen.queryByTestId("pending-event-window")).not.toBeInTheDocument();
+  });
+
+  // Otherwise the event just saved would not be drawn.
+  it("switches the saved event's type back on when the Event Key has it off", () => {
+    const hiddenTypes = { types: ["Noise"], toggle: jest.fn() };
+    renderOverlay({ hiddenTypes });
+    chooseType("Noise");
+    fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
+    expect(hiddenTypes.toggle).toHaveBeenCalledWith("Noise");
   });
 
   describe("moving an edge from the keyboard", () => {
     it("moves the start earlier on ArrowLeft", () => {
       const { content } = renderOverlay();
       const before = content.pendingEvent!.startMs;
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowLeft" });
+      pressOnHandle("Event start", "ArrowLeft");
       expect(content.pendingEvent!.startMs).toBeLessThan(before);
     });
 
     it("moves the end later on ArrowRight", () => {
       const { content } = renderOverlay();
       const before = content.pendingEvent!.endMs;
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "ArrowRight" });
+      pressOnHandle("Event end", "ArrowRight");
       expect(content.pendingEvent!.endMs).toBeGreaterThan(before);
     });
 
@@ -174,21 +195,21 @@ describe("PendingEventOverlay", () => {
     it("moves an edge by a large step on PageUp and PageDown", () => {
       const { content } = renderOverlay();
       const { startMs, endMs } = content.pendingEvent!;
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "PageUp" });
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "PageDown" });
+      pressOnHandle("Event end", "PageUp");
+      pressOnHandle("Event start", "PageDown");
       expect(content.pendingEvent!.endMs).toBe(endMs + 72000);
       expect(content.pendingEvent!.startMs).toBe(startMs - 72000);
     });
 
     it("moves an edge to the edge of the view on Home and End", () => {
       const { content } = renderOverlay();
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "Home" });
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "End" });
+      pressOnHandle("Event start", "Home");
+      pressOnHandle("Event end", "End");
       expect(viewPctOf(content, content.pendingEvent!.startMs)).toBeCloseTo(0);
       expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(100);
     });
 
-    // After a pan the start can be outside the view. Stepping from where its handle is drawn,
+    // After a zoom the start can be outside the view. Stepping from where its handle is drawn,
     // clamped to the view's edge, would jump it forward.
     it("steps an edge outside the view from its own time", () => {
       const { content } = renderOverlay();
@@ -196,14 +217,32 @@ describe("PendingEventOverlay", () => {
       const before = content.pendingEvent!.startMs;
       expect(viewPctOf(content, before)).toBeLessThan(0);
 
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowRight" });
+      pressOnHandle("Event start", "ArrowRight");
 
       expect(content.pendingEvent!.startMs).toBeCloseTo(before + 0.02 * content.viewRangeMs!, 6);
     });
 
+    it("leaves the arrow keys to the tile until the handle is grabbed", () => {
+      const { content } = renderOverlay();
+      const before = { ...content.pendingEvent };
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowLeft" });
+      expect(content.pendingEvent).toEqual(before);
+    });
+
+    it("drops a grabbed handle when it loses focus", () => {
+      const { content } = renderOverlay();
+      const handle = screen.getByRole("slider", { name: "Event start" });
+      fireEvent.keyDown(handle, { key: "Enter" });
+      expect(handle).toHaveClass("grabbed");
+      fireEvent.blur(handle);
+      const before = content.pendingEvent!.startMs;
+      fireEvent.keyDown(handle, { key: "ArrowLeft" });
+      expect(content.pendingEvent!.startMs).toBe(before);
+    });
+
     it("never closes the window below the minimum", () => {
       const { content } = renderOverlay();
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "Home" });
+      pressOnHandle("Event end", "Home");
       const { startMs, endMs } = content.pendingEvent!;
       expect(endMs - startMs).toBe(1000);
     });
@@ -222,7 +261,9 @@ describe("PendingEventOverlay", () => {
           </TileModelContext.Provider>
         </Provider>
       );
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "ArrowUp" });
+      const handle = screen.getByRole("slider", { name: "Event end" });
+      fireEvent.keyDown(handle, { key: "Enter" });
+      fireEvent.keyDown(handle, { key: "ArrowUp" });
       expect(onTileKeyDown).not.toHaveBeenCalled();
     });
   });
@@ -236,7 +277,7 @@ describe("PendingEventOverlay", () => {
     const before = content.pendingEvent!.endMs;
     const handle = screen.getByRole("slider", { name: "Event end" });
 
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 625 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
     expect(content.pendingEvent!.endMs).toBe(before);
     expect(screen.getByTestId("pending-event-window").style.width).toBe("52.5%");
@@ -244,6 +285,39 @@ describe("PendingEventOverlay", () => {
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
     expect(content.pendingEvent!.endMs).toBeGreaterThan(before);
     expect(content.timeToViewPct(DateTime.fromMillis(content.pendingEvent!.endMs))).toBeCloseTo(90);
+  });
+
+  it("leaves the edge where it was on a click that doesn't move", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const before = { ...content.pendingEvent };
+    const handle = screen.getByRole("slider", { name: "Event end" });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 640 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 640 });
+    expect(content.pendingEvent).toEqual(before);
+  });
+
+  // Zoomed in past the window, both handles are drawn clamped at the view's right side.
+  it("leaves a window outside the view intact on a click on its handle", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const viewStart = content.viewStartMs! - 300_000;
+    act(() => { content.panView(DateTime.fromMillis(viewStart), DateTime.fromMillis(content.viewEndMs! - 300_000)); });
+    act(() => { content.zoom(0.1, DateTime.fromMillis(content.viewStartMs!)); });
+    const before = { ...content.pendingEvent };
+    expect(viewPctOf(content, before.startMs!)).toBeGreaterThan(100);
+    const handle = screen.getByRole("slider", { name: "Event start" });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 1000 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1000 });
+    expect(content.pendingEvent).toEqual(before);
+  });
+
+  it("moves an edge by how far the pointer moves, not to where it was pressed", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const before = viewPctOf(content, content.pendingEvent!.endMs)!;
+    dragTo("Event end", 640, 740);
+    expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(before + 10);
   });
 
   it("drops a drag whose pointer capture is lost", () => {
@@ -255,7 +329,7 @@ describe("PendingEventOverlay", () => {
     const before = content.pendingEvent!.endMs;
     const handle = screen.getByRole("slider", { name: "Event end" });
 
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 625 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
     fireEvent.lostPointerCapture(handle, { pointerId: 1 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
@@ -269,7 +343,7 @@ describe("PendingEventOverlay", () => {
     const before = content.pendingEvent!.endMs;
     const handle = screen.getByRole("slider", { name: "Event end" });
 
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 625 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
     fireEvent.pointerCancel(handle, { pointerId: 1 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 900 });
@@ -280,16 +354,16 @@ describe("PendingEventOverlay", () => {
   it("keeps a dragged start from crossing the end", () => {
     const { content, container } = renderOverlay();
     stubOverlayRect(container);
-    dragTo("Event start", 250, 950);
+    dragTo("Event start", 375, 950);
     const { startMs, endMs } = content.pendingEvent!;
-    expect(endMs - startMs).toBeGreaterThanOrEqual(1000);
+    expect(endMs - startMs).toBe(1000);
   });
 
   it("leaves no drag behind when the event goes away mid-drag", () => {
     const { content, container } = renderOverlay();
     stubOverlayRect(container);
     const handle = screen.getByRole("slider", { name: "Event end" });
-    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 750 });
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 625 });
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 900 });
 
     act(() => { content.cancelEventCreation(); });
@@ -300,11 +374,11 @@ describe("PendingEventOverlay", () => {
 
     expect(screen.getByTestId("pending-event-window").style.width).toBe("25%");
     stubOverlayRect(container);
-    dragTo("Event end", 750, 900);
+    dragTo("Event end", 625, 900);
     expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(90);
   });
 
-  it("announces nothing and keeps the event when the save does not happen", () => {
+  it("says the save failed, and keeps the event, when there is no table to save to", () => {
     jest.useFakeTimers();
     try {
       mockedGetSharedModelManager.mockReturnValue({
@@ -318,11 +392,25 @@ describe("PendingEventOverlay", () => {
       fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
       act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
 
-      expect(container.querySelector("[aria-live]")!.textContent).toBe("");
+      expect(container.querySelector("[aria-live]")!.textContent).toBe("Couldn't save the event.");
+      expect(container.querySelector(".pending-event-error")).toHaveTextContent("Couldn't save the event.");
       expect(screen.getByTestId("pending-event-window")).toBeInTheDocument();
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("names the missing columns when the table has lost one", () => {
+    const { content, container } = renderOverlay();
+    const events = content.getOrCreateEventsDataSet()!.dataSet;
+    act(() => { events.removeAttribute(events.attrFromName("eventType")!.id); });
+    chooseType("Noise");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Event" }));
+
+    expect(container.querySelector(".pending-event-error"))
+      .toHaveTextContent("its table needs the windowStart, windowEnd and eventType columns");
+    expect(screen.getByTestId("pending-event-window")).toBeInTheDocument();
   });
 
   function renderInTile() {
@@ -361,6 +449,18 @@ describe("PendingEventOverlay", () => {
 
     expect(content.pendingEvent).toBeUndefined();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Prev" }));
+  });
+
+  it("drops a grabbed handle on Escape, keeping the event", () => {
+    const { content } = renderInTile();
+    const handle = screen.getByRole("slider", { name: "Event start" });
+    handle.focus();
+    fireEvent.keyDown(handle, { key: "Enter" });
+
+    fireEvent.keyDown(handle, { key: "Escape" });
+
+    expect(content.pendingEvent).toBeDefined();
+    expect(handle).not.toHaveClass("grabbed");
   });
 
   it("closes the open type list on Escape, keeping the event, and cancels on a second Escape", async () => {

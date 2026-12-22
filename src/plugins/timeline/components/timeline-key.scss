@@ -12,9 +12,9 @@ $key-checkbox-border: 2px;
 .timeline-key {
   align-items: center;
   display: flex;
-  // The key holds up to six entries, which do not fit on one line in a narrow tile. Wrapping
-  // costs height, which the tile can be resized for; overflowing clips the key and puts a
-  // horizontal scrollbar on the tile.
+  // The key's entries don't all fit on one line in a narrow tile. Wrapping costs height, which an
+  // editable tile adds for itself; overflowing would clip the key and put a horizontal scrollbar on
+  // the tile.
   flex-wrap: wrap;
   gap: 6px 12px;
   justify-content: center;

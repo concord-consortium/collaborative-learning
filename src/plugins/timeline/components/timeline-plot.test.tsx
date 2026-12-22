@@ -327,6 +327,17 @@ describe("TimelinePlot", () => {
         `Panned. Showing ${format(day(1).plus({ hours: 6 }))} to ${format(day(2).plus({ hours: 6 }))}.`);
     });
 
+    // The window's start, which is what the "Event start" handle then reads, not the click.
+    it("announces where a new event's window starts", () => {
+      const { container, content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startCreatingEvent(); });
+
+      click(plot, 500);
+
+      expect(announced(container)).toBe(`Event started at ${format(day(1).plus({ hours: 12, seconds: -45 }))}. ` +
+        "Choose its type, adjust its edges, then Save Event.");
+    });
+
     it("announces where a marker was placed", () => {
       const { container, content, plot } = renderPlot(day(1), day(2));
       act(() => { content.startPlacingMarker(); });

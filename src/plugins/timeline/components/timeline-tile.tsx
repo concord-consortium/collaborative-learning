@@ -86,7 +86,8 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
     const contentRect = tileContent.getBoundingClientRect();
     const scale = tileContent.offsetHeight ? contentRect.height / tileContent.offsetHeight : 1;
     // From inside the borders, which come and go with selection and focus: room is kept for all four.
-    const keyBottom = (key.getBoundingClientRect().bottom - contentRect.top) / scale - tileContent.clientTop;
+    const keyBottom = (key.getBoundingClientRect().bottom - contentRect.top) / scale - tileContent.clientTop
+      + tileContent.scrollTop;
     onRequestRowHeight(model.id, Math.ceil(keyBottom) + kTimelineKeyBottomMargin + kTileBordersHeight);
   }, [containerHeight, model.id, onRequestRowHeight, readOnly]);
 

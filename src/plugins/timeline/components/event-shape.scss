@@ -12,9 +12,6 @@
     }
   }
 
-  // A dark stroke is invisible against the Event Key's checkbox, so the icon is ringed in white
-  // instead. paint-order puts the stroke behind the fill, so it reads as a halo rather than as a
-  // thick outline eating into the shape.
   &.default-event text {
     fill: #121212;
     font-size: 13px;
@@ -22,6 +19,9 @@
     stroke: none;
   }
 
+  // A dark stroke is invisible against the Event Key's checkbox, so the icon is ringed in white
+  // instead. paint-order puts the stroke behind the fill, so it reads as a halo rather than as a
+  // thick outline eating into the shape.
   &.on-dark {
     paint-order: stroke;
     stroke: white;

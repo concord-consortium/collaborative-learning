@@ -18,7 +18,8 @@ import ZoomOutIcon from "./assets/toolbar/zoom-out-icon.svg";
 import ZoomToFitIcon from "./assets/toolbar/zoom-to-fit-icon.svg";
 import PanLeftIcon from "./assets/toolbar/pan-left-icon.svg";
 import AddMarkerIcon from "./assets/toolbar/add-marker-icon.svg";
-import AddEventIcon from "./assets/toolbar/add-event-icon.svg";
+// Unoptimized: svgo shortens the mask id to one that other inlined icons also use.
+import AddEventIcon from "./assets/toolbar/add-event-icon.nosvgo.svg";
 
 const ZoomInButton = observer(function ZoomInButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
@@ -163,7 +164,7 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
     if (!time) return;
     content.startCreatingEvent();
     content.beginPendingEvent(time);
-    announce(describeEventStarted(time));
+    announce(describeEventStarted(content));
     if (!tile?.id) return;
     requestAnimationFrame(() => document.querySelector<HTMLElement>(
       `${tileSelector(tile.id)} ${kPendingEventTypeHeaderSelector}`)?.focus());

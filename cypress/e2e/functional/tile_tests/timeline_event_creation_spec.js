@@ -10,7 +10,7 @@
  * The new event is a Traffic, the only red one.
  *
  * The plot and the handles capture the pointer on pointerdown, so clicks and drags go through the
- * Chrome DevTools Protocol as real pointer input, so the suite skips itself in other browsers.
+ * Chrome DevTools Protocol as real pointer input. Other browsers skip the suite.
  *
  * Nothing here needs the seismic services: the data range comes from the SharedSeismogram's own
  * start and end times, so the graph can stay blank.
@@ -73,7 +73,8 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     // Selecting the tile shows its toolbar. The station label is clear of the graph, where a click
     // would zoom.
     tile().find(".metadata-display").click();
-    addEventButton().should("be.enabled");
+    // TileToolbarButton disables with aria-disabled, never the disabled attribute.
+    addEventButton().should("not.have.attr", "aria-disabled");
   });
 
   it("opens a 90-second window in a 6-minute view, widens it by drag, and saves it in order", () => {

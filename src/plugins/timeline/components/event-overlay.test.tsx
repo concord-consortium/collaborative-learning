@@ -66,9 +66,10 @@ describe("EventOverlay", () => {
     mockedGetSharedModelManager.mockReset();
   });
 
-  function renderOverlay(readOnly = false, hiddenTypes: string[] = []) {
+  function renderOverlay(readOnly = false, hiddenTypes: string[] = [], creating = false) {
     const content = TimelineContentModel.create();
     content.setViewRange(dataStart, dataEnd);
+    if (creating) content.startCreatingEvent();
     const model = TileModel.create({ content });
     return render(
       <ReadOnlyContext.Provider value={readOnly}>
@@ -100,6 +101,12 @@ describe("EventOverlay", () => {
     expect(shapes[1].style.left).toBe("62.5%");
     expect(shapes[0].querySelector(".event-shape")).toHaveClass("blue-event");
     expect(shapes[1].querySelector(".event-shape")).toHaveClass("orange-event");
+  });
+
+  // As Prev and Next are: selecting another event would move the view away from the one being made.
+  it("turns the event labels off while an event is being created", () => {
+    const { container } = renderOverlay(false, [], true);
+    container.querySelectorAll(".event-label-button").forEach(button => expect(button).toBeDisabled());
   });
 
   it("keeps the event labels out of the Tab order", () => {

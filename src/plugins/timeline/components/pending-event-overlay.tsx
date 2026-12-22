@@ -5,12 +5,13 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { CustomSelect, ICustomDropdownItem } from "../../../clue/components/custom-select";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
-import { useStores } from "../../../hooks/use-stores";
+import { hasEventColumns } from "../../shared-seismogram/events-table";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { kMinEventWindowSeconds } from "../models/timeline-content";
 import { eventColorWord, getEventColorClass, kDefaultColorWord, kStudentEventTypes } from "../timeline-types";
 import { formatTime } from "./describe-view";
 import { EventShape } from "./event-shape";
+import { useHiddenEventTypes } from "./hidden-event-types-context";
 import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./pending-event-overlay.scss";
@@ -23,9 +24,16 @@ export const kPendingEventTypeHeaderSelector = ".pending-event-type .header";
 const kKeyboardStepFraction = 0.02;
 const kKeyboardLargeStepFraction = 0.2;
 const kMinGapMs = kMinEventWindowSeconds * 1000;
+const kSaveFailedMessage = "Couldn't save the event.";
+const kMissingColumnsMessage =
+  "Couldn't save the event: its table needs the windowStart, windowEnd and eventType columns.";
 
 type Edge = "start" | "end";
-interface IDrag { pointerId: number, edge: Edge, ms: number }
+// `offsetMs` is from the pointer to the edge at pointerdown, so a press anywhere on the handle, or on
+// one drawn clamped at the view's side, doesn't move the edge until the pointer does.
+interface IDrag { pointerId: number, edge: Edge, ms: number, offsetMs: number, moved: boolean }
+// Below this many pixels the window is too narrow for both handles to straddle its edges.
+const kHandleWidthPx = 32;
 
 function clampPct(pct: number) {
   return Math.max(0, Math.min(100, pct));
@@ -34,7 +42,7 @@ function clampPct(pct: number) {
 export const PendingEventOverlay = observer(function PendingEventOverlay() {
   const content = useTimelineContent();
   const readOnly = useReadOnlyContext();
-  const { user } = useStores();
+  const hiddenEventTypes = useHiddenEventTypes();
   const overlayRef = useRef<HTMLDivElement>(null);
   const typeLabelId = useId();
   const { announcerRef, announce } = useLiveAnnouncer();
@@ -42,6 +50,9 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   // the ref is what gets committed and the state is what gets drawn.
   const [drag, setDragState] = useState<IDrag | undefined>();
   const dragRef = useRef<IDrag | undefined>();
+  // A handle grabbed with Enter, which the arrow keys then move.
+  const [grabbed, setGrabbed] = useState<Edge | undefined>();
+  const [saveError, setSaveError] = useState<string>();
 
   const setDrag = (value?: IDrag) => {
     dragRef.current = value;
@@ -54,6 +65,10 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   // pointerup or lostpointercapture that would end the drag.
   useEffect(() => {
     if (!pending && dragRef.current) setDrag(undefined);
+    if (!pending) {
+      setGrabbed(undefined);
+      setSaveError(undefined);
+    }
   }, [pending]);
   const startMs = drag?.edge === "start" ? drag.ms : pending?.startMs;
   const endMs = drag?.edge === "end" ? drag.ms : pending?.endMs;
@@ -70,6 +85,10 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     const rect = overlayRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return undefined;
     return content.viewPctToTime(clampPct((clientX - rect.left) / rect.width * 100))?.toMillis();
+  };
+  const dragMs = (current: IDrag, clientX: number) => {
+    const ms = msAtClientX(clientX);
+    return ms === undefined ? undefined : constrain(current.edge, ms + current.offsetMs);
   };
 
   const commit = (edge: Edge, ms: number) => {
@@ -93,30 +112,56 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     tabIndex: 0,
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0 || dragRef.current || edgeMs === undefined) return;
+      const pointerMs = msAtClientX(e.clientX);
+      if (pointerMs === undefined) return;
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
-      setDrag({ pointerId: e.pointerId, edge, ms: edgeMs });
+      setDrag({ pointerId: e.pointerId, edge, ms: edgeMs, offsetMs: edgeMs - pointerMs, moved: false });
     },
     onPointerMove: (e: React.PointerEvent) => {
       const current = dragRef.current;
       if (current?.pointerId !== e.pointerId) return;
-      const ms = msAtClientX(e.clientX);
-      if (ms !== undefined) setDrag({ ...current, ms: constrain(edge, ms) });
+      const ms = dragMs(current, e.clientX);
+      if (ms !== undefined) setDrag({ ...current, ms, moved: true });
     },
     onPointerUp: (e: React.PointerEvent) => {
       const current = dragRef.current;
       if (current?.pointerId !== e.pointerId) return;
       setDrag(undefined);
+      if (!current.moved) return;
       // From where the pointer is now, in case the view panned under a handle held still.
-      const ms = msAtClientX(e.clientX);
-      commit(edge, ms === undefined ? current.ms : constrain(edge, ms));
+      commit(edge, dragMs(current, e.clientX) ?? current.ms);
     },
     onPointerCancel: dropDrag,
     onLostPointerCapture: dropDrag,
-    // In milliseconds from the edge's own time rather than from its clamped position, since a pan
-    // can leave an edge outside the view.
+    onBlur: () => setGrabbed(undefined),
+    // Enter or Space grabs the handle and drops it again; only a grabbed handle moves with the arrow
+    // keys, so they otherwise keep their meaning in the tile. Steps are from the edge's own time
+    // rather than its clamped position, since a zoom can leave an edge outside the view.
     onKeyDown: (e: React.KeyboardEvent) => {
       const { viewStartMs, viewRangeMs } = content;
       if (edgeMs === undefined || viewStartMs === undefined || viewRangeMs === undefined) return;
+      const name = edge === "start" ? "Event start" : "Event end";
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (grabbed === edge) {
+          setGrabbed(undefined);
+          announce(`${name} dropped at ${formatTime(DateTime.fromMillis(edgeMs))}.`);
+        } else {
+          setGrabbed(edge);
+          announce(`${name} grabbed. Use the arrow keys to move it, then Enter to drop it.`);
+        }
+        return;
+      }
+      if (grabbed !== edge) return;
+      if (e.key === "Escape") {
+        // Drops the handle without cancelling the event.
+        e.preventDefault();
+        e.stopPropagation();
+        setGrabbed(undefined);
+        announce(`${name} dropped.`);
+        return;
+      }
       let ms = edgeMs;
       switch (e.key) {
         case "ArrowLeft": case "ArrowDown": ms -= kKeyboardStepFraction * viewRangeMs; break;
@@ -144,15 +189,27 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   const handleSave = (e: React.MouseEvent<HTMLButtonElement>) => {
     const button = e.currentTarget;
     const hadFocus = button === document.activeElement;
-    if (!content.saveStudentEvent(user.id)) return;
+    const container = button.closest<HTMLElement>(".timeline-container");
+    const eventType = pending?.eventType;
+    if (!content.saveStudentEvent()) {
+      const dataSet = content.sharedDataSet?.dataSet;
+      const message = dataSet && !hasEventColumns(dataSet) ? kMissingColumnsMessage : kSaveFailedMessage;
+      setSaveError(message);
+      announce(message);
+      return;
+    }
+    // A type switched off in the Event Key would hide the event just saved.
+    if (eventType && hiddenEventTypes.types.includes(eventType)) hiddenEventTypes.toggle(eventType);
     announce(`Saved ${content.selectedEventLabel}.`);
-    // The button goes with the pending event, taking focus with it.
-    if (hadFocus) focusFirstContentControl(button);
+    // Prev and Next are re-enabled by the next render, so wait for it.
+    if (hadFocus) requestAnimationFrame(() => focusFirstContentControl(container));
   };
 
   const showEvent = pending && startPct !== undefined && endPct !== undefined;
   const left = clampPct(startPct ?? 0);
   const width = clampPct(endPct ?? 0) - left;
+  const overlayWidthPx = overlayRef.current?.getBoundingClientRect().width ?? 0;
+  const narrow = overlayWidthPx > 0 && overlayWidthPx * width / 100 < kHandleWidthPx;
 
   return (
     <div ref={overlayRef} className="pending-event-overlay">
@@ -177,16 +234,21 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
             <button type="button" className="save-event-button" disabled={!pending.eventType} onClick={handleSave}>
               Save Event
             </button>
+            {saveError && <div className="pending-event-error">{saveError}</div>}
           </div>
           <div
-            className={classNames("pending-event-window", getEventColorClass(kDefaultColorWord))}
+            className={classNames("pending-event-window", getEventColorClass(kDefaultColorWord), { narrow })}
             data-testid="pending-event-window"
             style={{ left: `${left}%`, width: `${width}%` }}
           >
-            <div className={classNames("pending-event-handle", "start", { dragging: drag?.edge === "start" })}
-                 {...handleProps("start", startMs, startPct)} />
-            <div className={classNames("pending-event-handle", "end", { dragging: drag?.edge === "end" })}
-                 {...handleProps("end", endMs, endPct)} />
+            {(["start", "end"] as const).map(edge => (
+              <div
+                key={edge}
+                className={classNames("pending-event-handle", edge,
+                  { dragging: drag?.edge === edge, grabbed: grabbed === edge })}
+                {...handleProps(edge, edge === "start" ? startMs : endMs, edge === "start" ? startPct : endPct)}
+              />
+            ))}
           </div>
         </>
       )}

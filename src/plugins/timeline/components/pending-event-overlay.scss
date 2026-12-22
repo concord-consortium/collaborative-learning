@@ -12,8 +12,7 @@ $default: map-get($event-colors, "default");
 }
 
 // Sits in the band above the graph where event numbers go: the picker and Save Event together over
-// the left edge, the bubble over the center. Only its controls take the pointer, so the event
-// numbers around them stay clickable.
+// the left edge, the bubble over the center. Only its controls take the pointer.
 .pending-event-bar {
   align-items: center;
   display: flex;
@@ -27,6 +26,19 @@ $default: map-get($event-colors, "default");
   > * {
     pointer-events: auto;
   }
+
+  // Centered, so in a narrow tile it can sit over Save Event.
+  > .pending-event-bubble {
+    pointer-events: none;
+  }
+}
+
+.pending-event-error {
+  background-color: white;
+  border-radius: 3px;
+  color: #b00020;
+  font-size: 12px;
+  padding: 2px 6px;
 }
 
 .pending-event-type {
@@ -115,6 +127,16 @@ $dash-width: 2px;
     right: -16px;
   }
 
+  // Too narrow on screen for both handles to straddle their edges: each reaches outward instead, so
+  // neither covers the other.
+  .narrow > &.start {
+    left: -32px;
+  }
+
+  .narrow > &.end {
+    right: -32px;
+  }
+
   &::after {
     border: 2px solid map-get($default, base);
     content: "";
@@ -125,12 +147,19 @@ $dash-width: 2px;
     width: 24px;
   }
 
+  // The double ring from vars.scss, which shows over both the black plot and the window's gray fill.
   &:focus-visible {
     outline: none;
 
     &::after {
+      box-shadow: 0 0 0 $focus-ring-inner-width $focus-ring-inner-color;
       outline: $focus-ring-outer-width solid $focus-ring-color;
-      outline-offset: 1px;
+      outline-offset: $focus-ring-inner-width;
     }
+  }
+
+  // Grabbed with Enter: filled, so it reads as held while the arrow keys move it.
+  &.grabbed::after {
+    background-color: map-get($default, base);
   }
 }

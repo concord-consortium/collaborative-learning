@@ -60,7 +60,6 @@ export const CustomSelect: React.FC<IProps> = (props) => {
   const [localSelected, setSelected] = useState(() =>
     items.find(item => item.selected)?.text || items.find(item => !item.isAction)?.text || ""
   );
-  // With allowNoSelection the caller owns the choice, so it is read from the items on every render.
   const selected = allowNoSelection ? (items.find(item => item.selected)?.text ?? "") : localSelected;
 
   // Sync selected state when items change externally
@@ -153,6 +152,8 @@ export const CustomSelect: React.FC<IProps> = (props) => {
           data-test={getDataTest("list")}
           data-testid={getDataTestIdValue("list")}
           {...(dropdown?.listProps ?? {})}
+          // useDropdown names the list from `label`, which a caller may leave out once a value is chosen.
+          {...(ariaLabelledBy ? { "aria-labelledby": ariaLabelledBy } : {})}
         >
           {items.map((item, i) => {
             const itemDisabledClass = item.disabled ? "disabled" : "enabled";
