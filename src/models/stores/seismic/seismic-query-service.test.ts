@@ -5,7 +5,9 @@ import {
 } from "./seismic-query-service";
 import { encodeEnvelopeTile } from "../../../../shared/seismic/envelopes/envelope-codec";
 import { LEVEL_SPACINGS, NO_DATA_SENTINEL } from "../../../../shared/seismic/envelopes/envelope-config";
-import { getTileTimeRange } from "../../../../shared/seismic/envelopes/tile-addressing";
+import {
+  getTileIndicesForViewport, getTileTimeRange
+} from "../../../../shared/seismic/envelopes/tile-addressing";
 import { SeismicViewportParams } from "../../../../shared/seismic/seismic-types";
 
 // Mock fetch globally
@@ -25,16 +27,21 @@ const stationData = { network: "AK", station: "K204", channel: "HNZ" };
 const kChunkSeconds = 7200;
 const kChunkBytes = 8000; // 1000 Float64 samples
 
-/** Serves every raw chunk as 1000 samples that start at the chunk's start. */
-function mockRawChunks() {
+/**
+ * Serves every raw chunk as segments of 1000 samples at 1 Hz, one after another from the chunk's
+ * start, with each sample set to `value`. `stationText` is the reply to station metadata requests.
+ */
+function mockRawChunks({ segmentCount = 1, value = 0, stationText = "" } = {}) {
   (miniseed.parseDataRecords as jest.Mock).mockImplementation(buffer => buffer);
   (miniseed.merge as jest.Mock).mockImplementation(buffer => ({
-    segments: [{
-      startTime: DateTime.fromSeconds(new Float64Array(buffer)[0]), sampleRate: 1, y: new Float64Array(1000)
-    }]
+    segments: Array.from({ length: segmentCount }, (_, i) => ({
+      startTime: DateTime.fromSeconds(new Float64Array(buffer)[0] + i * 1000),
+      sampleRate: 1,
+      y: new Float64Array(1000).fill(value)
+    }))
   }));
   mockFetch.mockImplementation(async (url: string) => {
-    if (url.includes("/station/")) return { ok: true, text: async () => "" };
+    if (url.includes("/station/")) return { ok: true, text: async () => stationText };
     const start = new URL(url).searchParams.get("start");
     const startSec = start ? DateTime.fromISO(start).toSeconds() : 0;
     return { ok: true, status: 200, arrayBuffer: async () => new Float64Array([startSec]).buffer };
@@ -302,6 +309,27 @@ describe("getMetadata", () => {
   });
 });
 
+describe("SeismicQueryService raw samples", () => {
+  beforeEach(() => mockFetch.mockReset());
+
+  it("divides samples by the station's sensitivity", async () => {
+    const fields = ["AK", "K204", "", "HNZ", "", "", "", "", "", "", "", "100", "1", "M/S", "1",
+      "1960-01-01T00:00:00Z", ""];
+    mockRawChunks({ value: 250, stationText: fields.join("|") });
+    const service = new SeismicQueryService();
+    await showChunk(service, "caller", 0);
+    expect(service.query(chunkView(0)).data[1][0]).toBe(2.5);
+  });
+
+  it("counts every segment of a chunk toward the limit", async () => {
+    mockRawChunks({ segmentCount: 2 });
+    const service = new SeismicQueryService({ maxRawCacheBytes: 2 * kChunkBytes });
+    await showChunk(service, "caller", 0); // two segments, so this chunk alone fills the limit
+    await showChunk(service, "caller", 1);
+    expect(chunkKeys(service)).toEqual([1]);
+  });
+});
+
 describe("SeismicQueryService raw cache limit", () => {
   beforeEach(() => {
     mockFetch.mockReset();
@@ -401,7 +429,11 @@ describe("SeismicQueryService loads shared by two callers", () => {
   function holdResponses() {
     mockFetch.mockReset();
     mockRawChunks();
-    const serve = mockFetch.getMockImplementation()!;
+    const serveRaw = mockFetch.getMockImplementation()!;
+    const tile = encodeEnvelopeTile(new Int16Array([100]), new Int16Array([200]));
+    const serve = async (url: string) => url.includes("dataselect") || url.includes("/station/")
+      ? serveRaw(url)
+      : { ok: true, status: 200, arrayBuffer: async () => tile };
     let respond: () => void = () => undefined;
     const aborted: string[] = [];
     const released = new Promise<void>(resolve => { respond = resolve; });
@@ -452,7 +484,9 @@ describe("SeismicQueryService loads shared by two callers", () => {
     await showChunk(service, "scroller", 101);
     respond();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(service.query(chunkView(100)).isLoading).toBe(false);
+    const { data, isLoading } = service.query(chunkView(100));
+    expect(isLoading).toBe(false);
+    expect(data[1]).toHaveLength(600); // the view's 10 minutes at 1 Hz
   });
 
   it("finishes loading an envelope tile for one caller when the other scrolls away", async () => {
@@ -465,5 +499,8 @@ describe("SeismicQueryService loads shared by two callers", () => {
     respond();
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(service.query(zoomedOut).isLoading).toBe(false);
+    const [tileIndex] = getTileIndicesForViewport(100 * kChunkSeconds, 100 * kChunkSeconds + 600, 1);
+    const entry = service.envelopeCache.get(envelopeCacheKey(stationData, 1, tileIndex));
+    expect(entry).toMatchObject({ mins: new Int16Array([100]) });
   });
 });
