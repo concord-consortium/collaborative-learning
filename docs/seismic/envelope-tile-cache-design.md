@@ -50,7 +50,7 @@ Each pixel on the x-axis should map to approximately one envelope point. When th
 
 Users are expected to view at most ~1 year of data at once. The coarsest envelope level should target **less than** the maximum view so it covers a useful zoom range — if L0 is tuned for exactly the maximum, it's only active at that single zoom level and becomes nearly useless.
 
-We store **3 envelope levels** (L0–L2) and fetch raw data directly from EarthScope for views below L2's range. A 4th envelope level (finer than L2) would have tens of millions of points per station-year — too expensive to store. At the L2→raw transition, a raw data fetch is small enough (tens to hundreds of KB) that skipping the 4th level is practical.
+We store **3 envelope levels** (L0–L2) and fetch raw data directly from EarthScope for views below L2's range. A 4th envelope level (finer than L2) would have tens of millions of points per station-year — too expensive to store. At the L2→raw transition, a raw data fetch is small enough (one or two 2-hour chunks, under 2 MB each at 200 Hz) that skipping the 4th level is practical.
 
 The scale factor K ≈ 100 between adjacent levels keeps data loaded at transitions reasonable (~100,000 points = ~400 KB).
 
@@ -160,7 +160,7 @@ L2 dominates at ~97% of total storage. For 1 station-year, total envelope storag
 
 ## Raw data
 
-Zoomed in past L2's range, the Timeline draws raw samples. `SeismicQueryService` loads them in fixed 2-hour chunks (`RAW_CHUNK_DURATION`) rather than for the exact visible time range, so students looking at the same time share CloudFront's copy instead of each sending a new request to EarthScope.
+Zoomed in past L2's range, the Timeline draws raw samples. `SeismicQueryService` loads them in fixed 2-hour chunks (`RAW_CHUNK_DURATION`) rather than for the exact visible time range, so students looking at the same period share CloudFront's copy instead of each sending a new request to EarthScope. A chunk at 200 Hz measured 1.75 MB, so the first view of a new period is slow on a poor connection: about 14 seconds at 1 Mbps. Scrolling within the chunk is then immediate.
 
 A chunk comes from the first of these that has it:
 
@@ -168,7 +168,11 @@ A chunk comes from the first of these that has it:
 2. **A saved day file.** Computing envelopes and running the model save each day's raw data on the device, in the browser's origin private file system (OPFS). Viewing reads those files but never writes them.
 3. **The network**, through the browser's own cache.
 
+A chunk stops loading once no waveform on screen shows it.
+
 Data can reach EarthScope late, so a copy made soon after recording may have gaps that are filled in later. A day file or a copy in the browser's cache is therefore reused only if it was made at least a week after its data ended (`RAW_DATA_SETTLE_SECONDS`). Newer data is downloaded each time it isn't in memory.
+
+CloudFront keeps the proxy's replies for a year, so newer data is asked for on the proxy's `live` path, which it keeps for five minutes. Both paths share CloudFront's cache, so a chunk requested on the `cached` path while its data was still recent would be served to everyone for that year.
 
 ## Missing and partial data
 

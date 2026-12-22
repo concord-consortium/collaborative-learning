@@ -47,6 +47,8 @@ fetchRawSeismicData(
   endTime: string,          // ISO 8601
   options?: {
     baseUrl?: string,       // proxy URL, defaults to CloudFront proxy
+    cache?: RequestCache,   // how the request uses the browser's cache
+    live?: boolean,         // use the proxy path CloudFront keeps for minutes, not a year
     signal?: AbortSignal    // for cancellation by caller
   }
 ): Promise<Response>
@@ -55,13 +57,14 @@ fetchRawSeismicData(
 ### Responsibilities
 
 - Construct the FDSN dataselect URL with query params
-- Make a single `fetch()` call through the CloudFront proxy, passing `signal` to `fetch()` for cancellation support
+- Make a `fetch()` call through the CloudFront proxy, passing `signal` to `fetch()` for cancellation support
+- If a `"force-cache"` request returns an error, ask once more with `"reload"`, since the browser stores error responses too and would otherwise keep returning the same one
 - Validate the HTTP response (throw on non-2xx)
 - Return the `Response` object
 
 ### Not responsible for
 
-Parsing, caching, chunking, retries, concurrency. Those are caller concerns.
+Parsing, caching, chunking, other retries, concurrency. Those are caller concerns.
 
 ### Why return Response instead of ArrayBuffer
 

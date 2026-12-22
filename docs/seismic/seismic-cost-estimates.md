@@ -105,7 +105,7 @@ Assuming moderate classroom usage — 100 active students, each viewing ~5 stati
 EarthScope's data server does not support CORS, so browser access to raw seismic data goes through our CloudFront proxy. Two usage patterns:
 
 1. **Client-side ML processing (one-time per station-year, planned).** Once the Firestore event database is in place, a student processes the raw data for a station-year and uploads ML event results to Firestore so other students don't have to redo the work. Each station-year is ~7.3 GB of raw data.
-2. **Exploration at raw zoom level.** Below L2 (~2.6-minute viewport), the client fetches raw 200 Hz data for the visible time range. Raw is ~1.4 MB/hour, so even active exploration by 100 students stays well within the free tier.
+2. **Exploration at raw zoom level.** Below L2 (~2.6-minute viewport), the client fetches raw 200 Hz data in 2-hour chunks. Raw is ~1.4 MB/hour, so even active exploration by 100 students stays well within the free tier.
 
 | Station-years processed via proxy | Data through proxy | CloudFront cost |
 |---|---|---|
