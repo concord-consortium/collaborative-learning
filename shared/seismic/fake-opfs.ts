@@ -53,6 +53,10 @@ export class FakeDirHandle {
   }
   async removeEntry(name: string, _opts?: { recursive?: boolean }): Promise<void> {
     this.dirs.delete(name); this.files.delete(name);
+    const path = `${this.path}/${name}`;
+    for (const key of [...this.store.keys()]) {
+      if (key === path || key.startsWith(`${path}/`)) this.store.delete(key);
+    }
   }
 
   async *entries(): AsyncIterableIterator<[string, FakeDirHandle | FakeFileHandle]> {

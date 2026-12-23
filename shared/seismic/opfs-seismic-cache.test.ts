@@ -107,3 +107,29 @@ describe("opfs-seismic-cache", () => {
     expect(await cache.dayWrittenAt(STA, day + 2)).toBeNull();
   });
 });
+
+describe("FakeDirHandle", () => {
+  async function writeFile(dir: FakeDirHandle, name: string) {
+    const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+    await writable.write(bytes(7));
+    await writable.close();
+  }
+  const sizeOfNewFile = async (dir: FakeDirHandle, name: string) =>
+    (await (await dir.getFileHandle(name, { create: true })).getFile()).size;
+
+  it("gives a file made after one of the same name was removed no contents", async () => {
+    const root = new FakeDirHandle();
+    await writeFile(root, "day");
+    await root.removeEntry("day");
+    expect(await sizeOfNewFile(root, "day")).toBe(0);
+  });
+
+  it("removes a directory's files along with it", async () => {
+    const root = new FakeDirHandle();
+    await writeFile(await root.getDirectoryHandle("year", { create: true }), "day");
+    await writeFile(root, "year-end"); // shares the directory's name as a prefix, and is kept
+    await root.removeEntry("year", { recursive: true });
+    expect(await sizeOfNewFile(await root.getDirectoryHandle("year", { create: true }), "day")).toBe(0);
+    expect(await sizeOfNewFile(root, "year-end")).toBe(3);
+  });
+});
