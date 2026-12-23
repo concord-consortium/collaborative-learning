@@ -2,11 +2,17 @@ import React from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
-import { IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelEditor } from "./flowchart-nodes";
+import {
+  IFlowchartLabelEditor, kFlowchartShapeStyle, kHoverColor, kSelectionColor, LabelEditor
+} from "./flowchart-nodes";
 
 export interface IFlowchartWireData {
   text: string;
   editor?: IFlowchartLabelEditor;
+  // Whether the pointer is over the wire or its label, in Select mode, while it isn't selected.
+  hovered?: boolean;
+  // The label sits in a portal outside the wire's SVG, so it reports the pointer itself.
+  onLabelHover?: (hovering: boolean) => void;
 }
 
 // Where a loop's control points sit: how far out from its shape, and how far to each side.
@@ -59,7 +65,7 @@ function FlowchartWire({
   const [path, labelX, labelY] = isLoop
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const { text = "", editor } = data ?? {};
+  const { text = "", editor, hovered, onLabelHover } = data ?? {};
   // A loop's label is lined up just past the loop, on the side away from the shape.
   const out = kOutward[sourcePosition];
   const labelAlign = isLoop ? `${(out.x - 1) * 50}%, ${(out.y - 1) * 50}%` : "-50%, -50%";
@@ -73,8 +79,9 @@ function FlowchartWire({
   };
   return (
     <>
-      {selected &&
-        <path d={path} fill="none" stroke={kSelectionColor}
+      {(selected || hovered) &&
+        <path d={path} fill="none" stroke={selected ? kSelectionColor : kHoverColor}
+          data-testid={selected ? undefined : "flowchart-wire-hover"}
           strokeWidth={kSelectionBandWidth} strokeOpacity={kSelectionBandOpacity} strokeLinecap="round"
           pointerEvents="none" />
       }
@@ -84,6 +91,7 @@ function FlowchartWire({
         // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
           <div className="flowchart-wire-label"
+              onMouseEnter={() => onLabelHover?.(true)} onMouseLeave={() => onLabelHover?.(false)}
               style={{
                 transform: `translate(${labelAlign}) translate(${labelX}px, ${labelY}px)`,
                 fontFamily: defaultFontStack,

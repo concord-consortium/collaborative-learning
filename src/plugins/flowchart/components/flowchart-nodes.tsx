@@ -10,6 +10,8 @@ import { getCanvas, getTabbableShape, getTabbableShapes, kLabelEditorClass, kSha
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
 const { stroke: kStroke, fill: kFill, strokeWidth: kStrokeWidth } = kFlowchartShapeStyle;
 export const kSelectionColor = "#777";
+// Sketch's hover color.
+export const kHoverColor = "#bbdd00";
 const kSelectionPadding = 10;
 const kSelectionStrokeWidth = 1.5;
 const kSelectionDashArray = "10 5";
@@ -31,6 +33,8 @@ export interface IFlowchartNodeData extends ISize {
   wiring?: boolean;
   // Whether Tab reaches the shape.
   focusable?: boolean;
+  // Whether the pointer is over the shape, in Select mode, while it isn't selected.
+  hovered?: boolean;
 }
 
 // React Flow centers a handle on its side of the node, which puts it where kFlowchartPoints says.
@@ -230,8 +234,9 @@ interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring, focusable }, selected }:
-    IShapeNodeProps) {
+function ShapeNode({
+  shape, data: { width, height, text, editor, wireStart, wiring, focusable, hovered }, selected
+}: IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
   const nodeRef = useRef<HTMLDivElement>(null);
@@ -256,10 +261,11 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />
         {!editor && <Label shape={shape} width={width} height={height} text={text} />}
-        {selected &&
-          <rect className="flowchart-selection-box" data-testid="flowchart-selection-box"
+        {(selected || hovered) &&
+          <rect className="flowchart-selection-box"
+            data-testid={selected ? "flowchart-selection-box" : "flowchart-hover-box"}
             x={-pad} y={-pad} width={width + 2 * pad} height={height + 2 * pad}
-            fill="none" stroke={kSelectionColor} strokeWidth={kSelectionStrokeWidth}
+            fill="none" stroke={selected ? kSelectionColor : kHoverColor} strokeWidth={kSelectionStrokeWidth}
             strokeDasharray={kSelectionDashArray} pointerEvents="none" />
         }
       </svg>

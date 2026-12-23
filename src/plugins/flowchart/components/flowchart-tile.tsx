@@ -105,6 +105,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     setLabelEdit(next);
   }, []);
 
+  // The shape or wire under the pointer. Only shown in Select mode, on something not selected, and
+  // never while a label is edited.
+  const [hoveredId, setHoveredId] = useState<string>();
+
   const getLabeled = useCallback((id: string) => content.getNode(id) ?? content.getWire(id), [content]);
 
   const startLabelEdit = useCallback((id: string) => {
@@ -157,6 +161,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
 
   const editor = { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit };
 
+  const canHover = !readOnly && !wireTool && !labelEdit;
+  const isHovered = (id: string) => canHover && hoveredId === id && !content.isSelected(id);
+
   const shownWireStart = wireDragStart ?? wireStart;
   const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
     const editing = labelEdit && node === edited;
@@ -172,7 +179,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         editor: editing ? editor : undefined,
         wireStart: shownWireStart?.node === node.id ? shownWireStart.point : undefined,
         wiring: !!wireTool,
-        focusable: !readOnly && !wireTool
+        focusable: !readOnly && !wireTool,
+        hovered: isHovered(node.id)
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
       // otherwise show it too.
@@ -190,7 +198,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     markerStart: wire.arrows === "both" ? kArrowhead : undefined,
     markerEnd: wire.arrows === "end" || wire.arrows === "both" ? kArrowhead : undefined,
     ariaLabel: "Wire",
-    data: { text: wire.text, editor: wire === edited ? editor : undefined },
+    data: {
+      text: wire.text, editor: wire === edited ? editor : undefined, hovered: isHovered(wire.id),
+      onLabelHover: (hovering: boolean) => setHoveredId(hovering ? wire.id : undefined)
+    },
     selected: !readOnly && content.isSelected(wire.id),
     // Only a selected wire's ends can be dragged.
     updatable: !wireTool && content.isSelected(wire.id)
@@ -430,6 +441,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
             onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
             onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => startLabelEdit(node.id)}
             onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
+            onNodeMouseEnter={(e, node) => setHoveredId(node.id)}
+            onNodeMouseLeave={() => setHoveredId(undefined)}
+            onEdgeMouseEnter={(e, wire) => setHoveredId(wire.id)}
+            onEdgeMouseLeave={() => setHoveredId(undefined)}
             onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
             onEdgeUpdateStart={() => setMovingWireEnd(true)}
             onEdgeUpdateEnd={() => setMovingWireEnd(false)}
