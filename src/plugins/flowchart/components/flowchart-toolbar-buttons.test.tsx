@@ -67,13 +67,14 @@ describe("Flowchart toolbar buttons", () => {
     expect(content.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
   });
 
-  it("clears the selection when a shape is added, so dragging the new one moves only it", () => {
+  it("selects only the new shape, so dragging it moves only it", () => {
     const selected = content.addNode("rectangle", { x: 200, y: 100 }).id;
     content.setSelectedIds([selected]);
     const { container } = renderButtons();
     fireEvent.click(button(container, "diamond"));
     expect(content.nodes.size).toBe(2);
-    expect(content.hasSelection).toBe(false);
+    const added = content.nodeList.find(n => n.id !== selected)!;
+    expect(content.selectedIds).toEqual(new Set([added.id]));
   });
 
   it("disables delete until a shape is selected, then deletes the selection", () => {
