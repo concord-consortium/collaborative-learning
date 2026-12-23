@@ -14,7 +14,7 @@ import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { layoutLabel, normalizeLabel } from "../flowchart-label";
-import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
+import { FlowchartArrows, isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import {
@@ -196,6 +196,14 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     updatable: !wireTool && content.isSelected(wire.id)
   }));
 
+  // As in Sketch, adding something selects it and goes back to Select. A wire whose shape has been
+  // removed meanwhile is hidden (see getWire), so it isn't selected.
+  const finishWire = useCallback((from: IWireEnd, to: IWireEnd, arrows: FlowchartArrows) => {
+    const wire = content.addWire(from, to, arrows);
+    if (content.getWire(wire.id)) content.setSelectedIds([wire.id]);
+    content.setWireTool(undefined);
+  }, [content]);
+
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
   // same one for a loop, finishes it.
   const clickPoint = useCallback((end: IWireEnd) => {
@@ -204,10 +212,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       // Also starts over when undo or another user has removed the start's shape.
       setWireStart(end);
     } else {
-      content.addWire(wireStart, end, wireTool);
+      finishWire(wireStart, end, wireTool);
       setWireStart(null);
     }
-  }, [content, wireStart, wireTool]);
+  }, [content, finishWire, wireStart, wireTool]);
 
   // Clicking anywhere but a point cancels a started wire. Clicks rather than presses, since a tap on
   // a touch screen sends both a touch and a mouse press.
@@ -241,9 +249,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const handleConnect = useCallback(({ target, targetHandle }: Connection) => {
     const drag = wireDragRef.current;
     if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
-    content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
+    finishWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
-  }, [content, wireTool]);
+  }, [finishWire, wireTool]);
 
   const handleConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
     const drag = wireDragRef.current;

@@ -794,7 +794,7 @@ describe("FlowchartToolComponent", () => {
       expect(label?.style.transform).toMatch(new RegExp(`^translate\\(${align}\\) `));
     });
 
-    it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
+    it("places a wire with the tool's arrowheads by clicking two points, selects it and puts the tool away", () => {
       const { container, canvas } = renderTile();
       useTool("end");
       expect(canvas()).toHaveClass("wiring");
@@ -805,7 +805,8 @@ describe("FlowchartToolComponent", () => {
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
         .toEqual([[rectId, "right", diamondId, "left", "end"]]);
       expect(point(container, rectId, "right")).not.toHaveClass("wire-start");
-      expect(content.wireTool).toBe("end");
+      expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
+      expect(content.wireTool).toBeUndefined();
     });
 
     it("places a loop when the same point is clicked twice", () => {
@@ -919,6 +920,8 @@ describe("FlowchartToolComponent", () => {
         expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
           .toEqual([[rectId, "right", diamondId, "left", "both"]]);
         expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
+        expect(content.wireTool).toBeUndefined();
       });
 
       it("shows the point a wire is dragged from as the wire's start", () => {
