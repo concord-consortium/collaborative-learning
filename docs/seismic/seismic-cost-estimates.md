@@ -47,7 +47,7 @@ The level configuration in [envelope-config.ts](../../shared/seismic/envelopes/e
 
 ### Why 3 levels and not 4
 
-A 4th envelope level (finer than L2) would have hundreds of millions of points per station-year — hundreds of MB or more of storage. At the L2→raw transition, the viewport is ~2.6 minutes, and fetching raw data for that range from EarthScope is tens to hundreds of KB (fast enough to skip the 4th level).
+A 4th envelope level (finer than L2) would have hundreds of millions of points per station-year — hundreds of MB or more of storage. At the L2→raw transition, the viewport is about 21 minutes in an 800-pixel graph, and the raw data for it is one or two 2-hour chunks of under 2 MB each at 200 Hz (small enough to skip the 4th level).
 
 ### Why L0 targets ~6 months (not 3 months or 1 year)
 
@@ -105,7 +105,7 @@ Assuming moderate classroom usage — 100 active students, each viewing ~5 stati
 EarthScope's data server does not support CORS, so browser access to raw seismic data goes through our CloudFront proxy. Two usage patterns:
 
 1. **Client-side ML processing (one-time per station-year, planned).** Once the Firestore event database is in place, a student processes the raw data for a station-year and uploads ML event results to Firestore so other students don't have to redo the work. Each station-year is ~7.3 GB of raw data.
-2. **Exploration at raw zoom level.** Below L2 (~2.6-minute viewport), the client fetches raw 200 Hz data in 2-hour chunks. Raw is ~1.4 MB/hour, so even active exploration by 100 students stays well within the free tier.
+2. **Exploration at raw zoom level.** Below L2 (a viewport under about 21 minutes in an 800-pixel graph), the client fetches raw 200 Hz data in 2-hour chunks. A chunk measured 1.75 MB (~0.9 MB/hour), so even active exploration by 100 students stays well within the free tier.
 
 | Station-years processed via proxy | Data through proxy | CloudFront cost |
 |---|---|---|
@@ -235,7 +235,7 @@ We considered a daily scheduled job (EventBridge + AWS Batch) that fetches new d
 An earlier version of this design included an L3 level between L2 and raw data (~100M points/station-year, ~250 MB gzipped, fetched as multi-hour tiles from S3). Cost impact at 1,000 station-years was ~$6/month storage + ~$5 one-time PUTs with ~9-hour tiles.
 
 **Why we didn't go this route:**
-- At the L2→raw transition, fetching raw data directly from EarthScope (via the CORS proxy that we already need for client-side ML) is fast enough for interactive use — tens to hundreds of KB for a ~2.6-minute view.
+- At the L2→raw transition, fetching raw data directly from EarthScope (via the CORS proxy that we already need for client-side ML) is fast enough for interactive use — one or two 2-hour chunks of under 2 MB each at 200 Hz.
 - L3 would have multiplied the tile cache's storage by ~50× for a modest UX improvement.
 - Keeps the cache architecture simpler: three levels, one consistent format.
 

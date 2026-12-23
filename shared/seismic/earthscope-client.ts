@@ -37,7 +37,7 @@ export interface EarthscopeOptions {
   cache?: RequestCache;
   /**
    * Ask the proxy's path that CloudFront keeps for only a few minutes, for data that may still
-   * change. CloudFront keeps the default path's replies for a year.
+   * change. CloudFront keeps the `cached` path's replies for a year.
    */
   live?: boolean;
   proxy?: boolean;

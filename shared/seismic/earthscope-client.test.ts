@@ -106,7 +106,7 @@ describe("fetchRawSeismicData", () => {
     expect(calledUrl).toContain("loc=01");
   });
 
-  it("asks the proxy's long-cached path by default", async () => {
+  it("asks the proxy's cached path by default", async () => {
     fetchMock.mockResponseOnce("data");
     await fetchRawSeismicData(stationTimeRange);
     expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/cached/dataselect/");

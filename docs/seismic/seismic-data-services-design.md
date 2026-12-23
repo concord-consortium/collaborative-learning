@@ -15,7 +15,7 @@ This document specifies the shared model and global services for working with se
 
 Three parts, each with a single responsibility:
 
-1. **Raw Data Fetcher** — makes a single HTTP request to EarthScope's dataselect endpoint, returns a `Response`. No caching, no parsing. Lives in `shared/seismic/earthscope-client.ts` alongside the existing metadata fetcher.
+1. **Raw Data Fetcher** — makes a single HTTP request to EarthScope's dataselect endpoint, returns a `Response`. Keeps no cache of its own (the caller chooses how the request uses the browser's), and does no parsing. Lives in `shared/seismic/earthscope-client.ts` alongside the existing metadata fetcher.
 
 2. **Envelope Tile Fetcher** — fetches a single envelope tile from S3, decodes gzipped Int16 buffers. No caching, no dequantization. Lives in `shared/seismic/envelopes/envelope-fetcher.ts`.
 
