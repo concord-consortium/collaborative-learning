@@ -12,7 +12,7 @@ const BLOCKETTE_100_LENGTH = 12;
 export interface MiniseedRecordOptions {
   /** Bytes in the record, a power of 2. Defaults to 512. */
   recordLength?: number;
-  /** How the header gives the rate, if not as `sampleRate` × 1. A negative value divides by it. */
+  /** How the header gives the rate, if not as `sampleRate` × 1. A negative value divides by its absolute value. */
   rate?: { factor: number, multiplier: number };
   /** Put a blockette 1001 ahead of the length blockette. */
   leadingBlockette?: boolean;

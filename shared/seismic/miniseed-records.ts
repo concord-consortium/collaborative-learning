@@ -6,6 +6,15 @@ const LENGTH_BLOCKETTE_TYPE = 1000;
 /** The blockette that gives a record's rate more exactly than the header's factor and multiplier. */
 const RATE_BLOCKETTE_TYPE = 100;
 
+/** Byte offsets of the fields read from a miniSEED 2 record's fixed header. */
+const HEADER = {
+  year: 20, dayOfYear: 22, hour: 24, minute: 25, second: 26, tenThousandths: 28,
+  sampleCount: 30, rateFactor: 32, rateMultiplier: 34, firstBlockette: 46
+} as const;
+
+/** Byte offsets within a blockette. Its type and the next blockette's offset are common to all types. */
+const BLOCKETTE = { type: 0, next: 2, rate: 4, lengthExponent: 6 } as const;
+
 interface RecordInfo extends TimeRange {
   /** Bytes in the whole record. */
   length: number;
@@ -13,20 +22,20 @@ interface RecordInfo extends TimeRange {
 
 /** Read one record's time range and length from its miniSEED 2 header. Throws if it isn't valid. */
 function readRecordInfo(view: DataView, offset: number): RecordInfo {
-  const year = view.getUint16(offset + 20);
+  const year = view.getUint16(offset + HEADER.year);
   // A year out of range means this isn't a record, or not a big-endian one.
   if (year < 1900 || year > 2100) throw new Error(`Unreadable miniSEED record at byte ${offset}`);
   const start = Date.UTC(year, 0, 1) / 1000
-    + (view.getUint16(offset + 22) - 1) * SECONDS_PER_DAY
-    + view.getUint8(offset + 24) * 3600
-    + view.getUint8(offset + 25) * 60
-    + view.getUint8(offset + 26)
-    + view.getUint16(offset + 28) / 10000;
+    + (view.getUint16(offset + HEADER.dayOfYear) - 1) * SECONDS_PER_DAY
+    + view.getUint8(offset + HEADER.hour) * 3600
+    + view.getUint8(offset + HEADER.minute) * 60
+    + view.getUint8(offset + HEADER.second)
+    + view.getUint16(offset + HEADER.tenThousandths) / 10000;
 
-  const sampleCount = view.getUint16(offset + 30);
-  // The rate is the product of a factor and a multiplier. A negative one means to divide by it.
-  const factor = view.getInt16(offset + 32);
-  const multiplier = view.getInt16(offset + 34);
+  const sampleCount = view.getUint16(offset + HEADER.sampleCount);
+  // The rate is the product of a factor and a multiplier. A negative one means to divide by its absolute value.
+  const factor = view.getInt16(offset + HEADER.rateFactor);
+  const multiplier = view.getInt16(offset + HEADER.rateMultiplier);
   const headerRate = (factor > 0 ? factor : -1 / factor) * (multiplier > 0 ? multiplier : -1 / multiplier);
   const { length, blocketteRate } = readBlockettes(view, offset);
   // seisplotjs, which parses the data, uses a blockette 100's rate over the header's. Using the
@@ -45,13 +54,14 @@ function readBlockettes(view: DataView, offset: number) {
   // Blockettes are a chain, where each gives the offset of the next and 0 ends it. Offsets only
   // increase in a valid record, so requiring that keeps a corrupt one from looping forever.
   let previous = 0;
-  let blockette = view.getUint16(offset + 46);
+  let blockette = view.getUint16(offset + HEADER.firstBlockette);
   while (blockette > previous) {
-    const type = view.getUint16(offset + blockette);
-    if (type === LENGTH_BLOCKETTE_TYPE) length = 2 ** view.getUint8(offset + blockette + 6);
-    if (type === RATE_BLOCKETTE_TYPE) blocketteRate = view.getFloat32(offset + blockette + 4);
+    const start = offset + blockette;
+    const type = view.getUint16(start + BLOCKETTE.type);
+    if (type === LENGTH_BLOCKETTE_TYPE) length = 2 ** view.getUint8(start + BLOCKETTE.lengthExponent);
+    if (type === RATE_BLOCKETTE_TYPE) blocketteRate = view.getFloat32(start + BLOCKETTE.rate);
     previous = blockette;
-    blockette = view.getUint16(offset + blockette + 2);
+    blockette = view.getUint16(start + BLOCKETTE.next);
   }
   if (length === undefined) throw new Error(`miniSEED record at byte ${offset} has no length`);
   return { length, blocketteRate };
