@@ -76,6 +76,16 @@ Both Demo and Live Servo use the application mode: proportion input 0..1, degree
 Stored tile `content.outputConfig` mirrors are preserved where valid, separately from current
 application configuration. No synthetic tile is created for availability.
 
+The Learn-based tutor also receives `clue_reference.measurements` (`shared/fl-packet/learn-context.ts`):
+for each servo, the angle stored on the last run and the value its field shows. The tutor's description of
+the Dataflow devices comes with the CLUE release on ForeverLearning's side, so the functions send no
+device reference of their own (see "Deploying" below). That description is ForeverLearning's copy of
+how CLUE's Dataflow devices behave, taken from
+`src/plugins/dataflow/nodes/{demo-output-node,live-output-node,logic-node,timer-node}.ts`,
+`src/plugins/dataflow/model/utilities/node.ts` and `src/plugins/dataflow/nodes/utilities/servo.ts`. A change
+to how those devices behave (a new output type, a different clamp or display) needs a new Learn release
+from ForeverLearning, so tell them when one ships.
+
 Shared validation limits capability data to 4096 UTF-8 bytes, 20 unique names per list and 80
 characters per name. Firestore rules enforce the FL-only shape and list lengths; the browser
 and backend validate element content. Full context remains within 24576 bytes. Oversized workspace
@@ -387,6 +397,9 @@ hosted FL reconciliation or teaching behavior.
   the `clue-learn-` family and on the `clue.native.v1` contract (see "The release" above). Pinned conversations and saved requests replay under their own release, and are refused
   if Learn answers them with another, so a release ForeverLearning retires must have no open sessions
   left on it.
+- The functions send no Dataflow device reference (see `clue_reference.measurements` above).
+  ForeverLearning supplies the device description with `clue-learn-audit-r2k-20261221` and with the
+  older CLUE releases alike, so deploying Functions needs no release check for it.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
   blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
   it and no saved request in `chatTutorPendingRequests` names it. A conversation's first question

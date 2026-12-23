@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { Handle, NodeProps, NodeTypes, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
-import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints } from "../flowchart-types";
+import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints, kFlowchartShapeInfo } from "../flowchart-types";
 import { kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel } from "../flowchart-label";
+import { getCanvas, getTabbableShape, getTabbableShapes, kLabelEditorClass, kShapeClass } from "./flowchart-dom";
 
 // How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
@@ -28,6 +29,8 @@ export interface IFlowchartNodeData extends ISize {
   wireStart?: FlowchartPoint;
   // Whether a wire tool is in use, which lets a wire be dragged from a point.
   wiring?: boolean;
+  // Whether Tab reaches the shape.
+  focusable?: boolean;
 }
 
 // React Flow centers a handle on its side of the node, which puts it where kFlowchartPoints says.
@@ -123,13 +126,14 @@ function isComposing(e: KeyboardEvent) {
 }
 
 /**
- * Ends an edit from its text box, then gives focus back to the canvas so Enter and Delete work on
- * the selection again. end() runs first, so the blur that follows finds no edit to save.
+ * Ends an edit from its text box, then gives focus back to the shape if Tab can reach it, else the
+ * canvas, so the keys work on the selection again. end() runs first, so the blur that follows finds
+ * no edit to save.
  */
 function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
-  const canvas = textArea?.closest<HTMLElement>(".flowchart-canvas");
+  const returnTo = getTabbableShape(textArea) ?? getCanvas(textArea);
   end();
-  canvas?.focus();
+  returnTo?.focus();
 }
 
 /** A text box for editing a shape's or a wire's label. */
@@ -178,7 +182,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILab
   };
   return (
     // nodrag: React Flow would otherwise start dragging the shape on a press in the text box.
-    <textarea ref={textAreaRef} className="flowchart-label-editor nodrag"
+    <textarea ref={textAreaRef} className={classNames(kLabelEditorClass, "nodrag")}
       data-testid="flowchart-label-editor" aria-label={ariaLabel}
       value={text} onChange={handleChange}
       onKeyDown={handleKeyDown} onBlur={editor.onSave}
@@ -207,16 +211,47 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
   return <LabelEditor text={text} editor={editor} ariaLabel="Shape label" layout={layout} />;
 }
 
+function shapeAriaLabel(shape: FlowchartShape, text: string) {
+  const words = text.replace(/\s+/g, " ").trim();
+  const { name } = kFlowchartShapeInfo[shape];
+  return words ? `${name}: ${words}` : `${name} (empty)`;
+}
+
+/** Gives focus to the shape after this one, or else the one before it, or else the canvas. */
+function focusNeighbor(node: HTMLElement) {
+  const canvas = getCanvas(node);
+  const shapes = getTabbableShapes(canvas);
+  const index = shapes.indexOf(node);
+  const neighbor = index < 0 ? undefined : shapes[index + 1] ?? shapes[index - 1];
+  (neighbor ?? canvas)?.focus();
+}
+
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
   shape: FlowchartShape;
 }
 
-function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring }, selected }: IShapeNodeProps) {
+function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiring, focusable }, selected }:
+    IShapeNodeProps) {
   const Outline = kOutlines[shape];
   const pad = kSelectionPadding;
+  const nodeRef = useRef<HTMLDivElement>(null);
+  // A shape removed while it has focus, by Delete, undo or another user, passes focus on so the
+  // keyboard stays in the tile. A layout effect's cleanup runs while the shape is still in the page.
+  useLayoutEffect(() => {
+    const node = nodeRef.current;
+    return () => {
+      if (node?.contains(document.activeElement)) focusNeighbor(node);
+    };
+  }, []);
+  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected. While its
+  // label is edited it's a group instead, since a screen reader may skip a text box inside a button.
+  const a11yProps = focusable ? {
+    tabIndex: 0, "aria-label": shapeAriaLabel(shape, text),
+    ...(editor ? { role: "group" } : { role: "button", "aria-pressed": selected })
+  } : {};
   return (
-    <div className={classNames("flowchart-node", shape, { selected })}
-        data-testid={`flowchart-node-${shape}`} style={{ width, height }}>
+    <div className={classNames(kShapeClass, shape, { selected })}
+        data-testid={`flowchart-node-${shape}`} style={{ width, height }} ref={nodeRef} {...a11yProps}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">
         <Outline width={width} height={height} />
