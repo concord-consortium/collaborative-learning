@@ -42,12 +42,16 @@ deployed or run, and why, in a callout like this:
   client keeps working with it.
 - **with**: deploy just before or just after the client release, but not long before it.
 - **after**: needs the new client released first.
+- **none**: migrations only. The change doesn't need the script run, for example because it
+  changes only what the script reports. Functions, rules and indexes always go out with their next
+  deploy, so they don't take it.
 
 For a migration script, the timing says when to run it. A script that repairs data the released
 client keeps producing is `after`: run before the release, it would miss whatever the released
 client writes until then. A PR has one `migrations` entry for all of its migration scripts; if they
-need different timings, give the latest and say in the reason when to run each. "Migration scripts"
-in [scripts/README.md](../scripts/README.md) says which scripts go in `scripts/migrations/`.
+need different timings, give the latest and say in the reason when to run each.
+[scripts/migrations/README.md](../scripts/migrations/README.md) says which scripts go in
+`scripts/migrations/`, and how to run them and record their runs.
 
 `before` is the usual timing, so make a change `before` wherever it can be. `before` doesn't mean
 the part has to go out right away; it means it is safe to deploy early. Preparing a release usually

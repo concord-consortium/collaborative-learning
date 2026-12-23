@@ -35,6 +35,9 @@ import {parseProtectionClasses, splitListParam} from "../../shared/fl-packet/env
 import {createOpenAIClient} from "./chat/openai";
 import {createOpenAIProvider} from "./chat/openai-provider";
 import {createFlProvider} from "./chat/fl-provider";
+import {learnReleaseParams, retainedLearnTargets} from "./chat/fl-learn-config";
+import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
+import {learnNewSessionsEnabled} from "./chat/tutor-settings";
 import {createRoutingProvider} from "./chat/routing-provider";
 import {DrainContext, acquireLock, processAndDrain, pickOwnerFields} from "./chat/drain";
 
@@ -49,8 +52,15 @@ const openaiModel = defineString("OPENAI_MODEL");
 // curriculum repo is public and what a unit protects must not be readable there; the refs
 // themselves are opaque, and the values behind them are resolved on FL's side and never travel.
 const flKey = defineSecret("FL_CONCORDCLUE_API_KEY");
+const flLearnKey = defineSecret("FL_LEARN_API_KEY");
+const flLearnRetained = defineSecret("FL_LEARN_RETAINED_CREDENTIALS");
 const flBaseUrl = defineString("FL_BASE_URL", {default: ""});
 const flSolutionId = defineString("FL_SOLUTION_ID", {default: ""});
+const flLearnBaseUrl = defineString("FL_LEARN_BASE_URL", {default: ""});
+// Blank leaves every new conversation on the legacy tutor, whatever the runtime switch says.
+const flLearnAssignmentId = defineString("FL_LEARN_ASSIGNMENT_ID", {default: ""});
+const flLearnMode = defineString("FL_LEARN_MODE", {default: ""});
+const flLearnCompositionHash = defineString("FL_LEARN_COMPOSITION_HASH", {default: ""});
 // The commit of docs/ai-context/clue-object-catalog.md that our projection conforms to. It is a
 // claim about a document ForeverLearning holds a copy of and validates against, so it is only
 // true while both sides name the same version.
@@ -68,9 +78,10 @@ const MESSAGES = "{root}/{rootId}/chatTutor/{conversationId}/messages/{messageId
 // functions-v2 triggers run), or a 1st-gen Firestore trigger won't deploy/fire.
 export const chatTutorOnWrite = functionsV1
   .region("us-central1")
-  .runWith({secrets: [openaiKey, flKey]})
+  .runWith({timeoutSeconds: 180, secrets: [openaiKey, flKey, flLearnKey, flLearnRetained]})
   .firestore.document(MESSAGES)
   .onWrite(async (change, context) => {
+    const invocationDeadlineAt = Date.now() + kLearnNetworkBudgetMs;
     const doc = change.after.data();
     if (!doc) return null; // delete → ignore
     // self-trigger guard: user messages start/continue a turn and a recovery control starts a
@@ -95,6 +106,7 @@ export const chatTutorOnWrite = functionsV1
       parentRef,
       messagesCol,
       ...(doc.kind === "recovery" ? {recoveryRef: change.after.ref} : {}),
+      handOffLaterTurns: true,
       provider: createRoutingProvider({
         defaultProvider: kDefaultTutorProvider,
         providers: {
@@ -108,7 +120,14 @@ export const chatTutorOnWrite = functionsV1
               baseUrl: flBaseUrl.value(),
               apiKey: flKey.value(),
               solutionId: flSolutionId.value(),
+              deadlineAt: invocationDeadlineAt,
+              learnRetainedTargets: retainedLearnTargets(flLearnRetained.value()),
+              ...(flLearnAssignmentId.value() ? {learnApiKey: flLearnKey.value(),
+                learn: {baseUrl: flLearnBaseUrl.value(), assignmentId: flLearnAssignmentId.value(),
+                  ...learnReleaseParams(flLearnMode.value(), flLearnCompositionHash.value())}} :
+                {}),
             },
+            learnNewSessions: () => learnNewSessionsEnabled(db),
             catalogCommit: flCatalogCommit.value(),
             protection: {
               classes: parseProtectionClasses(flProtectionClasses.value()),

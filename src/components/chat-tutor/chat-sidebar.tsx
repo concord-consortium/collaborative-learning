@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { observer } from "mobx-react";
+import { currentTutorHighlight, dataflowNodeLookup } from "./highlight-target";
 import { useStores } from "../../hooks/use-stores";
 import { ProblemModelType } from "../../models/curriculum/problem";
 import type { IHighlightContentModel } from "../../models/highlights/highlight-content-model";
@@ -7,7 +8,7 @@ import { uniqueId } from "../../utilities/js-utils";
 import { urlParams } from "../../utilities/url-params";
 import { Chat, highlightKey } from "./chat";
 import { useChat } from "./use-chat";
-import { ChatTransport } from "./transport";
+import { ChatTransport, TutorHighlight } from "./transport";
 import { conversationDocId } from "./conversation-key";
 import { DebugTransport } from "./debug-transport";
 import { FirestoreTransport } from "./firestore-transport";
@@ -145,8 +146,25 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
   const activeHighlightKey = content?.pinnedHighlightSource === highlightSource
     ? pinnedKey : undefined;
 
-  const findHighlight = (turnId: string, index: number) =>
-    chat.turns.find(t => t.id === turnId)?.highlights?.[index];
+  const hasNode = content ? dataflowNodeLookup(content) : undefined;
+  // The transport's id, not the owned id built above: it may have resolved to a pre-ownership conversation.
+  const highlightDocumentId = transport.documentId ? hashString(transport.documentId) : undefined;
+  // Every highlight is checked while rendering, so this observer re-renders when a target's node is
+  // removed; Chat is not an observer and only asks this set.
+  const availableHighlights = new Set(chat.turns.flatMap(turn => (turn.highlights ?? [])
+    .filter(highlight => currentTutorHighlight(highlight, highlightDocumentId, hasNode))));
+  const isHighlightAvailable = (highlight: TutorHighlight) => availableHighlights.has(highlight);
+  const findHighlight = (turnId: string, index: number) => {
+    const highlight = chat.turns.find(t => t.id === turnId)?.highlights?.[index];
+    return highlight && isHighlightAvailable(highlight) ? highlight : undefined;
+  };
+  const pinnedPresent = !pinnedKey || chat.turns.some(turn => turn.highlights?.some((h, i) =>
+    highlightKey(turn.id, i) === pinnedKey && isHighlightAvailable(h)));
+  useEffect(() => {
+    if (pinnedPresent) return;
+    content?.clearPinnedHighlightRefIfOwn(highlightSource);
+    setPinnedKey(undefined);
+  }, [pinnedPresent, content, highlightSource]);
 
   const handleHighlightHover = (turnId: string, index: number, hovering: boolean) => {
     if (!content) return;
@@ -205,7 +223,8 @@ export const ChatTutorSidebar: React.FC<IProps> = observer((props) => {
               onHighlightHover={handleHighlightHover}
               onHighlightToggle={handleHighlightToggle}
               activeHighlightKey={activeHighlightKey}
-              enableHighlights={!!appConfig.chatTutorHighlights} />
+              enableHighlights={!!appConfig.chatTutorHighlights}
+              isHighlightAvailable={isHighlightAvailable} />
       </div>
     </div>
   );

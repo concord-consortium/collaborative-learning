@@ -6,6 +6,7 @@
 import {DocumentData} from "firebase-admin/firestore";
 
 import {TutorHighlight} from "../../../shared/chat-tutor-highlight";
+import {SafetyLevel} from "../../../shared/chat-tutor-safety";
 
 export interface TurnResult {
   // The reply to write as an assistant doc. A null text still writes a doc, or the client's
@@ -19,6 +20,8 @@ export interface TurnResult {
   // the client reads the same as an empty one. The shape is shared/ rather than a backend's own
   // type because it is a wire contract the client reads back off the message.
   highlights?: TutorHighlight[];
+  // The turn's final safety level, from a backend that reports one (see shared/chat-tutor-safety.ts).
+  safetyLevel?: SafetyLevel;
   // Parent-doc fields this turn earned (conversation/session ids, install flags, seq). The
   // drain commits them in the same batch as the cursor, so they land atomically or not at all.
   parentUpdate: Record<string, unknown>;

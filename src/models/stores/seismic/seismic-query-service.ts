@@ -60,6 +60,32 @@ function rawEntryBytes(entry: RawCacheEntry | undefined) {
   return entry.reduce((total, segment) => total + segment.samples.byteLength, 0);
 }
 
+// Finds the average, largest absolute value, and range of the numbers in the given arrays,
+// or default values given the amplitude range if there are none.
+export function getDataInfo(defaultRange: number, ...arrays: NullableNumberArray[]) {
+  let min = Infinity;
+  let max = -Infinity;
+  let amplitudeRange = 0;
+  let total = 0;
+  let count = 0;
+  for (const array of arrays) {
+    for (const value of array) {
+      if (typeof value !== "number") continue;
+      const abs = Math.abs(value);
+      if (value < min) min = value;
+      if (value > max) max = value;
+      if (abs > amplitudeRange) amplitudeRange = abs;
+      total += value;
+      count++;
+    }
+  }
+
+  amplitudeRange = amplitudeRange || defaultRange;
+  if (min <= max) return { average: total / count, amplitudeRange, dataRange: { min, max } };
+
+  return { average: 0, amplitudeRange: defaultRange, dataRange: { min: -defaultRange, max: defaultRange } };
+}
+
 export class SeismicQueryService {
   /** Envelope tile cache keyed by "{network}_{station}/{location}/{channel}/L{level}/{tileIndex}" */
   envelopeCache: Map<string, EnvelopeCacheEntry> = observable.map();
@@ -384,17 +410,8 @@ export class SeismicQueryService {
       }
     }
 
-    // Compute actual data range for y-axis auto-scaling
-    let dataMax = 0;
-    for (let i = 0; i < mins.length; i++) {
-      const min = mins[i];
-      if (min !== null) dataMax = Math.max(dataMax, Math.abs(min));
-      const max = maxs[i];
-      if (max !== null) dataMax = Math.max(dataMax, Math.abs(max));
-    }
-    const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
-
-    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, isLoading };
+    const info = getDataInfo(amplitudeRange, mins, maxs);
+    return { level, data: [timestamps, mins, maxs], ...info, isLoading };
   }
 
   // --- Private helpers (raw) ---
@@ -428,9 +445,9 @@ export class SeismicQueryService {
           // Envelope fallback — push as interleaved min/max approximation (use midpoint)
           for (let i = 0; i < fallback.timestamps.length; i++) {
             timestamps.push(fallback.timestamps[i]);
-            const min = fallback.mins[i];
-            const max = fallback.maxs[i];
-            values.push(min !== null && max !== null ? (min + max) / 2 : null);
+            const fallbackMin = fallback.mins[i];
+            const fallbackMax = fallback.maxs[i];
+            values.push(fallbackMin !== null && fallbackMax !== null ? (fallbackMin + fallbackMax) / 2 : null);
           }
         }
         continue;
@@ -449,14 +466,8 @@ export class SeismicQueryService {
       }
     }
 
-    // Compute actual data range for y-axis auto-scaling
-    let dataMax = 0;
-    for (let i = 0; i < values.length; i++) {
-      if (values[i] !== null) dataMax = Math.max(dataMax, Math.abs(values[i]!));
-    }
-    const autoRange = dataMax > 0 ? dataMax : amplitudeRange;
-
-    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, isLoading };
+    const info = getDataInfo(amplitudeRange, values);
+    return { level: "raw", data: [timestamps, values], ...info, isLoading };
   }
 
   private async getAllMetadata(stationId: StationId): Promise<ChannelMetadata[]> {

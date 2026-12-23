@@ -5,13 +5,31 @@
 For most scripts here you'll need Firebase credentials. You can get this by going to
 <https://console.firebase.google.com/u/0/project/collaborative-learning-ec215/settings/serviceaccounts/adminsdk>
 
-From that page if you click "Generate a new private key", it will download a json file. You should rename this file `serviceAccountKey.json` and move it to the the scripts folder.
+From that page if you click "Generate a new private key", it will download a json file. Move it to the scripts folder as `serviceAccountKey.production.json`, and copy it to `serviceAccountKey.json`, the file scripts read.
 
 That key is for production. Get a key for staging the same way from
-<https://console.firebase.google.com/u/0/project/collaborative-learning-staging/settings/serviceaccounts/adminsdk>
-and save it as `serviceAccountKey.staging.json` in the scripts folder. Scripts read
-`serviceAccountKey.json`, so to run one against staging, move the production key aside, copy the
-staging key to `serviceAccountKey.json`, and put the production key back when you are done.
+<https://console.firebase.google.com/u/0/project/collaborative-learning-staging/settings/serviceaccounts/adminsdk>.
+Keep each project's key in its own named file in the scripts folder,
+`serviceAccountKey.production.json` and `serviceAccountKey.staging.json` (`.gitignore` matches
+them), so that copying one over `serviceAccountKey.json` never destroys the only copy of a key.
+
+Scripts read `serviceAccountKey.json`, with no way to name another file. To run one against the
+other project, copy that project's named file over `serviceAccountKey.json`, check its
+`project_id` in the same command, right before the run, and put the usual key back in a `trap`,
+so it happens even if the run fails. From the repository root, for a staging run when production
+is the usual key:
+
+```bash
+(
+  trap 'cp scripts/serviceAccountKey.production.json scripts/serviceAccountKey.json' EXIT
+  cp scripts/serviceAccountKey.staging.json scripts/serviceAccountKey.json
+  [ "$(jq -r .project_id scripts/serviceAccountKey.json)" = collaborative-learning-staging ] &&
+    npx --prefix scripts tsx scripts/<script filename> <options>
+)
+```
+
+While another project's key is in place, run nothing else from that checkout: every script would
+use that key.
 
 Install the scripts' dependencies first with `npm ci` in this directory (or
 `npm --prefix scripts ci` from the repository root). Most scripts can be run from this directory
@@ -51,21 +69,9 @@ the Deploy timing callouts of every PR in a release. See "Deploy timing" in
 
 ## Migration scripts
 
-New scripts that change data in Firestore or the Realtime Database go in `migrations/`. They are
-run by hand around a release, so a PR that adds or changes one needs a Deploy timing entry saying
-whether to run it before, with or after the client release, and the `Deploy Timing` check enforces
-that. See "Deploy timing" in [docs/deploy.md](../docs/deploy.md). Give a migration script a dry run
-by default, and a flag that makes it write. Run it against staging before production, a dry run
-and then the run that writes, with the staging key from "Local Setup" above. Scripts that only read or report stay in this folder, and
-so do older scripts that change data, such as `backfill-group-document-axes.ts` and those in
-`metadata-repair/`.
-
-### Repairing history entries stored out of order
-
-`migrations/fix-out-of-order-history.ts` moves history entries stored ahead of the entry that
-creates their tile, which make history playback fail at the start of a document. Its header has
-the commands and options, and the cases it skips. For a full repair, run it with `--any-tile-type`,
-trying it first on a subset with `--limit` or `--doc`.
+New scripts that change data in Firestore or the Realtime Database go in `migrations/`.
+[migrations/README.md](migrations/README.md) says how to write, run and record one, and
+[migrations/runs.md](migrations/runs.md) lists the runs that wrote data.
 
 ## Running scripts that connect with the portal
 

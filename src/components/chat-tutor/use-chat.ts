@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatStatus, ChatTransport, ChatTurn } from "./transport";
-import { ChatDelivery, RecoveryAction } from "../../../shared/chat-delivery";
+import { ChatDelivery, kLearnNetworkBudgetMs, RecoveryAction } from "../../../shared/chat-delivery";
 import { Logger } from "../../lib/logger";
 import { LogEventName } from "../../lib/logger-types";
 
 // A deadline rather than a smarter reading of status: no client state distinguishes a dead turn
-// from a slow one, since the drain commits its reply and its cursor together. Erring short is the
-// cheaper mistake, because a late reply still renders and clears the message. Retune against
-// AI_CHAT_TIMEOUT over AI_CHAT_MESSAGE_SENT.
-export const kReplyDeadlineMs = 30_000;
+// from a slow one, since the drain commits its reply and its cursor together. Within the server's
+// network budget a turn ends in a reply or a recorded delivery failure, so the deadline only has to
+// catch an invocation that died without either. A late reply still renders and clears the message.
+export const kReplyDeadlineMs = kLearnNetworkBudgetMs + 15_000;
 const kUnavailableMessage = "Ada is currently unavailable. Please try again.";
 
 // Distinct from the status:"error" message below: the backend reporting an error and the backend

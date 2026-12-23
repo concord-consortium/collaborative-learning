@@ -1,23 +1,59 @@
-import {DocumentReference, FieldValue, QueryDocumentSnapshot} from "firebase-admin/firestore";
+import {DocumentData, DocumentReference, FieldValue, QueryDocumentSnapshot, Timestamp} from "firebase-admin/firestore";
 import {ChatDelivery, deliveryMessage, kNewSessionMessage, readChatDelivery, recoveryAction}
   from "../../../shared/chat-delivery";
 import {FlDeliveryError} from "./fl-delivery-error";
-import {createTurnPersistence, readReservedSnapshot} from "./turn-persistence";
+import {createTurnPersistence, readReservedSnapshot, ReservationReceipt} from "./turn-persistence";
 import {FlChatArgs} from "./fl-client";
 
 // Errors reserve() itself raises are FlDeliveryErrors and keep their own state (blocked).
 const kNotDispatched = "FL_NOT_DISPATCHED";
 
-export async function recordPendingDelivery(parentRef: DocumentReference, source: QueryDocumentSnapshot,
-  snapshot: object): Promise<void> {
-  const request = (snapshot as {request?: FlChatArgs}).request;
-  if (!request) return;
-  const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
-    state: "unknown", code: "FL_REQUEST_PENDING", requestId: request.context.envelope.trace.request_id};
-  const batch = parentRef.firestore.batch();
-  batch.set(parentRef, {delivery, status: "generating"}, {merge: true});
-  batch.update(createTurnPersistence(source.ref, source.data()).ref, {failure: delivery});
-  await batch.commit();
+// A new session keeps nothing of the old one: no id, trace, turn count or pinned target.
+const droppedSession = () => ({flSessionId: FieldValue.delete(), flTraceId: FieldValue.delete(),
+  flTurn: FieldValue.delete(), flProtocol: FieldValue.delete(), flLearnTarget: FieldValue.delete()});
+const newSessionNotice = (owner: DocumentData, createdAt: FieldValue | Timestamp | number) => ({
+  kind: "delivery", text: kNewSessionMessage, uid: owner.uid, context_id: owner.context_id,
+  problemPath: owner.problemPath, createdAt, resolved: true,
+});
+
+// Learn confirmed the session closed: drop it and the request it refused, so the drain sends the same
+// message as the first of a new session. False when another invocation already replaced or finished
+// that request.
+export async function reopenClosedSession(parentRef: DocumentReference, source: QueryDocumentSnapshot,
+  refusedTurnKey: string): Promise<boolean> {
+  const message = source.data();
+  const pending = createTurnPersistence(source.ref, message);
+  return parentRef.firestore.runTransaction(async (tx) => {
+    const reserved = await tx.get(pending.ref);
+    if (!reserved.exists || readReservedSnapshot<{request: FlChatArgs}>(reserved.data()!, source.ref.path, message)
+      .request.learn?.turn.key !== refusedTurnKey) return false;
+    tx.delete(pending.ref);
+    // An interruption before the next reservation leaves a message that Retry can send.
+    const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
+      state: "retryable", code: kNotDispatched};
+    tx.set(parentRef, {...droppedSession(), delivery}, {merge: true});
+    // Placed just before the student's message: that is where the new conversation starts. The rules
+    // also accept a numeric createdAt, and Firestore orders numbers before timestamps, so the notice
+    // keeps the message's type.
+    const createdAt: Timestamp | number = message.createdAt;
+    tx.set(parentRef.collection("messages").doc(`delivery-session-${source.id}`), newSessionNotice(message,
+      typeof createdAt === "number" ? createdAt - 1 : Timestamp.fromMillis(createdAt.toMillis() - 1)));
+    return true;
+  });
+}
+
+// Marks a ForeverLearning request as pending on the parent and, through the returned receipt, on its
+// reservation, in the transaction that saves the request.
+export function pendingDeliveryReceipt(parentRef: DocumentReference, source: QueryDocumentSnapshot):
+    ReservationReceipt {
+  return (tx, snapshot) => {
+    const request = (snapshot as {request?: FlChatArgs}).request;
+    if (!request) return undefined;
+    const delivery: ChatDelivery = {id: crypto.randomUUID(), messageId: source.id,
+      state: "unknown", code: "FL_REQUEST_PENDING", requestId: request.context.envelope.trace.request_id};
+    tx.set(parentRef, {delivery, status: "generating"}, {merge: true});
+    return delivery;
+  };
 }
 
 export async function recordDeliveryFailure(parentRef: DocumentReference, source: QueryDocumentSnapshot,
@@ -39,7 +75,7 @@ export async function recordDeliveryFailure(parentRef: DocumentReference, source
   batch.set(parentRef, {delivery, status: "error", lockedAt: FieldValue.delete()}, {merge: true});
   if (reserved.exists) batch.update(pending.ref, {failure: delivery});
   batch.set(parentRef.collection("messages").doc(`delivery-${source.id}`), {
-    kind: "delivery", text: deliveryMessage(delivery.state), sourceMessageId: source.id,
+    kind: "delivery", text: deliveryMessage(delivery.state, delivery.code), sourceMessageId: source.id,
     uid: message.uid, context_id: message.context_id, problemPath: message.problemPath,
     code: delivery.code, state: delivery.state, resolved: false, createdAt: FieldValue.serverTimestamp(),
   });
@@ -105,13 +141,10 @@ export async function prepareRecovery(parentRef: DocumentReference, controlRef?:
         {resolved: true, resolution: "continued"}, {merge: true});
     } else {
       if (saved.exists) throw new Error("Pending work cannot be bypassed by starting a new session");
-      tx.set(parentRef, {flSessionId: FieldValue.delete(), flTraceId: FieldValue.delete(), flTurn: FieldValue.delete(),
+      tx.set(parentRef, {...droppedSession(),
         delivery: FieldValue.delete(), error: FieldValue.delete()}, {merge: true});
-      tx.set(parentRef.collection("messages").doc(`delivery-${control.id}`), {
-        kind: "delivery", text: kNewSessionMessage,
-        uid: parent.uid, context_id: parent.context_id, problemPath: parent.problemPath,
-        createdAt: FieldValue.serverTimestamp(), resolved: true,
-      });
+      tx.set(parentRef.collection("messages").doc(`delivery-${control.id}`),
+        newSessionNotice(parent, FieldValue.serverTimestamp()));
     }
     return true;
   });

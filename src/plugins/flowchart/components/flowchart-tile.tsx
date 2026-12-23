@@ -9,12 +9,17 @@ import { useContainerContext } from "../../../components/document/container-cont
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
+import { ClueTileAccessibilityBridge } from "../../../hooks/use-clue-accessibility";
 import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
+import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { layoutLabel, normalizeLabel } from "../flowchart-label";
 import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
+import {
+  getShapeId, getTabbableShapes, isInLabelEditor, isInShape, kCanvasClass, kShapeClass
+} from "./flowchart-dom";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
 import { IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle } from "./flowchart-nodes";
 import { IFlowchartWireData, kFlowchartEdgeTypes } from "./flowchart-wire";
@@ -29,6 +34,10 @@ const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
+// How far each arrow key moves the selected shapes.
+const kArrowKeyMoves: Record<string, XYPosition> = {
+  ArrowLeft: { x: -10, y: 0 }, ArrowRight: { x: 10, y: 0 }, ArrowUp: { x: 0, y: -10 }, ArrowDown: { x: 0, y: 10 }
+};
 const kArrowhead = { type: MarkerType.ArrowClosed, color: kFlowchartShapeStyle.stroke };
 // While a wire end is dragged, React Flow hides the wire and draws this line in its place.
 const kDraggedWireStyle = {
@@ -49,7 +58,9 @@ const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(()
   return null;
 };
 
-export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, readOnly, tileElt }) => {
+export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
+  model, readOnly, tileElt, onRegisterTileApi, onUnregisterTileApi
+}) => {
   const content = model.content;
   if (!isFlowchartContentModel(content)) {
     throw new Error("FlowchartToolComponent must be used with Flowchart content");
@@ -134,7 +145,11 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
     if (labelEdit && !edited) {
       updateLabelEdit(null);
       const focused = document.activeElement;
-      if (focused === document.body || focused?.closest(".flowchart-label-editor")) {
+      const isFocusLost = focused === document.body;
+      // When a wire is removed, focus moves from its label to the canvas. When a shape is removed,
+      // ShapeNode moves focus to a nearby shape instead.
+      const isInWireLabelEditor = isInLabelEditor(focused) && !isInShape(focused);
+      if (isFocusLost || isInWireLabelEditor) {
         canvasRef.current?.focus();
       }
     }
@@ -156,7 +171,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
         text: node.text,
         editor: editing ? editor : undefined,
         wireStart: shownWireStart?.node === node.id ? shownWireStart.point : undefined,
-        wiring: !!wireTool
+        wiring: !!wireTool,
+        focusable: !readOnly && !wireTool
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
       // otherwise show it too.
@@ -255,7 +271,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   const handlePressCapture = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     userSelectTile(ui, model, { append: false, readOnly, container: containerContext.model });
     // A press anywhere else in the tile saves the edit. Blur alone misses presses React Flow cancels.
-    if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
+    if (!isInLabelEditor(e.target as HTMLElement)) saveLabelEdit();
   }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
   // While a wire tool is in use, Escape on the canvas cancels a half-placed or dragged wire, or else
@@ -285,16 +301,51 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
   }, [content, wireStart, wireTool]);
 
   // Delete and Backspace delete the selected shapes and wires, the same as the toolbar's Delete
-  // button. Enter edits the label of the selected shape or wire, when there is just one. The keys are
-  // handled on the canvas, which takes focus when a shape or the canvas is clicked, so typing in
-  // the tile's title never reaches this.
+  // button, and the arrow keys move the selected shapes. Enter edits the label of the selected shape or
+  // wire, when there is just one. The keys are handled on the canvas or the shape that has focus, so
+  // typing in the tile's title never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Only when the canvas itself has focus, not a zoom button or link inside it.
-    if (e.target !== e.currentTarget || readOnly) return;
+    // Only when the canvas or a shape has focus, not a zoom button, link or label editor inside it.
+    const target = e.target as HTMLElement;
+    const isCanvasOrShape = target === e.currentTarget || target.classList.contains(kShapeClass);
+    if (!isCanvasOrShape || readOnly) return;
+    const otherModifiers = e.metaKey || e.ctrlKey || e.altKey;
+    const noModifiers = !e.shiftKey && !otherModifiers;
+    // Enter or Space on a focused shape selects it alone. Enter on a shape already selected edits its
+    // label instead. With Shift, either key adds the shape to the selection or takes it out.
+    const focusedId = getShapeId(target);
+    if (focusedId && !otherModifiers && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      // Kept from document listeners too, such as Read Aloud's Space to pause.
+      e.stopPropagation();
+      if (e.shiftKey) {
+        const selected = new Set(content.selectedIds);
+        if (!selected.delete(focusedId)) selected.add(focusedId);
+        content.setSelectedIds(selected);
+      } else if (e.key === "Enter" && content.isSelected(focusedId)) {
+        startLabelEdit(focusedId);
+      } else {
+        content.setSelectedIds([focusedId]);
+      }
+      return;
+    }
+    const arrowMove = noModifiers ? kArrowKeyMoves[e.key] : undefined;
+    if (arrowMove) {
+      const moves = content.nodeList
+        .filter(node => content.isSelected(node.id))
+        .map(node => ({ id: node.id, x: node.x + arrowMove.x, y: node.y + arrowMove.y }));
+      if (!moves.length) return;
+      e.preventDefault();
+      // Not passed on to the tile, which takes ArrowUp to move focus out of the shapes.
+      e.stopPropagation();
+      // One action per key press, so each press is one undo step.
+      content.moveNodes(moves);
+      return;
+    }
     if ((e.key === "Delete" || e.key === "Backspace") && content.hasSelection) {
       e.preventDefault();
       content.deleteSelection();
-    } else if (e.key === "Enter" && !(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey)) {
+    } else if (e.key === "Enter" && noModifiers) {
       // Box-selecting a shape selects its wires too, so a wire is only edited when no shape is selected.
       const selectedIds = Array.from(content.selectedIds);
       const shapeIds = selectedIds.filter(id => content.getNode(id));
@@ -358,7 +409,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
           onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
         <BasicEditableTileTitle />
         <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-        <div className={classNames("flowchart-canvas", { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
+        <div className={classNames(kCanvasClass, { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
             ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown} onClickCapture={handleWireClick}>
           <ReactFlow
             id={flowId}
@@ -418,6 +469,28 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({ model, r
             {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
             <CancelConnection cancelRef={cancelConnectionRef} />
           </ReactFlow>
+          {!readOnly &&
+            <ClueTileAccessibilityBridge
+              tileType="flowchart"
+              onRegisterTileApi={onRegisterTileApi}
+              onUnregisterTileApi={onUnregisterTileApi}
+              getTitleElement={() => getEditableTitleElement(tileElt)}
+              getContentElement={() => {
+                // Tab walks the shapes, and leaves out the zoom controls. The focus trap stalls on a
+                // slot with nothing focusable, so the shapes are only reported while there is one.
+                const shapes = canvasRef.current?.querySelector<HTMLElement>(".react-flow__nodes");
+                return shapes && getTabbableShapes(shapes).length ? shapes : undefined;
+              }}
+              // Escape on a shape clears the selection, if there is one, before it leaves the tile.
+              escapeHandlers={{
+                content: () => {
+                  if (!content.hasSelection) return "exit";
+                  content.setSelectedIds([]);
+                  return "handled";
+                }
+              }}
+            />
+          }
         </div>
       </div>
     </FlowchartContentModelContext.Provider>
