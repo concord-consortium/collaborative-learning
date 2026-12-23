@@ -33,7 +33,6 @@ export interface IFlowchartNodeData extends ISize {
   wiring?: boolean;
   // Whether Tab reaches the shape.
   focusable?: boolean;
-  // Whether to draw the hover highlight (see hoveredId in flowchart-tile).
   hovered?: boolean;
 }
 

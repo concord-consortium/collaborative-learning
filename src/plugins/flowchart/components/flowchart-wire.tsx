@@ -9,7 +9,6 @@ import {
 export interface IFlowchartWireData {
   text: string;
   editor?: IFlowchartLabelEditor;
-  // Whether to draw the hover highlight (see hoveredId in flowchart-tile).
   hovered?: boolean;
   // The label sits in a portal outside the wire's SVG, so it reports the pointer itself.
   onLabelHover?: (hovering: boolean) => void;
