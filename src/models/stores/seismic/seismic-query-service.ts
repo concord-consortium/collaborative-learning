@@ -52,6 +52,7 @@ export function getDataInfo(defaultRange: number, ...arrays: NullableNumberArray
     }
   }
 
+  amplitudeRange = amplitudeRange || defaultRange;
   if (min <= max) return { average: total / count, amplitudeRange, dataRange: { min, max } };
 
   return { average: 0, amplitudeRange: defaultRange, dataRange: { min: -defaultRange, max: defaultRange } };

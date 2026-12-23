@@ -95,9 +95,9 @@ describe("getDataInfo", () => {
     });
   });
 
-  it("reports uniform zeros without falling back to the default range", () => {
+  it("uses the default amplitude range for uniform zeros, but keeps their data range", () => {
     expect(getDataInfo(defaultRange, [0, 0, 0])).toEqual({
-      average: 0, amplitudeRange: 0, dataRange: { min: 0, max: 0 }
+      average: 0, amplitudeRange: defaultRange, dataRange: { min: 0, max: 0 }
     });
   });
 
