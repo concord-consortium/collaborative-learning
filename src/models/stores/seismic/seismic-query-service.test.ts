@@ -321,6 +321,22 @@ describe("SeismicQueryService raw samples", () => {
     expect(service.query(chunkView(0)).data[1][0]).toBe(2.5);
   });
 
+  it.each([
+    ["its download fails", () => {
+      mockRawChunks();
+      const serve = mockFetch.getMockImplementation()!;
+      mockFetch.mockImplementation(async (url: string) =>
+        url.includes("dataselect") ? { ok: false, status: 500, statusText: "Server Error" } : serve(url));
+    }],
+    ["its download has no samples", () => mockRawChunks({ segmentCount: 0 })],
+  ])("marks a chunk missing, and no longer loading, when %s", async (_label, setUp) => {
+    setUp();
+    const service = new SeismicQueryService();
+    await showChunk(service, "caller", 0);
+    expect(service.rawCache.get(rawCacheKey(stationData, 0))).toBe("missing");
+    expect(service.query(chunkView(0)).isLoading).toBe(false);
+  });
+
   it("counts every segment of a chunk toward the limit", async () => {
     mockRawChunks({ segmentCount: 2 });
     const service = new SeismicQueryService({ maxRawCacheBytes: 2 * kChunkBytes });
@@ -421,6 +437,57 @@ describe("SeismicQueryService browser cache", () => {
   });
 });
 
+describe("SeismicQueryService loads waiting on a station's metadata", () => {
+  /** Holds back the station metadata response until `respond` is called. */
+  function holdMetadata() {
+    mockFetch.mockReset();
+    mockRawChunks();
+    const serve = mockFetch.getMockImplementation()!;
+    let respond: () => void = () => undefined;
+    const released = new Promise<void>(resolve => { respond = resolve; });
+    mockFetch.mockImplementation(async (url: string) => {
+      if (url.includes("/station/")) await released;
+      return serve(url);
+    });
+    return async () => {
+      respond();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    };
+  }
+
+  const rawDownloads = () => mockFetch.mock.calls.filter(([url]) => url.includes("dataselect"));
+
+  it("starts no download for a caller released during the wait", async () => {
+    const respond = holdMetadata();
+    const service = new SeismicQueryService();
+    await showChunk(service, "caller", 100);
+    service.releaseViewport("caller");
+    await respond();
+    expect(rawDownloads()).toHaveLength(0);
+    expect(service.rawCache.size).toBe(0);
+  });
+
+  it("starts no download for a chunk the caller scrolled away from during the wait", async () => {
+    const respond = holdMetadata();
+    const service = new SeismicQueryService();
+    await showChunk(service, "caller", 100);
+    await showChunk(service, "caller", 101);
+    await respond();
+    expect(chunkKeys(service)).toEqual([101]);
+    expect(rawDownloads()).toHaveLength(1);
+  });
+
+  it("downloads a chunk once when two callers ask for it during the wait", async () => {
+    const respond = holdMetadata();
+    const service = new SeismicQueryService();
+    await showChunk(service, "first", 100);
+    await showChunk(service, "second", 100);
+    await respond();
+    expect(rawDownloads()).toHaveLength(1);
+    expect(service.query(chunkView(100)).isLoading).toBe(false);
+  });
+});
+
 describe("SeismicQueryService loads shared by two callers", () => {
   /**
    * Holds back every data response until `respond` is called, and rejects the canceled ones.
@@ -464,7 +531,7 @@ describe("SeismicQueryService loads shared by two callers", () => {
     expect(service.rawCache.has(rawCacheKey(stationData, 100))).toBe(false);
   });
 
-  it("cancels a raw download when the caller that started it is released", async () => {
+  it("cancels a raw download only once every caller showing its chunk is released", async () => {
     const { aborted } = holdResponses();
     const service = new SeismicQueryService();
     await showChunk(service, "first", 100);
@@ -474,6 +541,22 @@ describe("SeismicQueryService loads shared by two callers", () => {
     service.releaseViewport("second");
     expect(aborted).toEqual([chunk100Start]);
     expect(service.rawCache.has(rawCacheKey(stationData, 100))).toBe(false);
+  });
+
+  it("cancels an envelope tile's fetch once neither caller shows it", async () => {
+    const { aborted } = holdResponses();
+    const service = new SeismicQueryService();
+    const zoomedOut = { ...chunkView(100), pixelWidth: 1 };
+    const [tileIndex] = getTileIndicesForViewport(100 * kChunkSeconds, 100 * kChunkSeconds + 600, 1);
+    const tileKey = envelopeCacheKey(stationData, 1, tileIndex);
+    service.loadViewport("first", zoomedOut);
+    service.loadViewport("second", zoomedOut);
+    await showChunk(service, "first", 101);
+    expect(aborted).toEqual([]);
+    expect(service.envelopeCache.get(tileKey)).toBe("loading");
+    await showChunk(service, "second", 101);
+    expect(aborted).toHaveLength(1);
+    expect(service.envelopeCache.has(tileKey)).toBe(false);
   });
 
   it("finishes loading a raw chunk for one caller when the other scrolls away", async () => {

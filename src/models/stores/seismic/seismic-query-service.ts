@@ -28,7 +28,7 @@ type RawCacheEntry = RawSegment[] | "loading" | "missing";
 /** Limit on the decoded samples in rawCache: about 35 hours of data at 200 Hz, or 6 days at 50 Hz. */
 export const MAX_RAW_CACHE_BYTES = 200_000_000;
 
-/** How long after raw data is recorded a copy of it can be trusted to be complete. */
+/** The wait that isSettledCopy requires: one week. */
 export const RAW_DATA_SETTLE_SECONDS = 7 * 86400;
 
 /**
@@ -140,7 +140,7 @@ export class SeismicQueryService {
 
   /**
    * Triggers fetches for missing data, and cancels fetches that no caller shows
-   * any more. Raw chunks in the viewport stay cached until the caller's next
+   * anymore. Raw chunks in the viewport stay cached until the caller's next
    * call, or until it calls releaseViewport.
    */
   loadViewport(callerId: string, params: SeismicViewportParams): void {
@@ -150,7 +150,7 @@ export class SeismicQueryService {
   }
 
   /**
-   * Let a caller's raw chunks be evicted, and cancel fetches that no caller is waiting for any more.
+   * Let a caller's raw chunks be evicted, and cancel fetches that no caller is waiting for anymore.
    * Call this when its viewport is no longer shown.
    */
   releaseViewport(callerId: string): void {
@@ -286,6 +286,8 @@ export class SeismicQueryService {
     // Fetch missing tiles
     for (const index of toFetch) {
       const key = getKey(index);
+      // The wait for metadata may have ended this caller's need for the chunk, or let another load start it
+      if (raw && (!this.visibleKeys.get(callerId)?.has(key) || this.hasRawCache(key))) continue;
       const controller = new AbortController();
       this.registerInflight(callerId, key, controller);
 
@@ -471,29 +473,30 @@ export class SeismicQueryService {
   private async loadRawChunk(
     stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
-    const segments = await this.readRawFromDisk(stationData, range, metadata);
+    const segments = await this.readRawFromDisk(stationData, range, metadata, signal);
     if (signal.aborted) throw new DOMException("Raw chunk load canceled", "AbortError");
     return segments ?? this.downloadRaw(stationData, range, metadata, signal);
   }
 
   /**
    * Read a chunk from the file of its day. Returns null if that can't supply it for any reason,
-   * since the chunk can be downloaded instead.
+   * since the chunk can be downloaded instead, or if the load is canceled.
    */
   private async readRawFromDisk(
-    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[]
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[] | null> {
     const day = dayIndex(range.start);
     let writtenAt: number | null;
     try {
       writtenAt = await this.dayCache.dayWrittenAt(stationData, day);
     } catch {
-      return null; // This browser can't store files, which needs no warning
+      return null; // Most likely this browser can't store files, which needs no warning
     }
+    if (signal.aborted) return null;
     if (writtenAt === null || !isSettledCopy(dayRange(day).end, writtenAt)) return null;
     try {
       const dayBuffer = await this.dayCache.readDayChunk(stationData, day);
-      if (!dayBuffer) return null;
+      if (!dayBuffer || signal.aborted) return null;
       // Parsing a whole day can block the page for seconds, so parse only this chunk's records.
       const records = extractMiniseedRecords(dayBuffer, range);
       if (records.byteLength === 0) return null;
@@ -508,14 +511,12 @@ export class SeismicQueryService {
   private async downloadRaw(
     stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
-    // Leave out the milliseconds. An older version of the code included them and didn't check the
-    // data's age before the browser stored it, so browsers may hold stale copies under those URLs.
-    // Without the milliseconds the URLs don't match, so "force-cache" won't reuse those copies.
+    // Leave out the milliseconds. Browsers may hold incomplete copies under URLs that include them,
+    // and "force-cache" would reuse those.
     const toQueryTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
     const query = { ...stationData, startTime: toQueryTime(range.start), endTime: toQueryTime(range.end) };
-    // Newer data is kept out of the browser's cache altogether, and asked for on the proxy's live
-    // path, which CloudFront keeps for only a few minutes. Otherwise a copy that was stored too early
-    // would be reused once the data itself is old enough.
+    // Newer data is kept out of the browser's cache altogether, and asked for on the proxy's `live`
+    // path. Otherwise a copy that was stored too early would be reused once the data itself is old enough.
     const settled = isSettledCopy(range.end, Date.now() / 1000);
     const response = await fetchRawSeismicData(query, {
       cache: settled ? "force-cache" : "no-store", live: !settled, signal
@@ -536,8 +537,8 @@ export class SeismicQueryService {
       for (const seg of seismogram.segments) {
         const { sampleRate, y } = seg;
         const segStart = seg.startTime.toSeconds();
-        // The 0.01-sample allowance absorbs floating-point error, so that both chunks agree a sample on
-        // their boundary belongs to the later one. They can still disagree about one sample if a record
+        // The 0.01-sample allowance absorbs floating-point error, so that both chunks agree that a sample
+        // on their boundary belongs to the later one. They can still disagree about one sample if a record
         // doesn't start on a whole millisecond, since seisplotjs rounds record start times to that.
         const firstIndex = Math.max(0, Math.ceil((range.start - segStart) * sampleRate - 0.01));
         const endIndex = Math.min(y.length, Math.ceil((range.end - segStart) * sampleRate - 0.01));

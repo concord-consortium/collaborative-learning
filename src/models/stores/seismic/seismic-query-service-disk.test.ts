@@ -45,13 +45,15 @@ describe("SeismicQueryService day files", () => {
   });
 
   it("loads chunks from a day file, without repeating samples where they meet", async () => {
-    const service = makeService({});
+    const readDayChunk = jest.fn(async () => dayFile);
+    const service = makeService({ readDayChunk });
     const params = view(S - 60, S + 60);
     service.loadViewport("caller", params);
     await flush();
     const { data, isLoading } = service.query(params);
     expect(isLoading).toBe(false);
     expect(data[1]).toEqual(count(0, 200));
+    expect(readDayChunk.mock.calls).toEqual([[stationData, dayIndex(kDayStart)], [stationData, dayIndex(kDayStart)]]);
     expect(service.rawCache.get(rawCacheKey(stationData, S / 7200)))
       .toMatchObject([{ startTime: S, sampleRate: 10 }]);
     expect(dataRequests()).toEqual([]);
@@ -91,16 +93,18 @@ describe("SeismicQueryService day files", () => {
     expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0);
   });
 
-  it("uses each day's own file for a view that crosses midnight", async () => {
+  it("uses a day's file only for that day's chunks in a view that crosses midnight", async () => {
     const midnight = kDayStart + 86400;
     const firstDay = dayIndex(kDayStart);
+    const readDayChunk = jest.fn(async () => joinRecords(makeMiniseedRecord(midnight - 10, 10, count(0, 100))));
     const service = makeService({
       dayWrittenAt: async (_station, day) => day === firstDay ? kSettled : null,
-      readDayChunk: async () => joinRecords(makeMiniseedRecord(midnight - 10, 10, count(0, 100))),
+      readDayChunk,
     });
     const params = view(midnight - 60, midnight + 60);
     service.loadViewport("caller", params);
     await flush();
+    expect(readDayChunk.mock.calls).toEqual([[stationData, firstDay]]);
     expect(dataRequests()).toHaveLength(1);
     expect(service.query(params).data[1]).toEqual([...count(0, 100), ...new Array(100).fill(7)]);
   });
@@ -120,6 +124,23 @@ describe("SeismicQueryService day files", () => {
     expect(dataRequests()).toHaveLength(1);
     expect(dataRequests()[0]).toContain("start=2026-02-02");
     expect(service.rawCache.has(rawCacheKey(stationData, S / 7200))).toBe(false);
+  });
+
+  it("doesn't read the day file of a chunk the user scrolled past", async () => {
+    let finishLookup: (value: number | null) => void = () => undefined;
+    const firstDay = dayIndex(kDayStart);
+    const readDayChunk = jest.fn(async () => dayFile);
+    const service = makeService({
+      dayWrittenAt: (_station, day) =>
+        day === firstDay ? new Promise(resolve => { finishLookup = resolve; }) : Promise.resolve(null),
+      readDayChunk,
+    });
+    service.loadViewport("caller", view(S, S + 60));
+    await flush();
+    service.loadViewport("caller", view(S + 86400, S + 86460));
+    finishLookup(kSettled);
+    await flush();
+    expect(readDayChunk).not.toHaveBeenCalled();
   });
 
   it("can still cancel a chunk's second load after its first, canceled load finishes", async () => {
