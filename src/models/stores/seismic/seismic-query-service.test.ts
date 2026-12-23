@@ -1,7 +1,8 @@
 import { DateTime } from "luxon";
-import { SeismicQueryService, envelopeCacheKey } from "./seismic-query-service";
+import { SeismicQueryService, envelopeCacheKey, getDataInfo } from "./seismic-query-service";
 import { encodeEnvelopeTile } from "../../../../shared/seismic/envelopes/envelope-codec";
-import { LEVEL_SPACINGS, NO_DATA_SENTINEL } from "../../../../shared/seismic/envelopes/envelope-config";
+import { LEVEL_SPACINGS, NO_DATA_SENTINEL
+} from "../../../../shared/seismic/envelopes/envelope-config";
 import { getTileTimeRange } from "../../../../shared/seismic/envelopes/tile-addressing";
 import { SeismicViewportParams } from "../../../../shared/seismic/seismic-types";
 
@@ -51,6 +52,70 @@ describe("SeismicQueryService", () => {
       expect(selectLevelFromSecondsPerPixel(1)).toBe("raw");
       expect(selectLevelFromSecondsPerPixel(0.01)).toBe("raw");
     });
+  });
+});
+
+describe("getDataInfo", () => {
+  const defaultRange = 40;
+
+  it("finds the average, amplitude range and data range of values centered on zero", () => {
+    expect(getDataInfo(defaultRange, [-2, -1, 1, 2])).toEqual({
+      average: 0, amplitudeRange: 2, dataRange: { min: -2, max: 2 }
+    });
+  });
+
+  it("finds the average and data range of values that are all above zero", () => {
+    expect(getDataInfo(defaultRange, [9, 10, 10, 15])).toEqual({
+      average: 11, amplitudeRange: 15, dataRange: { min: 9, max: 15 }
+    });
+  });
+
+  it("finds the average and data range of values that are all below zero", () => {
+    // The amplitude range is the largest distance from zero, so it stays positive
+    expect(getDataInfo(defaultRange, [-15, -10, -10, -9])).toEqual({
+      average: -11, amplitudeRange: 15, dataRange: { min: -15, max: -9 }
+    });
+  });
+
+  it("combines the values of every array it is given", () => {
+    expect(getDataInfo(defaultRange, [8, 10], [12, 18])).toEqual({
+      average: 12, amplitudeRange: 18, dataRange: { min: 8, max: 18 }
+    });
+  });
+
+  it("ignores nulls", () => {
+    expect(getDataInfo(defaultRange, [null, 4, null], [8, null])).toEqual({
+      average: 6, amplitudeRange: 8, dataRange: { min: 4, max: 8 }
+    });
+  });
+
+  it("reports a single value as both the min and the max", () => {
+    expect(getDataInfo(defaultRange, [7])).toEqual({
+      average: 7, amplitudeRange: 7, dataRange: { min: 7, max: 7 }
+    });
+  });
+
+  it("uses the default amplitude range for uniform zeros, but keeps their data range", () => {
+    expect(getDataInfo(defaultRange, [0, 0, 0])).toEqual({
+      average: 0, amplitudeRange: defaultRange, dataRange: { min: 0, max: 0 }
+    });
+  });
+
+  it("falls back to the default range centered on zero when there are no values", () => {
+    const fallback = { average: 0, amplitudeRange: defaultRange, dataRange: { min: -defaultRange, max: defaultRange } };
+    expect(getDataInfo(defaultRange)).toEqual(fallback);
+    expect(getDataInfo(defaultRange, [])).toEqual(fallback);
+    expect(getDataInfo(defaultRange, [null, null], [null])).toEqual(fallback);
+  });
+
+  it("handles more values than a function call can take as arguments", () => {
+    // Spreading this many values into Math.min or Math.max overflows the call stack
+    const values = new Array(200000).fill(5);
+    values[1000] = 9;
+    const info = getDataInfo(defaultRange, values);
+    expect(info.dataRange).toEqual({ min: 5, max: 9 });
+    expect(info.amplitudeRange).toBe(9);
+    expect(info.average).toBeCloseTo(5);
   });
 });
 
