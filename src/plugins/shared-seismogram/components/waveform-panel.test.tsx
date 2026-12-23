@@ -17,7 +17,7 @@ jest.mock("uplot", () => {
 // Mock useStores to provide a mock query service
 const mockQuery = jest.fn().mockReturnValue({
   level: 1,
-  data: [[1], [1], [-1]],
+  data: [[1], [-1], [1]],
   amplitudeRange: 0.05,
   dataRange: { min: -1, max: 1 },
   average: 0,

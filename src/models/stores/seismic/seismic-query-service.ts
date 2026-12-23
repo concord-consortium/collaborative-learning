@@ -34,10 +34,10 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
 
 // Finds the average, largest absolute value, and range of the numbers in the given arrays,
 // or default values given the amplitude range if there are none.
-function getDataInfo(amplitudeRange: number, ...arrays: NullableNumberArray[]) {
+function getDataInfo(defaultRange: number, ...arrays: NullableNumberArray[]) {
   let min = Infinity;
   let max = -Infinity;
-  let maxAbs = 0;
+  let amplitudeRange = 0;
   let total = 0;
   let count = 0;
   for (const array of arrays) {
@@ -46,15 +46,15 @@ function getDataInfo(amplitudeRange: number, ...arrays: NullableNumberArray[]) {
       const abs = Math.abs(value);
       if (value < min) min = value;
       if (value > max) max = value;
-      if (abs > maxAbs) maxAbs = abs;
+      if (abs > amplitudeRange) amplitudeRange = abs;
       total += value;
       count++;
     }
   }
 
-  if (min <= max) return { average: total / count, amplitudeRange: maxAbs, dataRange: { min, max } };
+  if (min <= max) return { average: total / count, amplitudeRange, dataRange: { min, max } };
 
-  return { average: 0, amplitudeRange, dataRange: { min: -amplitudeRange, max: amplitudeRange } };
+  return { average: 0, amplitudeRange: defaultRange, dataRange: { min: -defaultRange, max: defaultRange } };
 }
 
 export class SeismicQueryService {
