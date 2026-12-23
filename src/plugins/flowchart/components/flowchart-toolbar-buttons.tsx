@@ -6,6 +6,7 @@ import { FlowchartContentModelContext } from "./flowchart-content-context";
 import { kFlowchartShapeStyle } from "./flowchart-nodes";
 import { FlowchartArrows, FlowchartShape } from "../flowchart-types";
 
+import SelectIcon from "../../../clue/assets/icons/select-tool.svg";
 import RectangleIcon from "../../drawing/assets/rectangle-icon.svg";
 import DiamondIcon from "../assets/diamond-icon.svg";
 import DeleteIcon from "../../../assets/icons/delete/delete-selection-icon.svg";
@@ -16,6 +17,16 @@ import LineArrowsIcon from "../../drawing/assets/line-double-arrow-icon.svg";
 // The line icons' arrowheads are filled shapes, drawn in the line's color.
 const kWireIconStyle = { ...kFlowchartShapeStyle, fill: kFlowchartShapeStyle.stroke };
 
+// Select is the state with no wire tool in use, so it needs no state of its own.
+export const SelectButton = observer(function SelectButton({ name }: IToolbarButtonComponentProps) {
+  const content = useContext(FlowchartContentModelContext);
+  return (
+    <TileToolbarButton name={name} title="Select" selected={!content.wireTool}
+        onClick={() => content.setWireTool(undefined)}>
+      <SelectIcon />
+    </TileToolbarButton>
+  );
+});
 
 interface IAddShapeButtonProps extends IToolbarButtonComponentProps {
   shape: FlowchartShape;

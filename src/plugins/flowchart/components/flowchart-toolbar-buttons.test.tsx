@@ -4,7 +4,8 @@ import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import {
-  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton
+  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton,
+  SelectButton
 } from "./flowchart-toolbar-buttons";
 import "../flowchart-registration";
 
@@ -20,6 +21,7 @@ describe("Flowchart toolbar buttons", () => {
 
   const renderButtons = () => render(
     <FlowchartContentModelContext.Provider value={content}>
+      <SelectButton name="select" />
       <RectangleButton name="rectangle" />
       <DiamondButton name="diamond" />
       <PlainWireButton name="wire" />
@@ -33,10 +35,29 @@ describe("Flowchart toolbar buttons", () => {
     container.querySelector(`button.${name}`) as HTMLButtonElement;
 
   it("are registered for the flowchart toolbar", () => {
-    const names = ["rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "delete"];
+    const names = ["select", "rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "delete"];
     names.forEach(name => {
       expect(getToolbarButtonInfo("flowchart", name)).toBeDefined();
     });
+  });
+
+  it("puts Select first in the default toolbar", () => {
+    const appConfig = require("../../../clue/app-config.json");
+    expect(appConfig.config.settings.flowchart.tools[0]).toBe("select");
+  });
+
+  it("shows Select on while no wire tool is in use, and puts a wire tool away", () => {
+    const { container } = renderButtons();
+    const select = button(container, "select");
+    expect(select).toHaveClass("selected");
+
+    act(() => { fireEvent.click(button(container, "wire-end-arrow")); });
+    expect(content.wireTool).toBe("end");
+    expect(select).not.toHaveClass("selected");
+
+    act(() => { fireEvent.click(select); });
+    expect(content.wireTool).toBeUndefined();
+    expect(select).toHaveClass("selected");
   });
 
   it("adds a rectangle and a diamond", () => {
