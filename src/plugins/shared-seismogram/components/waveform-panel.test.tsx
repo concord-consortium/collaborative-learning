@@ -15,12 +15,15 @@ jest.mock("uplot", () => {
 });
 
 // Mock useStores to provide a mock query service
-const mockQuery = jest.fn().mockReturnValue({
+const mockDefaultQueryResult = {
   level: 1,
-  data: [[], [], []],
+  data: [[1], [-1], [1]],
   amplitudeRange: 0.05,
+  dataRange: { min: -1, max: 1 },
+  average: 0,
   isLoading: false,
-});
+};
+const mockQuery = jest.fn().mockReturnValue(mockDefaultQueryResult);
 const mockLoadViewport = jest.fn();
 
 // Observable so envelopeInvalidationCount bumps re-render the observer component
@@ -118,5 +121,83 @@ describe("WaveformPanel", () => {
       global.ResizeObserver = OriginalResizeObserver;
       jest.useRealTimers();
     }
+  });
+
+  describe("y range", () => {
+    const OriginalResizeObserver = global.ResizeObserver;
+    const mockUPlot = jest.requireMock("uplot") as jest.Mock;
+
+    beforeEach(() => {
+      // A ResizeObserver that reports a width immediately so pixelWidth > 0
+      global.ResizeObserver = class {
+        constructor(private cb: ResizeObserverCallback) {}
+        observe() { this.cb([{ contentRect: { width: 500 } }] as any, this as any); }
+        unobserve() { /* noop */ }
+        disconnect() { /* noop */ }
+      } as any;
+      mockUPlot.mockClear();
+    });
+
+    afterEach(() => {
+      global.ResizeObserver = OriginalResizeObserver;
+      mockQuery.mockReturnValue(mockDefaultQueryResult);
+    });
+
+    // Renders the panel with the given query result and returns the y range uPlot would use
+    function renderYRange(result: { average: number, amplitudeRange: number, min: number, max: number }) {
+      const { average, amplitudeRange, min, max } = result;
+      mockQuery.mockReturnValue({ ...mockDefaultQueryResult, average, amplitudeRange, dataRange: { min, max } });
+      render(<WaveformPanel sharedSeismogram={sharedSeismogram} startTime={START} endTime={END} />);
+      const opts = mockUPlot.mock.calls[0][0];
+      return () => opts.scales.y.range() as [number, number];
+    }
+
+    function expectRange(actual: [number, number], expected: [number, number]) {
+      expect(actual[0]).toBeCloseTo(expected[0]);
+      expect(actual[1]).toBeCloseTo(expected[1]);
+    }
+
+    it("is centered on zero when the data averages zero", () => {
+      const getRange = renderYRange({ average: 0, amplitudeRange: 2, min: -2, max: 2 });
+      // The largest distance from the average is 2, scaled by 1.2
+      expectRange(getRange(), [-2.4, 2.4]);
+    });
+
+    it("is centered on a positive average", () => {
+      const getRange = renderYRange({ average: 10, amplitudeRange: 12, min: 8, max: 12 });
+      expectRange(getRange(), [7.6, 12.4]);
+    });
+
+    it("is centered on a negative average", () => {
+      const getRange = renderYRange({ average: -10, amplitudeRange: 12, min: -12, max: -8 });
+      expectRange(getRange(), [-12.4, -7.6]);
+    });
+
+    it("is centered on the average rather than the midpoint of the data", () => {
+      // The midpoint of the data is 11, but most of it sits near 10
+      const getRange = renderYRange({ average: 10, amplitudeRange: 13, min: 9, max: 13 });
+      // The largest distance from the average is 3 (to the max), scaled by 1.2
+      const range = getRange();
+      expectRange(range, [6.4, 13.6]);
+      expect((range[0] + range[1]) / 2).toBeCloseTo(10);
+    });
+
+    it("uses the amplitude range around the average when the data is uniform", () => {
+      const getRange = renderYRange({ average: 10, amplitudeRange: 10, min: 10, max: 10 });
+      expectRange(getRange(), [-2, 22]);
+    });
+
+    it("recenters when new data arrives without recreating the chart", () => {
+      const getRange = renderYRange({ average: 10, amplitudeRange: 12, min: 8, max: 12 });
+      expectRange(getRange(), [7.6, 12.4]);
+
+      mockQuery.mockReturnValue({
+        ...mockDefaultQueryResult, average: -5, amplitudeRange: 6, dataRange: { min: -6, max: -4 }
+      });
+      act(() => { runInAction(() => { mockService.envelopeInvalidationCount++; }); });
+
+      expect(mockUPlot).toHaveBeenCalledTimes(1);
+      expectRange(getRange(), [-6.2, -3.8]);
+    });
   });
 });
