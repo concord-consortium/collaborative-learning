@@ -120,9 +120,13 @@ interface ILabelEditorProps {
   text: string;
   editor: IFlowchartLabelEditor;
   ariaLabel: string;
-  /** The text box's position and size, for the text typed so far. */
-  layout: (text: string) => React.CSSProperties;
+  /** Where the text goes, for the text typed so far. The text box's frame is drawn around it. */
+  layout: (text: string) => { left?: number, top?: number, width: number, height: number };
 }
+
+// The text box's border and padding (see .flowchart-label-editor), added outside the text so it
+// wraps the same while it's edited as after.
+const kLabelEditorFrame = 3;
 
 /** True while an input method (IME) is composing, when Enter and Escape belong to the IME. */
 function isComposing(e: KeyboardEvent) {
@@ -138,6 +142,16 @@ function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
   const returnTo = getTabbableShape(textArea) ?? getCanvas(textArea);
   end();
   returnTo?.focus();
+}
+
+function frameLayout({ left, top, width, height }: ReturnType<ILabelEditorProps["layout"]>) {
+  const frame = kLabelEditorFrame;
+  return {
+    left: left === undefined ? undefined : left - frame,
+    top: top === undefined ? undefined : top - frame,
+    width: width + 2 * frame,
+    height: height + 2 * frame
+  };
 }
 
 /** A text box for editing a shape's or a wire's label. */
@@ -191,7 +205,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILab
       value={text} onChange={handleChange}
       onKeyDown={handleKeyDown} onBlur={editor.onSave}
       style={{
-        ...layout(text),
+        ...frameLayout(layout(text)),
         fontFamily: defaultFontStack,
         fontSize: defaultFontSize,
         lineHeight: `${kFlowchartLabelLineHeight}px`
