@@ -79,8 +79,8 @@ application configuration. No synthetic tile is created for availability.
 The Learn-based tutor also receives `clue_reference.measurements` (`shared/fl-packet/learn-context.ts`):
 for each servo, the angle stored on the last run and the value its field shows. The tutor's description of
 the Dataflow devices comes with the CLUE release on ForeverLearning's side, so the functions send no
-device reference of their own. An older release gets none; see "Deploying" below. That description is
-ForeverLearning's copy of how CLUE's Dataflow devices behave, taken from
+device reference of their own (see "Deploying" below). That description is ForeverLearning's copy of
+how CLUE's Dataflow devices behave, taken from
 `src/plugins/dataflow/nodes/{demo-output-node,live-output-node,logic-node,timer-node}.ts`,
 `src/plugins/dataflow/model/utilities/node.ts` and `src/plugins/dataflow/nodes/utilities/servo.ts`. A change
 to how those devices behave (a new output type, a different clamp or display) needs a new Learn release
@@ -175,8 +175,7 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   included. The console report's Key dropdown shows one key's turns and charges; "All live keys"
   adds CLUE and the Activity Player together.
 - **Order, per project, staging first.** Create the key and the two secrets; commit the Learn params
-  to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); check that the
-  Learn release it will reach supplies the device reference (see "Deploying"); deploy as the
+  to `functions-v2/.env.<project>` with `settings/chatTutor` absent (the switch off); deploy as the
   release sets out; then, once that project serves the client release that shows Learn replies (on
   staging, `staging.html`), set `learnNewSessions` to `true`. To roll back, turn the switch off first
   (see "Deploying").
@@ -184,8 +183,7 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   `firebaseEnv=staging`; without it the client writes to production Firebase. No test can judge the
   tutor's answers, so a person checks them: it says its name is Ada; over several turns it brings a
   student who changes the subject back to the lesson; on a percent-mode servo unit, a servo set to 50
-  is explained as a proportion, not degrees; a Demo Device set to Gripper is explained as clamping its
-  input to 0..1 and showing percent closed; asking in problem A, then B, then A again answers in A
+  is explained as a proportion, not degrees; asking in problem A, then B, then A again answers in A
   under the new-conversation notice; deleting a highlighted node hides its button; with the switch
   off, a pinned conversation still answers on Learn while a problem not yet used starts on the
   legacy tutor. The parent's `flProtocol` and the key's report show which tutor answered.
@@ -356,12 +354,9 @@ hosted FL reconciliation or teaching behavior.
   the `clue-learn-` family and on the `clue.native.v1` contract (see "The release" above). Pinned conversations and saved requests replay under their own release, and are refused
   if Learn answers them with another, so a release ForeverLearning retires must have no open sessions
   left on it.
-- The functions send no Dataflow device reference (see `clue_reference.measurements` above), so every
-  Learn release a conversation can reach must supply one itself: `clue-learn-audit-reference-20261221`
-  or later. Before deploying Functions to a project, check that ForeverLearning assigns such a release,
-  that `FL_LEARN_MODE` and `FL_LEARN_COMPOSITION_HASH` are empty or name one, and that no open session
-  is pinned to an older release. A conversation pinned to an older release keeps it (see "The pin"
-  above), and its tutor has no description of the devices until Learn closes that session.
+- The functions send no Dataflow device reference (see `clue_reference.measurements` above).
+  ForeverLearning supplies the device description with `clue-learn-audit-r2k-20261221` and with the
+  older CLUE releases alike, so deploying Functions needs no release check for it.
 - When the default target changes (another base URL or assignment) or `FL_LEARN_ASSIGNMENT_ID` is
   blanked, move the old target's key into `FL_LEARN_RETAINED_CREDENTIALS` until nothing is pinned to
   it and no saved request in `chatTutorPendingRequests` names it. A conversation's first question
