@@ -93,8 +93,7 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
     const data = queryResult.data as uPlot.AlignedData;
 
     // Determine the y range of the waveform
-    const range = min === max ? amplitudeRange :
-      Math.max(Math.abs(max - average), Math.abs(average - min)) || amplitudeRange;
+    const range = min === max ? amplitudeRange : Math.max(Math.abs(max - average), Math.abs(average - min));
     const scaledRange = range * AMPLITUDE_RANGE_SCALAR;
     amplitudeMaxRangeRef.current = average + scaledRange;
     amplitudeMinRangeRef.current = average - scaledRange;

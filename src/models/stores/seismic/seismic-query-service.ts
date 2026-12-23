@@ -32,12 +32,12 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
   return `${getStationChannelPrefix(stationData)}/raw/${chunkIndex}`;
 }
 
-// Finds the min, max, average, and largest absolute value of the numbers in the given arrays,
-// or undefined if there are none.
-function getDataRange(...arrays: NullableNumberArray[]) {
+// Finds the average, largest absolute value, and range of the numbers in the given arrays,
+// or default values given the amplitude range if there are none.
+function getDataInfo(amplitudeRange: number, ...arrays: NullableNumberArray[]) {
   let min = Infinity;
   let max = -Infinity;
-  let absMax = -Infinity;
+  let maxAbs = 0;
   let total = 0;
   let count = 0;
   for (const array of arrays) {
@@ -46,12 +46,15 @@ function getDataRange(...arrays: NullableNumberArray[]) {
       const abs = Math.abs(value);
       if (value < min) min = value;
       if (value > max) max = value;
-      if (abs > absMax) absMax = abs;
+      if (abs > maxAbs) maxAbs = abs;
       total += value;
       count++;
     }
   }
-  return min <= max ? { min, max, average: total / count, absMax } : undefined;
+
+  if (min <= max) return { average: total / count, amplitudeRange: maxAbs, dataRange: { min, max } };
+
+  return { average: 0, amplitudeRange, dataRange: { min: -amplitudeRange, max: amplitudeRange } };
 }
 
 export class SeismicQueryService {
@@ -347,14 +350,8 @@ export class SeismicQueryService {
       }
     }
 
-    // Compute actual data range for y-axis auto-scaling
-    const valueRange = getDataRange(mins, maxs);
-    const absMax = valueRange?.absMax ?? 0;
-    const average = valueRange?.average ?? 0;
-    const autoRange = absMax > 0 ? absMax : amplitudeRange;
-    const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
-
-    return { level, data: [timestamps, mins, maxs], amplitudeRange: autoRange, dataRange, average, isLoading };
+    const info = getDataInfo(amplitudeRange, mins, maxs);
+    return { level, data: [timestamps, mins, maxs], ...info, isLoading };
   }
 
   // --- Private helpers (raw) ---
@@ -409,14 +406,8 @@ export class SeismicQueryService {
       }
     }
 
-    // Compute actual data range for y-axis auto-scaling
-    const valueRange = getDataRange(values);
-    const absMax = valueRange?.absMax ?? 0;
-    const average = valueRange?.average ?? 0;
-    const autoRange = absMax > 0 ? absMax : amplitudeRange;
-    const dataRange = valueRange ?? { min: -autoRange, max: autoRange };
-
-    return { level: "raw", data: [timestamps, values], amplitudeRange: autoRange, dataRange, average, isLoading };
+    const info = getDataInfo(amplitudeRange, values);
+    return { level: "raw", data: [timestamps, values], ...info, isLoading };
   }
 
   private async getAllMetadata(stationId: StationId): Promise<ChannelMetadata[]> {
