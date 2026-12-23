@@ -34,7 +34,7 @@ export function rawCacheKey(stationData: StationData, chunkIndex: number) {
 
 // Finds the average, largest absolute value, and range of the numbers in the given arrays,
 // or default values given the amplitude range if there are none.
-function getDataInfo(defaultRange: number, ...arrays: NullableNumberArray[]) {
+export function getDataInfo(defaultRange: number, ...arrays: NullableNumberArray[]) {
   let min = Infinity;
   let max = -Infinity;
   let amplitudeRange = 0;
