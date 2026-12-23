@@ -2,8 +2,8 @@ import {ReadableStream} from "node:stream/web";
 import * as logger from "firebase-functions/logger";
 import {ContextPacket} from "../../shared/fl-packet/packet";
 import {learnContext, learnSetup} from "../../shared/fl-packet/learn-context";
-import {readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import {learnReleaseParams, readRetainedLearnTargets, retainedLearnTargets} from "../src/chat/fl-learn-config";
+import auditRelease from "./learn-audit-release.json";
 import {flChat, FlChatArgs, serializeFlChatBody} from "../src/chat/fl-client";
 import {kPolicyBlockedCode} from "../../shared/chat-delivery";
 import {FlSessionClosedError} from "../src/chat/fl-delivery-error";
@@ -151,8 +151,9 @@ test("retained assignment credentials recover exact pending requests after defau
 });
 
 test("oversized context declares workspace and observation omission while retaining current task", () => {
+  // The text tile alone is over the 24576-byte public cap.
   const big = {...context, workspace_state: {document_id: "d", revision: "r", tiles: [
-    {tile_id: "t", type: "Text", content: {text: "x".repeat(24000)}}]},
+    {tile_id: "t", type: "Text", content: {text: "x".repeat(25000)}}]},
   run_state: {values: [{node_id: "n", value: 1}]}} as ContextPacket;
   const bound = learnContext(big);
   expect(bound.workspace_state?.tiles).toEqual([]);
@@ -352,6 +353,18 @@ describe("routing a turn", () => {
   });
 });
 
+test("the release params pass through what is set, and a half-set pair is logged by name", () => {
+  const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(learnReleaseParams("", "")).toEqual({});
+  expect(learnReleaseParams(target.mode, target.compositionHash))
+    .toEqual({mode: target.mode, compositionHash: target.compositionHash});
+  expect(error).not.toHaveBeenCalled();
+  expect(learnReleaseParams(target.mode, "")).toEqual({mode: target.mode});
+  expect(error.mock.calls)
+    .toEqual([["FL_LEARN_MODE and FL_LEARN_COMPOSITION_HASH must both be set or both be empty"]]);
+  error.mockRestore();
+});
+
 test("a malformed retained-credentials secret reads as no retained targets", async () => {
   const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
   const targets = retainedLearnTargets("not json");
@@ -492,6 +505,18 @@ describe("dispatching a saved Learn request", () => {
   };
   const replaying = (saved: object) => ({reserve: async <T extends object>() => saved as T});
 
+  test("refuses a pin with no session, so no written pin opens a session while the switch is off", async () => {
+    const chat = replying(); const persistence = capturing();
+    const pin = {flProtocol: "learn-v1", flLearnTarget: target};
+    await expect(provider(chat, {learnNewSessions: off}).processTurn(pin, {text: "help"}, persistence))
+      .rejects.toThrow("Learn session pin missing");
+    expect(persistence.reserved).toHaveLength(0);
+    expect(chat).not.toHaveBeenCalled();
+    await provider(chat, {learnNewSessions: off})
+      .processTurn({...pin, flSessionId: "learn-session"}, {text: "help"}, persistence);
+    expect(chat.mock.calls[0][1]).toMatchObject({sessionId: "learn-session", learn: {target}});
+  });
+
   test("refuses a Learn conversation whose pinned target is missing, before reserving anything", async () => {
     const chat = replying(); const persistence = capturing();
     await expect(provider(chat, {learnNewSessions: on})
@@ -524,5 +549,43 @@ describe("dispatching a saved Learn request", () => {
       {flProtocol: "learn-v1", flLearnTarget: target, flSessionId: "learn-session"}, {text: "help"},
       replaying(legacy))).rejects.toThrow("Learn pending request target changed");
     expect(chat).not.toHaveBeenCalled();
+  });
+});
+
+describe("following the release ForeverLearning assigns", () => {
+  const follow = {baseUrl: target.baseUrl, assignmentId: target.assignmentId};
+  const served = {mode: "clue-learn-guided-v9-20261220", compositionHash: "d".repeat(64)};
+
+  test("following sends a pin's requests, and refuses a release outside CLUE's before the question", async () => {
+    const pinnedFetch = transport();
+    const followFetch = jest.fn(async (url: string, request: RequestInit) => {
+      void url; void request;
+      return new Response(JSON.stringify({schema: "fl.quest.session.v1", session_id: "learn-session",
+        status: "prepared", content_release: "quest-learn-guided"}), {headers: {"content-type": "application/json"}});
+    });
+    await flChat({...config, fetchImpl: pinnedFetch as typeof fetch}, reserved());
+    const request = {...args(), learn: prepareLearnIntent(follow, args())};
+    await expect(flChat({...config, learn: follow, fetchImpl: followFetch as typeof fetch},
+      {...request, serializedBody: serializeFlChatBody(request)}))
+      .rejects.toMatchObject({code: "FL_LEARN_SETUP_UNCONFIRMED"});
+    expect(followFetch.mock.calls).toHaveLength(1);
+    const [followUrl, followInit] = followFetch.mock.calls[0];
+    const [pinnedUrl, pinnedInit] = pinnedFetch.mock.calls[0];
+    expect([followUrl, followInit.body, followInit.headers]).toEqual([pinnedUrl, pinnedInit.body, pinnedInit.headers]);
+  });
+
+  test("the provider saves the release that answered, and pins the conversation's later turns to it", async () => {
+    const chat = jest.fn(async (_config: unknown, request: FlChatArgs) => ({conversation: "Reply", display: "",
+      complete: true, displayComplete: true, sessionId: request.sessionId ?? "learn-session", learnRelease: served}));
+    const following = provider(chat, {config: {...config, learn: follow}, learnNewSessions: on});
+    const first = await following.processTurn({}, {text: "help"});
+    expect(chat.mock.calls[0][1].learn?.target).toEqual(follow);
+    expect(first.parentUpdate).toMatchObject({flProtocol: "learn-v1", flLearnTarget: {...follow, ...served}});
+    await following.processTurn({...first.parentUpdate, flSessionId: "learn-session"}, {text: "continue"});
+    expect(chat.mock.calls[1][1].learn?.target).toEqual({...follow, ...served});
+    expect(chat.mock.calls[1][1].sessionId).toBe("learn-session");
+    await expect(following.processTurn({flProtocol: "learn-v1", flLearnTarget: follow, flSessionId: "s"}, {text: "x"}))
+      .rejects.toThrow("Learn session pin missing");
+    expect(chat).toHaveBeenCalledTimes(2);
   });
 });

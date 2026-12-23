@@ -2,7 +2,7 @@ import { autorun } from "mobx";
 import { applyPatch, applySnapshot, getSnapshot } from "mobx-state-tree";
 import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
 import {
-  kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots
+  kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartShapeInfo
 } from "../flowchart-types";
 import { logFlowchartEvent } from "../flowchart-logging";
 
@@ -36,8 +36,8 @@ describe("FlowchartContent", () => {
       expect(content.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
       expect(rect.id).toBeTruthy();
       expect(diamond.id).not.toBe(rect.id);
-      expect({ width: rect.width, height: rect.height }).toEqual(kFlowchartMinSize.rectangle);
-      expect({ width: diamond.width, height: diamond.height }).toEqual(kFlowchartMinSize.diamond);
+      expect({ width: rect.width, height: rect.height }).toEqual(kFlowchartShapeInfo.rectangle.minSize);
+      expect({ width: diamond.width, height: diamond.height }).toEqual(kFlowchartShapeInfo.diamond.minSize);
     });
 
     it("places a shape at the given position", () => {
@@ -97,7 +97,7 @@ describe("FlowchartContent", () => {
         b: { id: "b", shape: "diamond", x: 0, y: 0, width: 300, height: 200 }
       }
     });
-    expect(content.getNode("a")).toMatchObject(kFlowchartMinSize.rectangle);
+    expect(content.getNode("a")).toMatchObject(kFlowchartShapeInfo.rectangle.minSize);
     expect(content.getNode("b")).toMatchObject({ width: 300, height: 200 });
   });
 
