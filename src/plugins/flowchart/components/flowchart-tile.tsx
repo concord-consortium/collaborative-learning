@@ -98,6 +98,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // The first end of a half-placed wire. Picking another wire tool, or putting it away, cancels it.
   const [wireStart, setWireStart] = useState<IWireEnd | null>(null);
   useEffect(() => setWireStart(null), [wireTool]);
+  // Undo or another user removing the start's shape cancels it too, so redo doesn't bring it back.
+  const wireStartRemoved = !!wireStart && !content.getNode(wireStart.node);
+  useEffect(() => { if (wireStartRemoved) setWireStart(null); }, [wireStartRemoved]);
   // The wire being dragged from a point, if any (see handleConnectStart). The point it's dragged
   // from shows as the wire's start while the drag is under way.
   const wireDragRef = useRef<IWireDrag | null>(null);
@@ -224,9 +227,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
   // same one for a loop, finishes it.
   const clickPoint = useCallback((end: IWireEnd) => {
-    if (!wireTool) return;
-    if (!wireStart || !content.getNode(wireStart.node)) {
-      // Also starts over when undo or another user has removed the start's shape.
+    // A release counts as a click on the point it was dragged from, whose shape may be gone by then.
+    if (!wireTool || !content.getNode(end.node)) return;
+    if (!wireStart) {
       setWireStart(end);
     } else {
       content.addWire(wireStart, end, wireTool);
@@ -265,6 +268,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const handleConnect = useCallback(({ target, targetHandle }: Connection) => {
     const drag = wireDragRef.current;
     if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
+    // Undo or another user may have removed the shape during the drag.
+    if (!content.getNode(drag.from.node)) return;
     content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
     announce(`Connected ${shapeName(drag.from.node)} to ${shapeName(target)}`);
