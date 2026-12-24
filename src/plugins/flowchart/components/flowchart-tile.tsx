@@ -227,7 +227,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
   // same one for a loop, finishes it.
   const clickPoint = useCallback((end: IWireEnd) => {
-    if (!wireTool) return;
+    // A release counts as a click on the point it was dragged from, whose shape may be gone by then.
+    if (!wireTool || !content.getNode(end.node)) return;
     if (!wireStart) {
       setWireStart(end);
     } else {

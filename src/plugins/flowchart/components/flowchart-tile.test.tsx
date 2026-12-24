@@ -1261,6 +1261,21 @@ describe("FlowchartToolComponent", () => {
         expect(container.querySelector(".wire-start")).toBeNull();
       });
 
+      it("doesn't connect a half-placed wire to a shape that undo removes mid-drag", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        undoAddShape(rectId);
+        under = point(container, diamondId, "top");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(canvas()); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
       it("takes nothing from a release in place after Escape", () => {
         const { container, canvas } = renderTile();
         useTool("none");
