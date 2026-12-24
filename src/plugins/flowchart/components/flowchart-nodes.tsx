@@ -250,7 +250,7 @@ export function focusNeighbor(removed: Element) {
   const index = stops.findIndex(stop => removed.contains(stop));
   const neighbor = index < 0
     ? undefined
-    : stops.find((stop, i) => i > index && !removed.contains(stop)) ?? stops[index - 1];
+    : stops.slice(index + 1).find(stop => !removed.contains(stop)) ?? stops[index - 1];
   (neighbor ?? canvas)?.focus();
 }
 

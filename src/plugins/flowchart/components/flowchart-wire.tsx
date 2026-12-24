@@ -10,7 +10,6 @@ import {
 export interface IFlowchartWireData {
   text: string;
   editor?: IFlowchartLabelEditor;
-  // What a screen reader calls the wire, given when Tab reaches it (see wireAriaLabel).
   ariaLabel?: string;
 }
 
@@ -67,7 +66,7 @@ function FlowchartWire({
   sourcePosition, targetPosition, markerStart, markerEnd, selected, data
 }: EdgeProps<IFlowchartWireData>) {
   const wireRef = useRef<SVGGElement>(null);
-  // A wire removed while it has focus passes focus on, as a shape does (see ShapeNode).
+  // Pass focus on when the wire is removed.
   useLayoutEffect(() => {
     const wire = wireRef.current;
     return () => {
