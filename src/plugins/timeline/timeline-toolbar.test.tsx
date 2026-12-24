@@ -48,9 +48,9 @@ function withNoSharedModels() {
   } as any);
 }
 
-function renderToolbarButton(content: TimelineContentModelType) {
-  const info = getToolbarButtonInfo("timeline", "add-marker");
-  if (!info) throw new Error(`Toolbar button 'add-marker' is not registered for tileType 'timeline'`);
+function renderToolbarButton(content: TimelineContentModelType, buttonName = "add-marker") {
+  const info = getToolbarButtonInfo("timeline", buttonName);
+  if (!info) throw new Error(`Toolbar button '${buttonName}' is not registered for tileType 'timeline'`);
   const Component = info.component;
   const stores = specStores();
   const model = TileModel.create({ content });
@@ -59,7 +59,7 @@ function renderToolbarButton(content: TimelineContentModelType) {
     <ModalProvider>
       <Provider stores={stores}>
         <TileModelContext.Provider value={model}>
-          <Component name="add-marker" />
+          <Component name={buttonName} />
         </TileModelContext.Provider>
       </Provider>
     </ModalProvider>
@@ -238,5 +238,60 @@ describe("Timeline toolbar — Add Time Marker button", () => {
     renderToolbarButton(content);
 
     expect(screen.getByRole("button", { name: "Add Time Marker" })).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("Timeline toolbar — Add Event button", () => {
+  const dataStart = DateTime.fromISO("2026-01-30T00:00:00.000Z");
+  const dataEnd = DateTime.fromISO("2026-02-06T00:00:00.000Z");
+
+  afterEach(() => {
+    mockedGetSharedModelManager.mockReset();
+  });
+
+  const renderButton = () => {
+    withSharedSeismogram(dataStart, dataEnd);
+    const content = TimelineContentModel.create();
+    content.setViewRange(dataStart, dataEnd);
+    renderToolbarButton(content, "add-event");
+    return content;
+  };
+  const button = () => screen.getByRole("button", { name: "Add Event" });
+
+  it("is disabled when there is no data", () => {
+    withNoSharedModels();
+    renderToolbarButton(TimelineContentModel.create(), "add-event");
+
+    expect(button()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("arms event creation when clicked and cancels it when clicked again", () => {
+    const content = renderButton();
+
+    fireEvent.click(button(), { detail: 1 });
+    expect(content.isCreatingEvent).toBe(true);
+    expect(button()).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(button(), { detail: 1 });
+    expect(content.isCreatingEvent).toBe(false);
+    expect(button()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("starts an event in the middle of the view when activated from the keyboard", () => {
+    const content = renderButton();
+
+    fireEvent.click(button(), { detail: 0 });
+
+    const { startMs, endMs } = content.pendingEvent!;
+    expect((startMs + endMs) / 2).toBe(content.viewPctToTime(50)!.toMillis());
+  });
+
+  it("turns marker placement off when armed", () => {
+    const content = renderButton();
+    content.startPlacingMarker();
+
+    fireEvent.click(button(), { detail: 1 });
+
+    expect(content.isPlacingMarker).toBe(false);
   });
 });

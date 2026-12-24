@@ -9,6 +9,7 @@ import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import "../../shared-seismogram/shared-seismogram-registration";
 import { registerTileContentInfo } from "../../../models/tiles/tile-content-info";
 import { kEventNumberAttrName } from "../../shared-seismogram/event-number-column";
+import { addStudentEvent } from "../../shared-seismogram/events-table";
 import { kWaveRunnerTileType } from "../wave-runner-types";
 import { ModelListEntry, PLACEHOLDER_MODEL_URL } from "../../../../shared/seismic/models/model-metadata";
 import { WaveRunnerContentModel, WaveRunnerContentModelType, defaultWaveRunnerContent } from "./wave-runner-content";
@@ -310,6 +311,19 @@ describe("WaveRunnerContent", () => {
       content.recordDetectedEvents();
 
       expect(content.eventsFound).toBe(3);
+      expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
+    });
+
+    it("counts only the model's events, not those a student added from a Timeline", () => {
+      const content = setupTileInDocument();
+      content.addDetectedEvents([makeEvent(1, "earthquake")]);
+      content.recordDetectedEvents();
+      addStudentEvent(content.eventsDataSet!.dataSet, {
+        windowStartMs: Date.UTC(2026, 1, 1, 5), windowEndMs: Date.UTC(2026, 1, 1, 5, 1), eventType: "Traffic",
+        createdAtMs: 0
+      });
+
+      expect(content.eventsFound).toBe(1);
       expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
     });
 

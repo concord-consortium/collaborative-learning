@@ -585,6 +585,10 @@ Common toolbar framework.
   Escape or a second press cancels. Activated from the keyboard it places the marker in the middle
   of the view and moves focus to it. Disabled while the tile has no data, and while a marker
   within the loaded data exists.
+- `add-event`: Toggle event creation; the next click on the graph opens a 90-second event window
+  in a 6-minute view, with a type picker and Save Event. Escape or a second press cancels. Activated
+  from the keyboard it opens the window in the middle of the view and moves focus to the picker.
+  Disabled while the tile has no data.
 
 Defaults:
 
@@ -593,6 +597,7 @@ Defaults:
 - `["data-set-view", "BarGraph"]`
 - `|`
 - `add-marker`
+- `add-event`
 - `|`
 - `zoom-in`
 - `zoom-out`

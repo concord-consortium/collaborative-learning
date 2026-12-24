@@ -1,5 +1,6 @@
 import { observer } from "mobx-react";
 import React, { useEffect, useLayoutEffect, useRef } from "react";
+import { useResizeDetector } from "react-resize-detector";
 import ScrollArrowIcon from "../../../assets/scroll-arrow-small-icon.svg";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
@@ -16,14 +17,18 @@ import { Timeline } from "./timeline";
 import { getContentControls } from "./timeline-content-controls";
 import { TimelineInfoButton } from "./timeline-info-button";
 import { TimelineKey } from "./timeline-key";
+import { kTimelineKeyBottomMargin } from "../timeline-types";
 import "../timeline-toolbar";
 import "./timeline-tile.scss";
+
+// A selected or focused tile has a 1px border above and below, on both its frame and its content.
+const kTileBordersHeight = 4;
 
 // The design zero-pads; Luxon's locale short date doesn't.
 const kRunDateFormat = "MM/dd/yyyy";
 
 export const TimelineComponent: React.FC<ITileProps> = observer(function TimelineComponent({
-  model, readOnly, tileElt, onRegisterTileApi, onUnregisterTileApi
+  model, readOnly, tileElt, onRegisterTileApi, onUnregisterTileApi, onRequestRowHeight
 }) {
   const content = useTimelineContent();
 
@@ -44,14 +49,17 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
     getContentControls(timelineContainerRef.current)[0]?.focus();
   });
 
-  // Placement mode outlives the toolbar that armed it: deselecting the tile takes the button away
-  // but leaves the flag set, so a later click on the plot would place a marker instead of zooming.
+  // Placement and event-creation modes outlive the toolbar that armed them: deselecting the tile
+  // takes the button away but leaves the flag set, so a later click on the plot would place a
+  // marker or start an event instead of zooming.
   // Only the editable pane decides this. Selection is by tile id, so every pane showing the
   // document agrees on it -- one owner keeps them from racing over a flag they all share.
   const isSelected = ui.isSelectedTile(model);
   useEffect(() => {
-    if (!readOnly && !isSelected && content.isPlacingMarker) content.stopPlacingMarker();
-  }, [content, content.isPlacingMarker, isSelected, readOnly]);
+    if (readOnly || isSelected) return;
+    if (content.isPlacingMarker) content.stopPlacingMarker();
+    if (content.isCreatingEvent) content.cancelEventCreation();
+  }, [content, content.isPlacingMarker, content.isCreatingEvent, isSelected, readOnly]);
 
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;
@@ -64,6 +72,24 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
       ? content.canSelectPrev(hiddenEventTypes.types) : content.canSelectNext(hiddenEventTypes.types);
     if (hadFocus && !staysEnabled) refocusContentRef.current = true;
   };
+
+  // End the tile just under the Event Key, which wraps to a second row in a narrow tile. Safe from
+  // feedback: where the Key ends depends on the tile's width, not its height. Read-only panes don't
+  // ask, as in the Wave Runner: they share the row model with the editable one at another width.
+  const { height: containerHeight } = useResizeDetector({ targetRef: timelineContainerRef });
+  useEffect(() => {
+    const tileContent = timelineContainerRef.current?.closest<HTMLElement>(".timeline-tile");
+    const key = tileContent?.querySelector(".timeline-key");
+    if (readOnly || !tileContent || !key || !containerHeight) return;
+    // Bounding rects are in screen pixels, which a four-up cell's CSS scale shrinks; the row height
+    // is in layout pixels.
+    const contentRect = tileContent.getBoundingClientRect();
+    const scale = tileContent.offsetHeight ? contentRect.height / tileContent.offsetHeight : 1;
+    // From inside the borders, which come and go with selection and focus: room is kept for all four.
+    const keyBottom = (key.getBoundingClientRect().bottom - contentRect.top) / scale - tileContent.clientTop
+      + tileContent.scrollTop;
+    onRequestRowHeight(model.id, Math.ceil(keyBottom) + kTimelineKeyBottomMargin + kTileBordersHeight);
+  }, [containerHeight, model.id, onRequestRowHeight, readOnly]);
 
   // Select the tile as TileComponent would, except that a modifier-click on the graph (Shift-click
   // zooms out) keeps this the only selected tile rather than toggling it out of the selection.

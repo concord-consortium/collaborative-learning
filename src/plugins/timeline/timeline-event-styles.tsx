@@ -1,9 +1,9 @@
 import React from "react";
 
 /**
- * The event color words, in the order `eventTypeColorWords` hands them out, each with the shape
- * that lets its type be told apart without color. `timeline-event-colors.scss` holds the matching
- * `$event-colors` map; `event-overlay.styles.test.ts` asserts the two lists agree.
+ * The event color words, each with the shape that lets its type be told apart without color.
+ * `timeline-event-colors.scss` holds the matching `$event-colors` map; `event-overlay.styles.test.ts`
+ * asserts the two lists agree.
  *
  * Shapes are drawn in a 12x12 box, inset by half the 1px outline.
  */
@@ -17,7 +17,7 @@ export const kEventStyles: { colorWord: string, shape: React.ReactNode }[] = [
   { colorWord: "purple", shape: <polygon points="6,0.5 11.5,6 6,11.5 0.5,6" /> }
 ];
 
-/** Types past the six share this. */
+/** Unknown, and any type without a color of its own, shares this. */
 export const kDefaultEventShape = <text x="6" y="11" textAnchor="middle">?</text>;
 
 export const kEventShapes: Record<string, React.ReactNode> =

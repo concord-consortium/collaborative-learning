@@ -17,9 +17,9 @@ import { useHiddenEventTypes } from "./hidden-event-types-context";
 import "./full-timeline.scss";
 
 /**
- * The whole record in a strip below the plot, with an overlay marking the part the plot shows,
- * and the scrollbar beneath it. Dragging the overlay or the scrollbar thumb moves the view, and a
- * press elsewhere on either centers the view there. Read-only, both only display the view.
+ * The whole record in a strip below the plot, with an overlay marking the part the plot shows.
+ * Dragging the overlay moves the view, and a press elsewhere on the strip centers the view there.
+ * A hidden scrollbar thumb does the same from the keyboard. Read-only, the strip only displays the view.
  */
 export const FullTimeline = observer(function FullTimeline() {
   const content = useTimelineContent();
@@ -50,9 +50,10 @@ const FullTimelineStrip = observer(function FullTimelineStrip({
   const readOnly = useReadOnlyContext();
   const stripRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  // The strip and the scrollbar can each be scrubbing at once; the view as the first one began
+  // The strip and the hidden scrollbar can each be scrubbing at once; the view as the first one began
   const scrubCountRef = useRef(0);
   const scrubStartViewRef = useRef({ start: 0, end: 0 });
+  const scrubOriginRef = useRef<ReturnType<TimelineContentModelType["panOrigin"]>>();
   const { announcerRef, announce } = useLiveAnnouncer();
 
   const totalStart = dataStartTime.toMillis();
@@ -61,21 +62,29 @@ const FullTimelineStrip = observer(function FullTimelineStrip({
   const viewEnd = content.viewEndMs ?? totalEnd;
   const toPct = (ms: number) => (ms - totalStart) / (totalEnd - totalStart) * 100;
 
-  const handleViewChange = (start: number, end: number) => {
+  // A scrub or a scrollbar key only moves the view. Its width is read from the model rather than taken
+  // from the gesture, which measured it before any running zoom finished.
+  const handleViewChange = (start: number) => {
+    content.settleViewAnimation();
+    const rangeMs = content.viewRangeMs;
+    if (rangeMs === undefined) return;
     // Whole milliseconds, so that rounding can't change the width of the view as it moves
-    const startMs = Math.round(start);
-    content.setViewRange(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(end - start)));
+    const startMs = Math.max(totalStart, Math.min(Math.round(start), totalEnd - Math.round(rangeMs)));
+    content.panView(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + Math.round(rangeMs)),
+      scrubOriginRef.current);
   };
   // Each scrub is saved, and undone, as a single change.
   const handleScrubStart = () => {
     if (scrubCountRef.current++ === 0) {
       scrubStartViewRef.current = { start: content.viewStartMs ?? 0, end: content.viewEndMs ?? 0 };
+      scrubOriginRef.current = content.panOrigin();
     }
     content.beginViewPreview();
   };
   const handleScrubEnd = () => {
     content.endViewPreview();
     if (--scrubCountRef.current > 0) return;
+    scrubOriginRef.current = undefined;
     const { start, end } = scrubStartViewRef.current;
     if (content.viewStartMs !== start || content.viewEndMs !== end) announce(describeView(content));
   };
