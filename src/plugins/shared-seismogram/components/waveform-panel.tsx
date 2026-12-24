@@ -71,6 +71,14 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
     };
   }, [stationInfo, startTime, endTime, pixelWidth, seismicQueryService, cacheVersion]);
 
+  // Let the service evict this panel's data once the panel is hidden or stops showing the station
+  const isHidden = pixelWidth === 0;
+  useEffect(() => {
+    if (!stationInfo || isHidden) return;
+    const callerId = callerIdRef.current;
+    return () => seismicQueryService.releaseViewport(callerId);
+  }, [seismicQueryService, stationInfo, isHidden]);
+
   // Query and render
   const queryResult = (stationInfo && pixelWidth > 0)
     ? seismicQueryService.query({
@@ -81,15 +89,22 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
   // Track whether the chart is in envelope mode so we can detect structural changes
   const isEnvelopeRef = useRef<boolean | null>(null);
   // Store the current amplitude range in a ref so the uPlot range callback can read it
-  const amplitudeRangeRef = useRef(0);
+  const amplitudeMaxRangeRef = useRef(0);
+  const amplitudeMinRangeRef = useRef(0);
 
   // Create uPlot when needed (structural changes)
   useEffect(() => {
     if (!containerRef.current || !queryResult) return;
 
-    const isEnvelope = queryResult.level !== "raw";
-    amplitudeRangeRef.current = queryResult.amplitudeRange * AMPLITUDE_RANGE_SCALAR;
+    const { amplitudeRange, average, dataRange: { min, max }, level } = queryResult;
+    const isEnvelope = level !== "raw";
     const data = queryResult.data as uPlot.AlignedData;
+
+    // Determine the y range of the waveform
+    const range = min === max ? amplitudeRange : Math.max(Math.abs(max - average), Math.abs(average - min));
+    const scaledRange = range * AMPLITUDE_RANGE_SCALAR;
+    amplitudeMaxRangeRef.current = average + scaledRange;
+    amplitudeMinRangeRef.current = average - scaledRange;
 
     // If the series structure hasn't changed, update in place
     if (uplotRef.current && isEnvelopeRef.current === isEnvelope) {
@@ -114,7 +129,7 @@ export const WaveformPanel: React.FC<WaveformPanelProps> = observer(function Wav
       scales: {
         x: { time: true },
         y: {
-          range: () => [-amplitudeRangeRef.current, amplitudeRangeRef.current],
+          range: () => [amplitudeMinRangeRef.current, amplitudeMaxRangeRef.current],
         },
       },
       axes: [

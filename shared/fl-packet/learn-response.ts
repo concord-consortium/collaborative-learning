@@ -1,21 +1,33 @@
 // Public Learn stream verifier, pinned from examples/quest/quest.ts at 88692e7281ca37d1ccbcb25c70014494d6540fae.
 // Transport validation only; teaching text is preserved verbatim.
+// Differences from that copy:
+// - questReceipt requires its seven keys and accepts keys added after them (upstream requires exactly the seven).
+// - A later safety_update for the same turn can raise the level, never lower it (upstream has no safety_update),
+//   so the level returned is the turn's final level: the highest of its safety_status and any safety_update.
+// - presentationPacket: a reply from CLUE's native releases carries only the display part, which holds the packet
+//   (upstream requires conversation and display).
+// - Only the stream verifier is vendored: upstream's parseQuestResponse, execute and main are left out.
+// - CRLF is normalized with replace(/\r\n/g) rather than replaceAll, with the same behavior.
+// - The safety receipt check is the exported isSafetyReceipt, so the early-reply watcher checks receipts the same way.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
 function questReceipt(q: Row) {
   const keys = ['mode', 'posture', 'composition_hash', 'turn_index', 'team_dialog', 'repairs', 'validation_failures'];
-  return q && Object.keys(q).length === keys.length && Object.keys(q).every(k => keys.includes(k))
+  return q && typeof q === 'object' && !Array.isArray(q) && keys.every(k => Object.prototype.hasOwnProperty.call(q, k))
     && typeof q.mode === 'string' && /^[a-z0-9][a-z0-9-]{0,99}$/.test(q.mode) && ['guided', 'feedback', 'explain', 'diagnostic'].includes(q.posture)
     && typeof q.composition_hash === 'string' && /^[a-f0-9]{64}$/.test(q.composition_hash) && Number.isSafeInteger(q.turn_index) && q.turn_index >= 0 && typeof q.team_dialog === 'boolean'
     && ['repairs', 'validation_failures'].every(k => Array.isArray(q[k]) && q[k].length <= 64 && q[k].every((v: unknown) => typeof v === 'string' && /^[a-z_]+(?::[a-z_]+)?$/.test(v)));
+}
+export function isSafetyReceipt(s: Row | undefined) {
+  return !!s && s.schema_version === 1 && ['unknown', 'clear', 'watch', 'warning', 'critical'].includes(s.level)
+    && s.evaluated === (s.level !== 'unknown') && ['none', 'support', 'escalate'].includes(s.response_action) && ['governed_turn', 'backstop'].includes(s.source);
 }
 const rank = (level: unknown) => ['clear', 'watch', 'warning', 'critical'].indexOf(level as string);
 function verify(result: Row, requireEnd = false, presentationPacket = false) {
   const s = result.safety_status, c = result.commercial;
   if (!result.request_id || !result.session_id || result.stop_reason !== 'end_turn' || typeof result.session_ended !== 'boolean'
     || requireEnd && !result.session_ended || !questReceipt(result.quest)
-    || s?.type !== 'safety_status' || s.schema_version !== 1 || !['unknown', 'clear', 'watch', 'warning', 'critical'].includes(s.level)
-    || s.evaluated !== (s.level !== 'unknown') || !['none', 'support', 'escalate'].includes(s.response_action) || !['governed_turn', 'backstop'].includes(s.source)
+    || s?.type !== 'safety_status' || !isSafetyReceipt(s)
     || !c || !['listing', 'band', 'rate_version'].every(k => typeof c[k] === 'string' && c[k])
     || ![0, 1].includes(c.billable_units) || !Number.isSafeInteger(c.charge?.amount_micro_usd) || c.charge.amount_micro_usd < 0 || c.charge.currency !== 'USD'
     || !['settled', 'released', 'reserved'].includes(c.settlement) || (c.billable_units === 0 && c.charge.amount_micro_usd !== 0)

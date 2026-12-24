@@ -18,9 +18,13 @@ import { layoutLabel, normalizeLabel } from "../flowchart-label";
 import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
+import {
+  getShapeId, getTabbableWire, getTabStops, getWireId, isInLabelEditor, isInShape, kCanvasClass, kPointClass,
+  kShapeClass, kWireClass
+} from "./flowchart-dom";
 import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
 import {
-  flowchartTabStops, IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle, shapeAriaLabel
+  IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle, shapeAriaLabel
 } from "./flowchart-nodes";
 import { IFlowchartWireData, kFlowchartEdgeTypes, wireAriaLabel } from "./flowchart-wire";
 import "reactflow/dist/style.css";
@@ -53,7 +57,7 @@ interface IWireDrag { from: IWireEnd; connected: boolean; cancelled?: boolean; }
 
 /** The shape and point of the connection point an element is in, if it is in one. */
 function pointEnd(elt: Element): IWireEnd | undefined {
-  const pointElt = elt.closest<HTMLElement>(".flowchart-point");
+  const pointElt = elt.closest<HTMLElement>(`.${kPointClass}`);
   const node = pointElt?.dataset.nodeid;
   const point = pointElt?.dataset.handleid;
   return node && isFlowchartPoint(point) ? { node, point } : undefined;
@@ -94,6 +98,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // The first end of a half-placed wire. Picking another wire tool, or putting it away, cancels it.
   const [wireStart, setWireStart] = useState<IWireEnd | null>(null);
   useEffect(() => setWireStart(null), [wireTool]);
+  // Undo or another user removing the start's shape cancels it too, so redo doesn't bring it back.
+  const wireStartRemoved = !!wireStart && !content.getNode(wireStart.node);
+  useEffect(() => { if (wireStartRemoved) setWireStart(null); }, [wireStartRemoved]);
   // The wire being dragged from a point, if any (see handleConnectStart). The point it's dragged
   // from shows as the wire's start while the drag is under way.
   const wireDragRef = useRef<IWireDrag | null>(null);
@@ -149,14 +156,17 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const cancelLabelEdit = useCallback(() => updateLabelEdit(null), [updateLabelEdit]);
 
   // Undo or another user can remove the shape or wire being edited. The edit ends, and focus goes
-  // back to the canvas unless it has already moved somewhere else. A removed shape passes focus on itself.
+  // back to the canvas unless it has already moved somewhere else.
   const edited = labelEdit && !readOnly ? getLabeled(labelEdit.id) : undefined;
   useEffect(() => {
     if (labelEdit && !edited) {
       updateLabelEdit(null);
       const focused = document.activeElement;
-      const wireEditor = focused?.closest(".flowchart-label-editor") && !focused.closest(".flowchart-node");
-      if (focused === document.body || wireEditor) {
+      const isFocusLost = focused === document.body;
+      // When a wire is removed, focus moves from its label to the canvas. When a shape is removed,
+      // ShapeNode moves focus to a nearby shape instead.
+      const isInWireLabelEditor = isInLabelEditor(focused) && !isInShape(focused);
+      if (isFocusLost || isInWireLabelEditor) {
         canvasRef.current?.focus();
       }
     }
@@ -217,9 +227,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
   // same one for a loop, finishes it.
   const clickPoint = useCallback((end: IWireEnd) => {
-    if (!wireTool) return;
-    if (!wireStart || !content.getNode(wireStart.node)) {
-      // Also starts over when undo or another user has removed the start's shape.
+    // A release counts as a click on the point it was dragged from, whose shape may be gone by then.
+    if (!wireTool || !content.getNode(end.node)) return;
+    if (!wireStart) {
       setWireStart(end);
     } else {
       content.addWire(wireStart, end, wireTool);
@@ -258,6 +268,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const handleConnect = useCallback(({ target, targetHandle }: Connection) => {
     const drag = wireDragRef.current;
     if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
+    // Undo or another user may have removed the shape during the drag.
+    if (!content.getNode(drag.from.node)) return;
     content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
     announce(`Connected ${shapeName(drag.from.node)} to ${shapeName(target)}`);
@@ -289,7 +301,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   const handlePressCapture = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     userSelectTile(ui, model, { append: false, readOnly, container: containerContext.model });
     // A press anywhere else in the tile saves the edit. Blur alone misses presses React Flow cancels.
-    if (!(e.target as HTMLElement).closest(".flowchart-label-editor")) saveLabelEdit();
+    if (!isInLabelEditor(e.target as HTMLElement)) saveLabelEdit();
   }, [containerContext.model, model, readOnly, saveLabelEdit, ui]);
 
   // While a wire tool is in use, Escape on the canvas or a point cancels a half-placed or dragged wire,
@@ -331,8 +343,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     // Only when the canvas, a shape, a wire or a point has focus, not a zoom button, link or label editor.
     const target = e.target as HTMLElement;
     const focusedPoint = pointEnd(target);
-    const onShapeOrWire = target.classList.contains("flowchart-node") || target.classList.contains("flowchart-wire");
-    if ((target !== e.currentTarget && !onShapeOrWire && !focusedPoint) || readOnly) return;
+    const isCanvasShapeOrWire = target === e.currentTarget
+      || target.classList.contains(kShapeClass) || target.classList.contains(kWireClass);
+    if (!(isCanvasShapeOrWire || focusedPoint) || readOnly) return;
     const otherModifiers = e.metaKey || e.ctrlKey || e.altKey;
     const noModifiers = !e.shiftKey && !otherModifiers;
     // Enter or Space on a focused point starts or finishes a wire, as a click on it does. The point's
@@ -340,17 +353,20 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (focusedPoint) {
       if (noModifiers && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
+        // Kept from document listeners too, such as Read Aloud's Space to pause.
+        e.stopPropagation();
         // Holding the key down doesn't also finish the wire it started, as a loop.
         if (!e.repeat) clickPoint(focusedPoint);
       }
       return;
     }
     // Enter or Space on a focused shape or wire selects it alone. Enter on one already selected edits
-    // its label instead, as in the Drawing tile. With Shift, either key adds it to the selection or
-    // takes it out.
-    const focusedId = target.closest(".react-flow__node")?.getAttribute("data-id") ?? target.dataset.wireid;
+    // its label instead. With Shift, either key adds it to the selection or takes it out.
+    const focusedId = getShapeId(target) ?? getWireId(target);
     if (focusedId && !otherModifiers && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
+      // Kept from document listeners too, such as Read Aloud's Space to pause.
+      e.stopPropagation();
       if (e.shiftKey) {
         const selected = new Set(content.selectedIds);
         if (!selected.delete(focusedId)) selected.add(focusedId);
@@ -443,7 +459,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         <BasicEditableTileTitle />
         {!readOnly && <div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
         <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-        <div className={classNames("flowchart-canvas", { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
+        <div className={classNames(kCanvasClass, { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
             ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown} onClickCapture={handleWireClick}>
           <ReactFlow
             id={flowId}
@@ -513,20 +529,23 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               // with nothing focusable, so they are only reported while there is something.
               getContentElement={() => {
                 const viewport = canvasRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
-                return viewport?.querySelector("[tabindex='0']") ? viewport : undefined;
+                return viewport && getTabStops(viewport).length ? viewport : undefined;
               }}
-              // Tab walks the order flowchartTabStops gives, rather than the page's, which has every
+              // Tab walks the order getTabStops gives, rather than the page's, which has every
               // wire before any shape. Geometry's content Tab handler does the same.
               focusContent={({ entryMode }) => {
-                const stops = canvasRef.current ? flowchartTabStops(canvasRef.current) : [];
+                const stops = getTabStops(canvasRef.current);
                 const stop = entryMode === "reverse" ? stops[stops.length - 1] : stops[0];
                 stop?.focus();
                 return !!stop;
               }}
               tabHandlers={{
                 content: (e, reverse) => {
-                  const stops = canvasRef.current ? flowchartTabStops(canvasRef.current) : [];
-                  const index = stops.findIndex(stop => stop === document.activeElement);
+                  const stops = getTabStops(canvasRef.current);
+                  // A label's text box goes on from the shape it's in or the wire it labels.
+                  const focused = document.activeElement;
+                  const current = getTabbableWire(focused) ?? focused;
+                  const index = stops.findIndex(stop => stop.contains(current));
                   const next = index < 0 ? undefined : stops[index + (reverse ? -1 : 1)];
                   if (!next) return "exit";
                   e.preventDefault();

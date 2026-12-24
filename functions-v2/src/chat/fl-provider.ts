@@ -20,7 +20,8 @@ import {parseResponsePacket, replyText, responseHighlights} from "../../../share
 import {flChat, FlChatArgs, FlClientConfig, serializeFlChatBody, learnCredential} from "./fl-client";
 import {TurnResult, TutorProvider, TurnPersistence} from "./provider";
 import {FlDeliveryError} from "./fl-delivery-error";
-import {prepareLearnIntent} from "./fl-learn-client";
+import {LearnEarlyReply, prepareLearnIntent} from "./fl-learn-client";
+import {SafetyLevel} from "../../../shared/chat-tutor-safety";
 
 /** A document to describe, and the two things the packet must say about it. */
 export interface FlDocument {
@@ -75,7 +76,12 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
 
   return {
     async processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult> {
-      if (parent.flProtocol === "learn-v1" && !parent.flLearnTarget) throw new Error("Learn session pin missing");
+      // A Learn conversation's saved target names the release of its current session: mode and hash. The
+      // pin is written with its session, so a pin alone was written by a client and must not open a session.
+      if (parent.flProtocol === "learn-v1" && (!parent.flSessionId ||
+          !parent.flLearnTarget?.mode || !parent.flLearnTarget.compositionHash)) {
+        throw new Error("Learn session pin missing");
+      }
       const prepare = async (): Promise<PreparedFlTurn> => {
         // trace_id identifies the conversation, request_id the turn within it, so a reader can put
         // one turn's packet beside the reply it produced.
@@ -189,7 +195,16 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
       if (prepared.request.prompt.trim() === "/end" && !prepared.request.sessionId) {
         throw new FlDeliveryError("failed", "FL_NO_CONFIRMED_SESSION_TO_CLOSE");
       }
-      const stream = await chat(config, {...prepared.request, serializedBody: prepared.serializedBody});
+      // A Learn turn's checked reply can be shown before the rest of its turn arrives (see EarlyReply).
+      const showEarly = persistence?.showEarly;
+      const onRelease = prepared.request.learn && showEarly ? async (early: LearnEarlyReply) => showEarly({
+        assistantText: early.text, ...(early.highlights.length ? {highlights: early.highlights} : {}),
+        ...(early.safetyLevel ? {safetyLevel: early.safetyLevel} : {}), requestId: context.envelope.trace.request_id,
+      }) : undefined;
+      const raiseEarly = persistence?.raiseEarly;
+      const onRaise = onRelease && raiseEarly ? async (level: SafetyLevel) => raiseEarly(level) : undefined;
+      const stream = await chat(config, {...prepared.request, serializedBody: prepared.serializedBody,
+        ...(onRelease ? {onRelease} : {}), ...(onRaise ? {onRaise} : {})});
 
       // `complete` is set by the stream's own `done` event, so its absence means the connection
       // ended before ForeverLearning said it had finished. Refusing here rather than further down
@@ -222,7 +237,8 @@ export function createFlProvider(args: FlProviderArgs): TutorProvider {
       const parentUpdate = {...prepared.parentUpdate};
       if (prepared.request.learn) {
         parentUpdate.flProtocol = "learn-v1";
-        parentUpdate.flLearnTarget = prepared.request.learn.target;
+        // The release that answered (see LearnConfig).
+        parentUpdate.flLearnTarget = {...prepared.request.learn.target, ...stream.learnRelease};
       }
 
       if (parentUpdate.flTraceId === parent.flTraceId) delete parentUpdate.flTraceId;

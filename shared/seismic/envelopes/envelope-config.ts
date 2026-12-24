@@ -82,5 +82,8 @@ export function getTileBaseUrl() {
   return `https://${getS3Bucket()}.s3.amazonaws.com/`;
 }
 
-/** Duration of each raw data fetch chunk in seconds. */
+/**
+ * Duration of each raw data fetch chunk in seconds. It must divide a day evenly, since each chunk
+ * is read from a single day's file.
+ */
 export const RAW_CHUNK_DURATION = 7200; // 2 hours

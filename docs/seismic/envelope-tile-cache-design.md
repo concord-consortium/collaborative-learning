@@ -50,7 +50,7 @@ Each pixel on the x-axis should map to approximately one envelope point. When th
 
 Users are expected to view at most ~1 year of data at once. The coarsest envelope level should target **less than** the maximum view so it covers a useful zoom range — if L0 is tuned for exactly the maximum, it's only active at that single zoom level and becomes nearly useless.
 
-We store **3 envelope levels** (L0–L2) and fetch raw data directly from EarthScope for views below L2's range. A 4th envelope level (finer than L2) would have tens of millions of points per station-year — too expensive to store. At the L2→raw transition, a raw data fetch is small enough (tens to hundreds of KB) that skipping the 4th level is practical.
+We store **3 envelope levels** (L0–L2) and fetch raw data directly from EarthScope for views below L2's range. A 4th envelope level (finer than L2) would have tens of millions of points per station-year — too expensive to store. At the L2→raw transition, a raw data fetch is small enough (one or two 2-hour chunks, under 2 MB each at 200 Hz) that skipping the 4th level is practical.
 
 The scale factor K ≈ 100 between adjacent levels keeps data loaded at transitions reasonable (~100,000 points = ~400 KB).
 
@@ -150,8 +150,6 @@ Fixed point count (Option A) is simpler to implement and matches the uniform sto
 
 Raw data is not stored in the tile cache — it is fetched on demand from EarthScope when the user zooms in. Only envelope levels L0–L2 are stored.
 
-**Note on raw data fetching:** When the Timeline tile fetches raw data for zoomed-in views, requests should be aligned to fixed 1-minute time boundaries rather than using the exact visible time range. This way, when multiple students zoom into the same region, their requests hit the same CloudFront cache keys instead of each generating a unique request that must be forwarded to EarthScope. At 200 Hz, 1 minute of raw data is ~48 KB, which downloads in under 0.5 seconds even on a slow school network (1 Mbps). This matters because zooming and scrolling can trigger multiple fetches in quick succession — larger chunks (e.g., 10 minutes = ~480 KB = ~3.8 seconds at 1 Mbps) would feel sluggish for interactive exploration. Note that this 1-minute boundary is intentionally different from the 10-minute coverage bitmap windows in the [event database](event-database-design.md). The coverage bitmap tracks whether the ML model has processed a time range, which is a bulk operation where coarser granularity keeps storage compact. Raw data fetching serves interactive zooming, where responsiveness matters more than minimizing the number of cache keys.
-
 | Level | Points / year | Raw size | Gzipped (measured) |
 |-------|---------------|----------|--------------------|
 | L0    | ~2,000        | 8 KB     | negligible         |
@@ -159,6 +157,22 @@ Raw data is not stored in the tile cache — it is fetched on demand from EarthS
 | L2    | ~20,000,000   | 80 MB    | ~4–6 MB            |
 
 L2 dominates at ~97% of total storage. For 1 station-year, total envelope storage is roughly **4–6 MB** gzipped. These figures are based on measured tile sizes from a ~7-day sample (station K204, channel HNZ): L2 tiles averaged ~4.3 KB gzipped vs 80 KB raw (~5% compression ratio). The high compressibility comes from sparse data (sentinel-filled gaps) and smooth amplitude patterns. These estimates are for the 6-month L0 configuration — see the [comparison table in Resolution levels](#resolution-levels) for how storage changes with different L0 targets.
+
+## Raw data
+
+Zoomed in past L2's range, the Timeline draws raw samples. `SeismicQueryService` loads them in fixed 2-hour chunks (`RAW_CHUNK_DURATION`) rather than for the exact visible time range, so students looking at the same period share CloudFront's copy instead of each sending a new request to EarthScope. A chunk at 200 Hz measured 1.75 MB, so the first view of a new period is slow on a poor connection: about 14 seconds at 1 Mbps. Scrolling within the chunk is then immediate.
+
+A chunk comes from the first of these that has it:
+
+1. **Memory.** The service keeps up to 200 MB of decoded samples (`MAX_RAW_CACHE_BYTES`) and evicts the least recently used chunks beyond that. It never evicts a chunk that is on screen, even if that takes it over the limit. At 200 Hz a chunk is about 11.5 MB.
+2. **A saved day file.** Computing envelopes and running the model save each day's raw data on the device, in the browser's origin private file system (OPFS). Viewing reads those files but never writes them.
+3. **The network**, through the browser's own cache.
+
+A chunk stops loading once no waveform on screen shows it.
+
+Data can reach EarthScope late, so a copy made soon after recording may have gaps that are filled in later. A day file or a copy in the browser's cache is therefore reused only if it was made at least a week after its data ended (`RAW_DATA_SETTLE_SECONDS`). Newer data is downloaded each time it isn't in memory.
+
+CloudFront keeps the proxy's replies for a year, so newer data is asked for on the proxy's `live` path, which it keeps for five minutes. CloudFront's copies are shared by all users, so a chunk requested on the `cached` path while its data was still recent would be served to everyone for that year.
 
 ## Missing and partial data
 

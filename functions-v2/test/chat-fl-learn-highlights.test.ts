@@ -1,8 +1,9 @@
 import {ContextPacket} from "../../shared/fl-packet/packet";
-import {parseLearnCluePacket} from "../../shared/fl-packet/learn-highlight-response";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import {kLearnCluePacketContract, parseLearnCluePacket} from "../../shared/fl-packet/learn-highlight-response";
+import auditRelease from "./learn-audit-release.json";
 import {flLearnChat, prepareLearnIntent} from "../src/chat/fl-learn-client";
 import {createFlProvider} from "../src/chat/fl-provider";
+import {FlChatArgs} from "../src/chat/fl-client";
 const target = {baseUrl: "https://learn.example.test", assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   mode: auditRelease.mode, compositionHash: auditRelease.compositionHash};
 const context = {schema_version: "clue.context_packet.v2", envelope: {trace: {request_id: "trace-t1"},
@@ -40,14 +41,21 @@ test("Learn complete stream produces the exact reply and bound highlights withou
 });
 
 test.each([
-  {mode: "clue-learn-other-20261201"}, {compositionHash: "b".repeat(64)},
-])("a target other than the audit release %j is refused before any request", async (change) => {
+  {mode: "quest-learn-guided"}, {mode: [target.mode] as unknown as string}, {compositionHash: "not-a-hash"},
+])("a target outside CLUE's family, or with a malformed hash, %j is refused before any request", async (change) => {
   const fetcher = transport();
   expect(() => prepareLearnIntent({...target, ...change}, args)).toThrow("Unknown CLUE release pin");
   const intent = prepareLearnIntent(target, args);
   await expect(flLearnChat("test", args, {...intent, target: {...target, ...change}}, fetcher))
     .rejects.toThrow("Unknown CLUE release pin");
   expect(fetcher).not.toHaveBeenCalled();
+});
+test.each([
+  {mode: "clue-learn-other-20261201"}, {compositionHash: "b".repeat(64)},
+])("a CLUE release pin %j is sent, and refused when the receipt names another", async (change) => {
+  const pin = {...target, ...change};
+  await expect(flLearnChat("test", args, prepareLearnIntent(pin, args), transport()))
+    .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
 });
 test("Learn first-turn recovery reuses setup and turn identities plus the reserved target snapshot", async () => {
   const fresh = {...args, sessionId: undefined};
@@ -166,6 +174,28 @@ test("provider forwards verified Learn highlights into the durable turn result",
   learnNewSessions: async () => true});
   expect((await provider.processTurn({}, {text: args.prompt})).highlights).toEqual(highlights);
 });
+test("provider passes a Learn reply released early, and any raise, to the drain", async () => {
+  const highlights = [{tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}];
+  const chat = jest.fn(async (_config: unknown, request: FlChatArgs) => {
+    await request.onRelease!({text: "Reply", highlights, safetyLevel: "watch"});
+    await request.onRaise!("critical");
+    return {conversation: "Reply", display: "", learnHighlights: highlights, complete: true, displayComplete: true,
+      sessionId: "learn-session"};
+  });
+  const provider = createFlProvider({config: {baseUrl: "https://legacy.example.test", solutionId: "concordclue",
+    apiKey: "legacy", learnApiKey: "learn", learn: target}, catalogCommit: "a".repeat(40),
+  protection: {classes: ["protected_threshold_value"], patternRefs: ["protected:brain-1"]},
+  readDocument: async () => undefined, resolveUserId: () => args.userId, newTraceId: () => "trace", chat,
+  learnNewSessions: async () => true});
+  const showEarly = jest.fn(async () => undefined);
+  const raiseEarly = jest.fn(async () => undefined);
+  await provider.processTurn({}, {text: args.prompt},
+    {reserve: async (prepare) => prepare(), showEarly, raiseEarly});
+  const requestId = chat.mock.calls[0][1].context.envelope.trace.request_id;
+  expect(requestId).toEqual(expect.any(String));
+  expect(showEarly.mock.calls).toEqual([[{assistantText: "Reply", highlights, safetyLevel: "watch", requestId}]]);
+  expect(raiseEarly.mock.calls).toEqual([["critical"]]);
+});
 test("a packet over 34000 bytes is refused even when its text is within the character cap", () => {
   const m = model(); m.learner_message.text = "€".repeat(12000);
   expect(Array.from(m.learner_message.text)).toHaveLength(12000);
@@ -188,4 +218,96 @@ test.each([
   const ambiguous = structuredClone(context); mutate(ambiguous);
   expect(parseLearnCluePacket(JSON.stringify(model()), ambiguous))
     .toEqual({text: model().learner_message.text, highlights: []});
+});
+
+describe("following the release ForeverLearning assigns", () => {
+  const follow = {baseUrl: target.baseUrl, assignmentId: target.assignmentId};
+  const opening = {...args, sessionId: undefined};
+  const served = {mode: "clue-learn-guided-v9-20261220", compositionHash: "d".repeat(64)};
+  const releaseOf = (source: string, to: {mode: string; compositionHash: string}) =>
+    source.split(target.mode).join(to.mode).split(target.compositionHash).join(to.compositionHash);
+  const server = (reply: string, setup: Record<string, unknown> = {}) =>
+    jest.fn(async (url: string | URL | Request) => String(url).endsWith("/v1/quest/sessions") ?
+      new Response(JSON.stringify({schema: "fl.quest.session.v1", session_id: "learn-session", status: "prepared",
+        content_release: served.mode, ...setup}), {headers: {"content-type": "application/json"}}) :
+      new Response(reply, {headers: {"content-type": "text/event-stream"}}));
+
+  test("a new conversation takes a release this client has never seen", async () => {
+    const fetcher = server(releaseOf(stream(), served));
+    const r = await flLearnChat("test", opening, prepareLearnIntent(follow, opening), fetcher);
+    expect(r.learnRelease).toEqual(served);
+    expect(r.conversation).toBe(model().learner_message.text);
+    expect(r.learnHighlights?.[0]).toMatchObject({tileId: "tile", objectId: "node"});
+  });
+
+  test("a response packet is read, and a reply that is not one is refused", async () => {
+    const [metadata, ...rest] = stream().split("\n\n").filter(Boolean).map((frame) => `${frame}\n\n`);
+    const replyWith = (part: string, text: string) => metadata + event({type: "content", part, text}) +
+      rest.filter((frame) => !frame.includes("\"type\":\"content\"")).join("");
+    const packet = server(releaseOf(replyWith("display", JSON.stringify(model())), served));
+    expect((await flLearnChat("test", opening, prepareLearnIntent(follow, opening), packet)).conversation)
+      .toBe(model().learner_message.text);
+    const prose = server(releaseOf(replyWith("conversation", "Hi."), served));
+    await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), prose))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+  });
+
+  test("a receipt naming another CLUE release than the setup's is refused", async () => {
+    const fetcher = server(releaseOf(stream(), {...served, mode: "clue-learn-guided-v8-20261101"}));
+    await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), fetcher))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  test("a setup that names a hash makes it the pin, so the receipt must name it too", async () => {
+    const named = server(releaseOf(stream(), served), {composition_hash: served.compositionHash,
+      output_contract: kLearnCluePacketContract, setup: {posture: "guided"}});
+    const r = await flLearnChat("test", opening, prepareLearnIntent(follow, opening), named);
+    expect(r.learnRelease).toEqual(served);
+    const otherReceipt = server(releaseOf(stream(), {...served, compositionHash: "e".repeat(64)}),
+      {composition_hash: served.compositionHash});
+    await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), otherReceipt))
+      .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
+  });
+
+  test.each([
+    {content_release: "quest-learn-guided"}, {output_contract: "ap.native.v1"}, {composition_hash: "x"},
+    {setup: {posture: "explain"}},
+  ])("a setup answer %j is refused before the question is sent", async (setup) => {
+    const fetcher = server(releaseOf(stream(), served), setup);
+    await expect(flLearnChat("test", opening, prepareLearnIntent(follow, opening), fetcher))
+      .rejects.toMatchObject({code: "FL_LEARN_SETUP_UNCONFIRMED"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test("a pinned setup answer naming another hash is refused before the question is sent", async () => {
+    const fetcher = server(releaseOf(stream(), served), {composition_hash: "e".repeat(64)});
+    await expect(flLearnChat("test", opening, prepareLearnIntent({...follow, ...served}, opening), fetcher))
+      .rejects.toMatchObject({code: "FL_LEARN_SETUP_UNCONFIRMED"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test("a half-set target, and a following target with a session, are refused before any request", () => {
+    expect(() => prepareLearnIntent({...follow, mode: target.mode}, args)).toThrow("Invalid Learn target");
+    expect(() => prepareLearnIntent({...follow, compositionHash: target.compositionHash}, args))
+      .toThrow("Invalid Learn target");
+    expect(() => prepareLearnIntent(follow, args)).toThrow("Learn session pin missing");
+  });
+
+  test("a saved following intent with no setup is refused before any request", async () => {
+    const intent = {...prepareLearnIntent(follow, opening), setup: undefined}; const fetcher = transport();
+    await expect(flLearnChat("test", opening, intent, fetcher))
+      .rejects.toMatchObject({code: "FL_LEARN_RELEASE_UNKNOWN"});
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+test("a receipt with keys added after its seven is read; one naming another contract is refused", async () => {
+  const added = stream().replace("\"validation_failures\":[]}", "\"validation_failures\":[],\"new_key\":1}");
+  expect((await flLearnChat("test", args, prepareLearnIntent(target, args), transport(added))).conversation)
+    .toBe(model().learner_message.text);
+  const named = stream().replace("\"validation_failures\":[]}",
+    "\"validation_failures\":[],\"output_contract\":\"other.v2\"}");
+  await expect(flLearnChat("test", args, prepareLearnIntent(target, args), transport(named)))
+    .rejects.toMatchObject({code: "FL_LEARN_RECEIPT_UNCONFIRMED"});
 });

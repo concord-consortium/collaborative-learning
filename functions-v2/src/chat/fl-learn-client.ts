@@ -1,19 +1,35 @@
 import {createHash} from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
-import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
-import {assertSupportedLearnRelease, parseLearnCluePacket} from "../../../shared/fl-packet/learn-highlight-response";
+import {isSafetyReceipt, parseQuestStream} from "../../../shared/fl-packet/learn-response";
+import {assertSupportedLearnRelease, kCLUELearnFamily, kLearnCluePacketContract, parseLearnCluePacket}
+  from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
+import {ContextPacket} from "../../../shared/fl-packet/packet";
+import {TutorHighlight} from "../../../shared/chat-tutor-highlight";
+import {isSafetyLevel, SafetyLevel, safetyRank} from "../../../shared/chat-tutor-safety";
 import {kLearnNetworkBudgetMs, kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
 
+/**
+ * Where a Learn conversation goes. With mode and compositionHash it is pinned to that release. Without
+ * both, it follows the release ForeverLearning assigns: the mode comes from the setup answer and the hash
+ * from the setup answer or else the first reply's receipt, and the provider saves that pair as the
+ * conversation's pin.
+ */
 export interface LearnConfig {
   baseUrl: string;
   assignmentId: string;
+  mode?: string;
+  compositionHash?: string;
+}
+export interface LearnRelease {
   mode: string;
   compositionHash: string;
 }
+const isPinned = (target: LearnConfig): target is LearnConfig & LearnRelease =>
+  target.mode !== undefined && target.compositionHash !== undefined;
 export interface LearnIntent {
   version: 1;
   target: LearnConfig;
@@ -33,13 +49,15 @@ function operationKey(identity: string, operation: string) {
 
 // Build before reservation: recovery sends the saved bytes, including reference facts and the original setup.
 export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): LearnIntent {
-  assertSupportedLearnRelease(target);
+  if ((target.mode === undefined) !== (target.compositionHash === undefined)) throw new Error("Invalid Learn target");
+  if (isPinned(target)) assertSupportedLearnRelease(target);
   const url = new URL(target.baseUrl);
   if (url.protocol !== "https:" || url.origin !== target.baseUrl ||
-      !kLearnAssignmentIdPattern.test(target.assignmentId) || !/^[a-z0-9][a-z0-9-]{0,99}$/.test(target.mode) ||
-      !/^[a-f0-9]{64}$/.test(target.compositionHash)) {
+      !kLearnAssignmentIdPattern.test(target.assignmentId)) {
     throw new Error("Invalid Learn target");
   }
+  // A following target learns its release at setup, so only a new session can follow.
+  if (!isPinned(target) && args.sessionId) throw new Error("Learn session pin missing");
   const requestId = args.context.envelope.trace.request_id;
   if (!requestId) throw new Error("Missing durable turn identity");
   const identity = JSON.stringify([target.assignmentId, args.userId, requestId]);
@@ -48,10 +66,11 @@ export function prepareLearnIntent(target: LearnConfig, args: FlChatArgs): Learn
   const body = closing ? {operation_id: operationKey(identity, "end")} :
     {prompt: args.prompt, context: learnContext(args.context), posture: "guided",
       quest: {operation: "turn"}, ...(args.sessionId ? {session_id: args.sessionId} : {})};
-  const {baseUrl, assignmentId, mode, compositionHash} = target;
+  const {baseUrl, assignmentId} = target;
+  const release = isPinned(target) ? {mode: target.mode, compositionHash: target.compositionHash} : {};
   const setup = !args.sessionId && !closing ?
     {setup: {body: JSON.stringify({setup: learnSetup(args.context)}), key: operationKey(identity, "setup")}} : {};
-  return {version: 1, target: {baseUrl, assignmentId, mode, compositionHash}, ...setup,
+  return {version: 1, target: {baseUrl, assignmentId, ...release}, ...setup,
     turn: {path: closing ? `/v1/sessions/${args.sessionId}/end` : "/v1/chat",
       body: JSON.stringify(body), key: operationKey(identity, closing ? "end" : "turn")}};
 }
@@ -78,9 +97,101 @@ async function smallBody(response: Response): Promise<string | undefined> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** A CLUE reply Learn sent before the rest of its turn, read by the same reader as the final reply. */
+export interface LearnEarlyReply {
+  text: string;
+  highlights: TutorHighlight[];
+  safetyLevel?: SafetyLevel;
+}
+
+// Watches a turn's stream as it arrives. When Learn sends a CLUE reply early, it sends the reply's content, then
+// display_complete, then safety_status, as soon as it has checked the reply; quest_receipt and done follow seconds
+// later. Once all three have arrived, the reply is read with the same reader as the final one and shown once. A
+// later safety_update raises the shown reply's level when it arrives (onRaise), never lowers it.
+// An event out of place, malformed or refused shows nothing early and leaves the turn to the complete stream, so
+// this never fails a turn. Event types it does not know are skipped, as the complete stream's reader skips them.
+function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, sent: ContextPacket, session: string,
+  onRaise?: (level: SafetyLevel) => Promise<void>) {
+  const decoder = new TextDecoder("utf-8", {fatal: true});
+  let buffer = ""; let display = ""; let complete = false; let finished = false; let shown: SafetyLevel | undefined;
+  let identified = false;
+  const notify = async (step: () => Promise<void>) => {
+    try {
+      await step();
+    } catch (error) {
+      logger.warn("Learn early reply not updated", {requestId: sent.envelope.trace.request_id, error: String(error)});
+    }
+  };
+  return async (chunk: Uint8Array) => {
+    if (finished) return;
+    try {
+      buffer = (buffer + decoder.decode(chunk, {stream: true})).replace(/\r\n/g, "\n");
+    } catch {
+      finished = true; return;
+    }
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+      const data = frame.split("\n").filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart()).join("\n");
+      if (!data) continue;
+      let event: {type?: unknown; part?: unknown; text?: unknown; level?: unknown; [key: string]: unknown};
+      try {
+        event = JSON.parse(data);
+      } catch {
+        finished = true; return;
+      }
+      // The stream must name this turn's session first, as the complete stream's reader requires.
+      if (event.type === "metadata" || !identified) {
+        if (identified || event.type !== "metadata" || typeof event.request_id !== "string" || !event.request_id ||
+            event.sessionId !== session) {
+          finished = true; return;
+        }
+        identified = true; continue;
+      }
+      if (shown !== undefined) {
+        // After the early reply: only a raise of its level, until the turn ends.
+        if (event.type === "error" || event.type === "done") {
+          finished = true; return;
+        }
+        if (event.type === "safety_update" && isSafetyReceipt(event) && isSafetyLevel(event.level) &&
+            safetyRank(event.level) > safetyRank(shown)) {
+          const raised: SafetyLevel = shown = event.level;
+          if (onRaise) await notify(() => onRaise(raised));
+        }
+        continue;
+      }
+      if (event.type === "content") {
+        // The complete stream adds content after display_complete to the reply, so it would differ from this one.
+        if (complete || event.part !== "display" || typeof event.text !== "string") {
+          finished = true; return;
+        }
+        display += event.text;
+      } else if (event.type === "display_complete") {
+        complete = true;
+      } else if (event.type === "safety_status" || event.type === "error" || event.type === "done") {
+        // The receipt is checked as the complete stream checks it, so a reply is never shown on one it would refuse.
+        if (event.type !== "safety_status" || !complete || !isSafetyReceipt(event) || !isSafetyLevel(event.level)) {
+          finished = true; return;
+        }
+        let reply: LearnEarlyReply;
+        try {
+          const presentation = parseLearnCluePacket(display, sent);
+          reply = {text: presentation.text, highlights: presentation.highlights, safetyLevel: event.level};
+        } catch {
+          finished = true; return;
+        }
+        shown = event.level;
+        await notify(() => onRelease(reply));
+      }
+    }
+  };
+}
+
 export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: LearnIntent,
   fetchImpl: typeof fetch = fetch, deadlineAt?: number): Promise<CollectedStream> {
-  assertSupportedLearnRelease(intent.target);
+  const pinned = isPinned(intent.target) ? intent.target : undefined;
+  if (pinned) assertSupportedLearnRelease(pinned);
+  else if (!intent.setup) throw new FlDeliveryError("blocked", "FL_LEARN_RELEASE_UNKNOWN");
   if (args.prompt.trim() === "/end" && !args.sessionId) {
     throw new FlDeliveryError("failed", "FL_NO_CONFIRMED_SESSION_TO_CLOSE");
   }
@@ -107,7 +218,8 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
       return false;
     }
   };
-  const send = async (path: string, body: string, key: string, timing: {status?: number; headersMs?: number}) => {
+  const send = async (path: string, body: string, key: string, timing: {status?: number; headersMs?: number},
+    watch?: (chunk: Uint8Array) => Promise<void>) => {
     const started = Date.now();
     let response: Response;
     try {
@@ -159,6 +271,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
           await reader.cancel(); throw new Error("Response cap");
         }
         chunks.push(value);
+        if (watch) await watch(value);
       }
       const bytes = new Uint8Array(length);
       let offset = 0;
@@ -175,13 +288,13 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     }
   };
   // One line per Learn request, so a slow turn can be split between Learn and the rest of the invocation.
-  const post = async (path: string, body: string, key: string) => {
+  const post = async (path: string, body: string, key: string, watch?: (chunk: Uint8Array) => Promise<void>) => {
     const started = Date.now();
     const timing: {status?: number; headersMs?: number} = {};
     let outcome = "ok";
     let bytes: number | undefined;
     try {
-      const response = await send(path, body, key, timing);
+      const response = await send(path, body, key, timing, watch);
       bytes = response.text.length;
       return response;
     } catch (error) {
@@ -193,6 +306,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
         totalMs: Date.now() - started, bytes, outcome});
     }
   };
+  let mode = pinned?.mode; let setupHash: string | undefined;
   if (intent.setup) {
     const response = await post("/v1/quest/sessions", intent.setup.body, intent.setup.key);
     let saved;
@@ -206,27 +320,43 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
         typeof saved.session_id !== "string" || !kLearnSessionIdPattern.test(saved.session_id) ||
         // "closed" answers a replay whose session has since closed. The turn still goes out, and its
         // saved reply comes back.
-        saved.content_release !== intent.target.mode || !["prepared", "active", "closed"].includes(saved.status)) {
+        typeof saved.content_release !== "string" || !["prepared", "active", "closed"].includes(saved.status) ||
+        (pinned ? saved.content_release !== pinned.mode : !kCLUELearnFamily.test(saved.content_release)) ||
+        // Optional in the answer; checked when present, before the first charged question.
+        (saved.composition_hash !== undefined && (typeof saved.composition_hash !== "string" ||
+          !/^[a-f0-9]{64}$/.test(saved.composition_hash) ||
+          (pinned && saved.composition_hash !== pinned.compositionHash))) ||
+        (saved.setup?.posture !== undefined && saved.setup.posture !== "guided") ||
+        (saved.output_contract !== undefined && saved.output_contract !== kLearnCluePacketContract)) {
       throw new FlDeliveryError("unknown", "FL_LEARN_SETUP_UNCONFIRMED");
     }
-    sessionId = saved.session_id;
+    sessionId = saved.session_id; mode = saved.content_release; setupHash = saved.composition_hash;
   }
   if (!sessionId) throw new FlDeliveryError("unknown", "FL_LEARN_SESSION_MISSING");
   // The only value unavailable at reservation time is the id returned by the idempotent setup operation.
   const body = intent.setup ?
     JSON.stringify({...JSON.parse(intent.turn.body), session_id: sessionId}) : intent.turn.body;
-  const response = await post(intent.turn.path, body, intent.turn.key);
+  // Only a turn shows a reply early; a closeout has nothing to show.
+  const watch = args.onRelease && !intent.turn.path.endsWith("/end") ?
+    releaseWatcher(args.onRelease, JSON.parse(intent.turn.body).context, sessionId, args.onRaise) : undefined;
+  const response = await post(intent.turn.path, body, intent.turn.key, watch);
   try {
     if (response.type !== "text/event-stream") throw new Error("Expected SSE");
     const ending = intent.turn.path.endsWith("/end");
     const result = parseQuestStream(response.text, ending, sessionId, true);
-    if (result.quest.mode !== intent.target.mode || result.quest.composition_hash !== intent.target.compositionHash ||
+    // The receipt must name the release that answers (see LearnConfig).
+    const learnRelease: LearnRelease = pinned ??
+      {mode: mode!, compositionHash: setupHash ?? result.quest.composition_hash};
+    const contract = (result.quest as Record<string, unknown>).output_contract;
+    if (contract !== undefined && contract !== kLearnCluePacketContract) throw new Error("Unknown contract");
+    if (result.quest.mode !== learnRelease.mode || result.quest.composition_hash !== learnRelease.compositionHash ||
         result.quest.posture !== "guided" || result.quest.team_dialog) throw new Error("Wrong composition");
     const presentation = parseLearnCluePacket(result.parts.map((part) => part.text).join(""),
       ending ? null : JSON.parse(intent.turn.body).context);
     return {conversation: presentation.text, display: "", learnHighlights: presentation.highlights,
       complete: true, displayComplete: true, sessionId, sessionEnded: result.session_ended,
-      stopReason: result.stop_reason, safetyLevel: result.safety_status.level};
+      stopReason: result.stop_reason, safetyLevel: result.safety_status.level,
+      learnRelease: {mode: learnRelease.mode, compositionHash: learnRelease.compositionHash}};
   } catch {
     throw new FlDeliveryError("unknown", "FL_LEARN_RECEIPT_UNCONFIRMED");
   }

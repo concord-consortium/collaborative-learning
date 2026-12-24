@@ -8,7 +8,7 @@ import {Change} from "firebase-functions/v1";
 import * as admin from "firebase-admin";
 import {clearFirestoreData} from "firebase-functions-test/lib/providers/firestore";
 import {ownedConversationId} from "../../shared/chat-ownership";
-import auditRelease from "../../shared/fl-packet/learn-audit-release.json";
+import auditRelease from "./learn-audit-release.json";
 import {kLearnNetworkBudgetMs} from "../../shared/chat-delivery";
 import {chatTutorSettingsPath} from "../src/chat/tutor-settings";
 import {createTurnPersistence} from "../src/chat/turn-persistence";
@@ -115,6 +115,22 @@ it("starts a new conversation on Learn only while settings/chatTutor turns it on
   await deliver("m1", userMessage());
   expect(calls).toEqual(["Help"]);
   expect(learnCalls).toHaveLength(1);
+});
+
+it("with FL_LEARN_MODE and FL_LEARN_COMPOSITION_HASH empty, a new conversation still reaches Learn", async () => {
+  const pinned = {mode: process.env.FL_LEARN_MODE, hash: process.env.FL_LEARN_COMPOSITION_HASH};
+  Object.assign(process.env, {FL_LEARN_MODE: "", FL_LEARN_COMPOSITION_HASH: ""});
+  try {
+    await db().doc(chatTutorSettingsPath).set({learnNewSessions: true});
+    await expect(deliver("m1", userMessage())).rejects.toThrow();
+    expect(learnCalls).toEqual([{url: `${learnBase}/v1/quest/sessions`, authorization: "Bearer synthetic-learn"}]);
+    const saved = (await db().collection("chatTutorPendingRequests").get()).docs.map((doc) => doc.data());
+    expect(saved).toHaveLength(1);
+    expect(JSON.parse(saved[0].snapshotJson).request.learn.target)
+      .toEqual({baseUrl: learnBase, assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"});
+  } finally {
+    Object.assign(process.env, {FL_LEARN_MODE: pinned.mode, FL_LEARN_COMPOSITION_HASH: pinned.hash});
+  }
 });
 
 it("measures the Learn budget from when the trigger fired, so a late turn is not sent", async () => {

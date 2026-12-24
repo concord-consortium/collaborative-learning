@@ -2,8 +2,11 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import classNames from "classnames";
 import { Handle, NodeProps, NodeTypes, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
-import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints } from "../flowchart-types";
+import { FlowchartPoint, FlowchartShape, ISize, kFlowchartPoints, kFlowchartShapeInfo } from "../flowchart-types";
 import { kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel } from "../flowchart-label";
+import {
+  getCanvas, getTabbableShape, getTabbableWire, getTabStops, kLabelEditorClass, kPointClass, kShapeClass
+} from "./flowchart-dom";
 
 // How a shape's outline is drawn. The toolbar's shape icons use it too, so they match.
 export const kFlowchartShapeStyle = { stroke: "#000000", fill: "none", strokeWidth: 2 };
@@ -28,7 +31,7 @@ export interface IFlowchartNodeData extends ISize {
   wireStart?: FlowchartPoint;
   // Whether a wire tool is in use, which lets a wire be dragged from a point.
   wiring?: boolean;
-  // Whether Tab reaches the shape, which it doesn't in a read-only copy or while a wire tool is in use.
+  // Whether Tab reaches the shape.
   focusable?: boolean;
 }
 
@@ -69,7 +72,7 @@ function ConnectionPoints({ wireStart, wiring, shapeLabel }: IConnectionPointsPr
         return (
           <Handle key={point} id={point} type="source" position={kHandlePositions[point]}
             isConnectableStart={!!wiring} data-testid={`flowchart-point-${point}`} {...a11yProps}
-            className={classNames("flowchart-point", { "wire-start": point === wireStart })} />
+            className={classNames(kPointClass, { "wire-start": point === wireStart })} />
         );
       })}
     </>
@@ -137,8 +140,6 @@ interface ILabelEditorProps {
   ariaLabel: string;
   /** The text box's position and size, for the text typed so far. */
   layout: (text: string) => React.CSSProperties;
-  /** What gets focus back when the edit ends, if not the shape the text box is in. */
-  owner?: React.RefObject<HTMLElement | SVGElement>;
 }
 
 /** True while an input method (IME) is composing, when Enter and Escape belong to the IME. */
@@ -151,17 +152,14 @@ function isComposing(e: KeyboardEvent) {
  * reach it, else the canvas, so the keys work on the selection again. end() runs first, so the blur
  * that follows finds no edit to save.
  */
-function endEdit(textArea: HTMLTextAreaElement | null, end: () => void, owner?: HTMLElement | SVGElement | null) {
-  const edited = owner ?? textArea?.closest<HTMLElement>(".flowchart-node");
-  const returnTo = edited?.getAttribute("tabindex") === "0"
-    ? edited
-    : textArea?.closest<HTMLElement>(".flowchart-canvas");
+function endEdit(textArea: HTMLTextAreaElement | null, end: () => void) {
+  const returnTo = getTabbableShape(textArea) ?? getTabbableWire(textArea) ?? getCanvas(textArea);
   end();
   returnTo?.focus();
 }
 
 /** A text box for editing a shape's or a wire's label. */
-export function LabelEditor({ text: startText, editor, ariaLabel, layout, owner }: ILabelEditorProps) {
+export function LabelEditor({ text: startText, editor, ariaLabel, layout }: ILabelEditorProps) {
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   // The text box keeps its own text. React Flow hands a shape its data one render late, so a text
   // box showing the text from there would be set back after each keystroke, moving the cursor.
@@ -184,11 +182,11 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout, owner 
       e.stopPropagation();
       if (isComposing(e)) return;
       e.preventDefault();
-      endEdit(textAreaRef.current, onCancel, owner?.current);
+      endEdit(textAreaRef.current, onCancel);
     };
     window.addEventListener("keydown", handleEscape, true);
     return () => window.removeEventListener("keydown", handleEscape, true);
-  }, [onCancel, owner]);
+  }, [onCancel]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // Keys typed here are for the text, not the document's shortcuts (such as Cmd+Z for undo).
@@ -197,7 +195,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout, owner 
     if (e.key !== "Enter" || e.shiftKey || isComposing(e.nativeEvent)) return;
     e.preventDefault();
     // Holding down the Enter that opened the text box doesn't also close it.
-    if (!e.repeat) endEdit(textAreaRef.current, editor.onSave, owner?.current);
+    if (!e.repeat) endEdit(textAreaRef.current, editor.onSave);
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -206,7 +204,7 @@ export function LabelEditor({ text: startText, editor, ariaLabel, layout, owner 
   };
   return (
     // nodrag: React Flow would otherwise start dragging the shape on a press in the text box.
-    <textarea ref={textAreaRef} className="flowchart-label-editor nodrag"
+    <textarea ref={textAreaRef} className={classNames(kLabelEditorClass, "nodrag")}
       data-testid="flowchart-label-editor" aria-label={ariaLabel}
       value={text} onChange={handleChange}
       onKeyDown={handleKeyDown} onBlur={editor.onSave}
@@ -235,26 +233,11 @@ function ShapeLabelEditor({ shape, width, height, text, editor }: ILabelProps & 
   return <LabelEditor text={text} editor={editor} ariaLabel="Shape label" layout={layout} />;
 }
 
-const kShapeNames: Record<FlowchartShape, string> = { rectangle: "Rectangle", diamond: "Diamond" };
-
-/** What a screen reader calls a shape: its type and its text, as the Drawing tile names its objects. */
+/** What a screen reader calls a shape: its type and its text. */
 export function shapeAriaLabel(shape: FlowchartShape, text: string) {
   const words = text.replace(/\s+/g, " ").trim();
-  return words ? `${kShapeNames[shape]}: ${words}` : `${kShapeNames[shape]} (empty)`;
-}
-
-/**
- * What Tab walks in the canvas, in order: each shape followed by the wires that leave it, or the
- * shapes' points while a wire tool is in use. (In the page, all the wires come before the shapes.)
- */
-export function flowchartTabStops(canvas: Element): (HTMLElement | SVGElement)[] {
-  const stops = Array.from(canvas.querySelectorAll<HTMLElement>(".react-flow__nodes [tabindex='0']"));
-  return stops.flatMap(stop => {
-    if (!stop.classList.contains("flowchart-node")) return [stop];
-    const shapeId = stop.closest(".react-flow__node")?.getAttribute("data-id");
-    const wires = canvas.querySelectorAll<SVGElement>(`.flowchart-wire[tabindex='0'][data-source="${shapeId}"]`);
-    return [stop, ...Array.from(wires)];
-  });
+  const { name } = kFlowchartShapeInfo[shape];
+  return words ? `${name}: ${words}` : `${name} (empty)`;
 }
 
 /**
@@ -262,14 +245,13 @@ export function flowchartTabStops(canvas: Element): (HTMLElement | SVGElement)[]
  * else the canvas. A removed shape's points are skipped, and its wires are already gone from the page.
  */
 export function focusNeighbor(removed: Element) {
-  const canvas = removed.closest<HTMLElement>(".flowchart-canvas");
-  if (!canvas) return;
-  const stops = flowchartTabStops(canvas);
-  const first = stops.findIndex(stop => removed.contains(stop));
-  const neighbor = first < 0
+  const canvas = getCanvas(removed);
+  const stops = getTabStops(canvas);
+  const index = stops.findIndex(stop => removed.contains(stop));
+  const neighbor = index < 0
     ? undefined
-    : stops.find((stop, i) => i > first && !removed.contains(stop)) ?? stops[first - 1];
-  (neighbor ?? canvas).focus();
+    : stops.slice(index + 1).find(stop => !removed.contains(stop)) ?? stops[index - 1];
+  (neighbor ?? canvas)?.focus();
 }
 
 interface IShapeNodeProps extends NodeProps<IFlowchartNodeData> {
@@ -291,19 +273,20 @@ function ShapeNode({ shape, data: { width, height, text, editor, wireStart, wiri
   }, []);
   // Putting the wire tool away hides the points from Tab, so a focused one passes focus to its shape.
   useLayoutEffect(() => {
-    const node = nodeRef.current;
-    if (focusable && document.activeElement?.classList.contains("flowchart-point") &&
-        node?.contains(document.activeElement)) {
-      node.focus();
+    const focused = document.activeElement;
+    if (focusable && focused?.classList.contains(kPointClass) && nodeRef.current?.contains(focused)) {
+      nodeRef.current.focus();
     }
   }, [focusable]);
   const ariaLabel = shapeAriaLabel(shape, text);
-  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected.
-  const a11yProps = focusable
-    ? { tabIndex: 0, role: "button", "aria-label": ariaLabel, "aria-pressed": selected }
-    : {};
+  // A shape Tab reaches is a toggle button to a screen reader, pressed while it's selected. While its
+  // label is edited it's a group instead, since a screen reader may skip a text box inside a button.
+  const a11yProps = focusable ? {
+    tabIndex: 0, "aria-label": ariaLabel,
+    ...(editor ? { role: "group" } : { role: "button", "aria-pressed": selected })
+  } : {};
   return (
-    <div className={classNames("flowchart-node", shape, { selected })}
+    <div className={classNames(kShapeClass, shape, { selected })}
         data-testid={`flowchart-node-${shape}`} style={{ width, height }} ref={nodeRef} {...a11yProps}>
       {/* overflow is visible so the selection border can sit outside the shape */}
       <svg width={width} height={height} overflow="visible">

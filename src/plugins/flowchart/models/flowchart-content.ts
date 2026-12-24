@@ -6,9 +6,9 @@ import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { uniqueId } from "../../../utilities/js-utils";
 import { logFlowchartEvent } from "../flowchart-logging";
 import {
-  FlowchartArrows, FlowchartPoint, FlowchartShape, ISize, IWireEnd, kFlowchartArrows, kFlowchartMinSize,
-  kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartPoints, kFlowchartShapes,
-  kFlowchartTileType
+  FlowchartArrows, FlowchartPoint, FlowchartShape, ISize, IWireEnd, kFlowchartArrows,
+  kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartPoints, kFlowchartShapeInfo,
+  kFlowchartShapes, kFlowchartTileType
 } from "../flowchart-types";
 
 const PointType = types.enumeration<FlowchartPoint>("FlowchartPoint", [...kFlowchartPoints]);
@@ -53,7 +53,7 @@ export const FlowchartNodeModel = types
   .preProcessSnapshot(snapshot => {
     // Raise a missing or too-small size to the shape's minimum. An unknown shape is left for
     // MST's own validation to reject.
-    const minSize = kFlowchartMinSize[snapshot.shape];
+    const minSize = kFlowchartShapeInfo[snapshot.shape]?.minSize;
     if (!minSize) return snapshot;
     return {
       ...snapshot,
