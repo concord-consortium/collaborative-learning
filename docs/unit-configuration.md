@@ -589,6 +589,9 @@ Common toolbar framework.
   in a 6-minute view, with a type picker and Save Event. Escape or a second press cancels. Activated
   from the keyboard it opens the window in the middle of the view and moves focus to the picker.
   Disabled while the tile has no data.
+- `delete`: Delete the selected event after a confirmation, or cancel an event being created. A
+  deleted event stays in the events table with its `deletedAt` set, and the document's Undo brings it
+  back. Disabled when no event is selected, or the selected event's type is switched off.
 
 Defaults:
 
@@ -605,6 +608,8 @@ Defaults:
 - `|`
 - `pan-left`
 - `pan-right`
+- `|`
+- `delete`
 
 #### Wave Runner
 
