@@ -11,7 +11,9 @@ import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { IDataSet } from "../../../models/data/data-set";
 import { TimelineEvent, eventColorWord, kTimelineTileType } from "../timeline-types";
-import { addStudentEvent, createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
+import {
+  addStudentEvent, createEventsDataSet, deleteEvent, getEventSource, isEventDeleted
+} from "../../shared-seismogram/events-table";
 
 export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 360;
@@ -46,6 +48,7 @@ function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
   }
   const events: TimelineEvent[] = [];
   for (const c of ds.cases) {
+    if (isEventDeleted(ds, c.__id__)) continue;
     const windowStart = DateTime.fromISO(ds.getStrValue(c.__id__, windowStartAttr.id));
     const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
     const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
@@ -60,7 +63,7 @@ function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
 function typesInCaseOrder(ds: IDataSet | undefined): string[] {
   const attr = ds?.attrFromName("eventType");
   if (!ds || !attr) return [];
-  return ds.cases.map(c => ds.getStrValue(c.__id__, attr.id));
+  return ds.cases.filter(c => !isEventDeleted(ds, c.__id__)).map(c => ds.getStrValue(c.__id__, attr.id));
 }
 
 export const TimelineContentModel = TileContentModel
@@ -231,6 +234,17 @@ export const TimelineContentModel = TileContentModel
     canSelectNext(hiddenEventTypes: string[]) {
       if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
+    },
+    // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
+    canDeleteSelectedEvent(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
+      const event = self.selectedEvent;
+      return !!event && !hiddenEventTypes.includes(event.eventType);
+    },
+    /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
+    eventAt(time: DateTime, hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const hits = self.shownEvents(hiddenEventTypes).filter(e => e.windowStart <= time && time <= e.windowEnd);
+      return hits[hits.length - 1];
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
     // is drawn for it. Clearing the selection instead would move the view out from under a reader
@@ -609,6 +623,19 @@ export const TimelineContentModel = TileContentModel
       self.viewBeforePending = undefined;
       self.isCreatingEvent = false;
       return true;
+    },
+    /** The event deleted, if any. The selection moves to the next shown event, or the previous at the end. */
+    deleteSelectedEvent(hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const dataSet = self.sharedDataSet?.dataSet;
+      const event = self.selectedEvent;
+      if (!dataSet || !event || !self.canDeleteSelectedEvent(hiddenEventTypes)) return undefined;
+      const shown = self.shownEvents(hiddenEventTypes);
+      const after = shown.find(e => e.index > event.index);
+      const before = shown.filter(e => e.index < event.index).pop();
+      deleteEvent(dataSet, event.caseId, Date.now());
+      // Every event after the deleted one moves down a place.
+      self.selectedEventIndex = after ? after.index - 1 : before?.index ?? 0;
+      return event;
     }
   }));
 

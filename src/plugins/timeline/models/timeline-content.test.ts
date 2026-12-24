@@ -492,6 +492,64 @@ describe("event views", () => {
     mockedGetSharedModelManager.mockReset();
   });
 
+  describe("deleting events", () => {
+    const minuteAt = (hour: number) => ({
+      windowStart: `2026-02-01T0${hour}:00:00.000Z`, windowEnd: `2026-02-01T0${hour}:01:00.000Z`
+    });
+    beforeEach(() => {
+      mockSharedDataSet = createEventsDataSet([
+        { ...minuteAt(1), eventType: "Earthquake" },
+        { ...minuteAt(2), eventType: "Noise" },
+        { ...minuteAt(3), eventType: "Earthquake" }
+      ]);
+    });
+
+    it("selects the next event after a delete, and the previous at the end", () => {
+      content.selectEvent(1);
+      const deleted = content.deleteSelectedEvent([]);
+      expect(deleted?.eventType).toBe("Noise");
+      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Earthquake"]);
+      expect(content.selectedEventIndex).toBe(1);
+
+      content.deleteSelectedEvent([]);
+      expect(content.events).toHaveLength(1);
+      expect(content.selectedEventIndex).toBe(0);
+    });
+
+    it("skips a type switched off in the pane when choosing what to select next", () => {
+      content.selectEvent(0);
+      content.deleteSelectedEvent(["Noise"]);
+      expect(content.selectedEvent?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+    });
+
+    it("leaves deleted events out of the Event Key's types", () => {
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      expect(content.presentEventTypes).toEqual(["Earthquake", "Earthquake"]);
+    });
+
+    it("deletes nothing while an event is being created, or when the selected type is switched off", () => {
+      content.selectEvent(1);
+      expect(content.canDeleteSelectedEvent(["Noise"])).toBe(false);
+      expect(content.deleteSelectedEvent(["Noise"])).toBeUndefined();
+      content.startCreatingEvent();
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.events).toHaveLength(3);
+    });
+
+    it("finds the shown event under a time, the last drawn where windows overlap", () => {
+      const inNoise = DateTime.fromISO("2026-02-01T02:00:30.000Z");
+      expect(content.eventAt(inNoise, [])?.eventType).toBe("Noise");
+      expect(content.eventAt(inNoise, ["Noise"])).toBeUndefined();
+      expect(content.eventAt(DateTime.fromISO("2026-02-01T02:30:00.000Z"), [])).toBeUndefined();
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: minuteAt(2).windowStart, windowEnd: "2026-02-01T02:10:00.000Z", eventType: "Noise" },
+        { ...minuteAt(2), eventType: "Earthquake" }
+      ]);
+      expect(content.eventAt(inNoise, [])?.eventType).toBe("Earthquake");
+    });
+  });
+
   it("returns empty events when no shared dataset", () => {
     expect(content.events).toEqual([]);
   });
