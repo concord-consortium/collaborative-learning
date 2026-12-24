@@ -25,12 +25,14 @@ const mockDefaultQueryResult = {
 };
 const mockQuery = jest.fn().mockReturnValue(mockDefaultQueryResult);
 const mockLoadViewport = jest.fn();
+const mockReleaseViewport = jest.fn();
 
 // Observable so envelopeInvalidationCount bumps re-render the observer component
 const mockService = observable({
   envelopeInvalidationCount: 0,
   query: mockQuery,
   loadViewport: mockLoadViewport,
+  releaseViewport: mockReleaseViewport,
 });
 
 jest.mock("../../../hooks/use-stores", () => ({
@@ -48,6 +50,7 @@ describe("WaveformPanel", () => {
     sharedSeismogram.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ" });
     mockQuery.mockClear();
     mockLoadViewport.mockClear();
+    mockReleaseViewport.mockClear();
   });
 
   it("renders the container div", () => {
@@ -120,6 +123,124 @@ describe("WaveformPanel", () => {
     } finally {
       global.ResizeObserver = OriginalResizeObserver;
       jest.useRealTimers();
+    }
+  });
+
+  it("releases its view when it unmounts", () => {
+    jest.useFakeTimers();
+    const OriginalResizeObserver = global.ResizeObserver;
+    // A ResizeObserver that reports a width immediately so pixelWidth > 0
+    global.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() { this.cb([{ contentRect: { width: 500 } }] as any, this as any); }
+      unobserve() { /* noop */ }
+      disconnect() { /* noop */ }
+    } as any;
+    try {
+      const { unmount } = render(
+        <WaveformPanel sharedSeismogram={sharedSeismogram} startTime={START} endTime={END} />
+      );
+      act(() => { jest.advanceTimersByTime(200); });  // past the 150ms debounce
+      const callerId = mockLoadViewport.mock.calls[0][0];
+      expect(mockReleaseViewport).not.toHaveBeenCalled();
+
+      unmount();
+      expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+      expect(mockReleaseViewport).toHaveBeenCalledWith(callerId);
+    } finally {
+      global.ResizeObserver = OriginalResizeObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it("releases its view while it is hidden, and loads again when it is shown", () => {
+    jest.useFakeTimers();
+    const OriginalResizeObserver = global.ResizeObserver;
+    let reportWidth: (width: number) => void = () => undefined;
+    global.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() {
+        reportWidth = width => this.cb([{ contentRect: { width } }] as any, this as any);
+        reportWidth(500);
+      }
+      unobserve() { /* noop */ }
+      disconnect() { /* noop */ }
+    } as any;
+    try {
+      render(
+        <WaveformPanel sharedSeismogram={sharedSeismogram} startTime={START} endTime={END} />
+      );
+      act(() => { jest.advanceTimersByTime(200); });  // past the 150ms debounce
+      const callerId = mockLoadViewport.mock.calls[0][0];
+
+      act(() => { reportWidth(400); });
+      expect(mockReleaseViewport).not.toHaveBeenCalled();
+
+      act(() => { reportWidth(0); });
+      expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+      expect(mockReleaseViewport).toHaveBeenCalledWith(callerId);
+
+      mockLoadViewport.mockClear();
+      act(() => { reportWidth(500); });
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(mockLoadViewport).toHaveBeenCalledTimes(1);
+    } finally {
+      global.ResizeObserver = OriginalResizeObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it("releases its view of one station when it changes to another", () => {
+    jest.useFakeTimers();
+    const OriginalResizeObserver = global.ResizeObserver;
+    // A ResizeObserver that reports a width immediately so pixelWidth > 0
+    global.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() { this.cb([{ contentRect: { width: 500 } }] as any, this as any); }
+      unobserve() { /* noop */ }
+      disconnect() { /* noop */ }
+    } as any;
+    try {
+      render(
+        <WaveformPanel sharedSeismogram={sharedSeismogram} startTime={START} endTime={END} />
+      );
+      act(() => { jest.advanceTimersByTime(200); });  // past the 150ms debounce
+      const callerId = mockLoadViewport.mock.calls[0][0];
+
+      act(() => {
+        sharedSeismogram.setStation({ network: "AK", station: "K205", location: "", channel: "HNZ" });
+      });
+      expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+      expect(mockReleaseViewport).toHaveBeenCalledWith(callerId);
+
+      act(() => { jest.advanceTimersByTime(200); });
+      expect(mockLoadViewport).toHaveBeenCalledTimes(2);
+      expect(mockLoadViewport.mock.calls[1][1].stationData).toMatchObject({ station: "K205" });
+    } finally {
+      global.ResizeObserver = OriginalResizeObserver;
+      jest.useRealTimers();
+    }
+  });
+
+  it("releases its view when it unmounts after getting a station", () => {
+    const OriginalResizeObserver = global.ResizeObserver;
+    // A ResizeObserver that reports a width immediately so pixelWidth > 0
+    global.ResizeObserver = class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() { this.cb([{ contentRect: { width: 500 } }] as any, this as any); }
+      unobserve() { /* noop */ }
+      disconnect() { /* noop */ }
+    } as any;
+    try {
+      const noStation = SharedSeismogram.create();
+      const { unmount } = render(
+        <WaveformPanel sharedSeismogram={noStation} startTime={START} endTime={END} />
+      );
+      act(() => { noStation.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ" }); });
+      unmount();
+      expect(mockReleaseViewport).toHaveBeenCalledTimes(1);
+    } finally {
+      global.ResizeObserver = OriginalResizeObserver;
     }
   });
 

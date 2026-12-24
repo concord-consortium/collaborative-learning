@@ -105,6 +105,50 @@ describe("fetchRawSeismicData", () => {
     const calledUrl = fetchMock.mock.calls[0][0] as string;
     expect(calledUrl).toContain("loc=01");
   });
+
+  it("asks the proxy's cached path by default", async () => {
+    fetchMock.mockResponseOnce("data");
+    await fetchRawSeismicData(stationTimeRange);
+    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/cached/dataselect/");
+  });
+
+  it("asks the proxy's short-cached path for live data", async () => {
+    fetchMock.mockResponseOnce("data");
+    await fetchRawSeismicData(stationTimeRange, { live: true });
+    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/live/dataselect/");
+  });
+
+  it("passes the cache mode to the proxy request", async () => {
+    fetchMock.mockResponseOnce("data");
+    await fetchRawSeismicData(stationTimeRange, { cache: "no-store" });
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ cache: "no-store" });
+  });
+
+  it("asks the server again when a reused response is an error", async () => {
+    fetchMock.mockResponses(["", { status: 503 }], ["data", { status: 200 }]);
+    const response = await fetchRawSeismicData(stationTimeRange, { cache: "force-cache" });
+    expect(response.status).toBe(200);
+    expect(fetchMock.mock.calls.map(call => call[1]?.cache)).toEqual(["force-cache", "reload"]);
+  });
+
+  it("lets the second request be canceled too", async () => {
+    fetchMock.mockResponses(["", { status: 503 }], ["data", { status: 200 }]);
+    const { signal } = new AbortController();
+    await fetchRawSeismicData(stationTimeRange, { cache: "force-cache", signal });
+    expect(fetchMock.mock.calls.map(call => call[1]?.signal)).toEqual([signal, signal]);
+  });
+
+  it("throws when the second request fails too", async () => {
+    fetchMock.mockResponses(["", { status: 503 }], ["", { status: 503 }]);
+    await expect(fetchRawSeismicData(stationTimeRange, { cache: "force-cache" })).rejects.toThrow("503");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("doesn't ask again without force-cache", async () => {
+    fetchMock.mockResponse("", { status: 503 });
+    await expect(fetchRawSeismicData(stationTimeRange)).rejects.toThrow("503");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("fetchAvailability", () => {
