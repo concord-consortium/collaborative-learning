@@ -13,16 +13,39 @@ import {
 import { fetchEnvelopeTile } from "../../../../shared/seismic/envelopes/envelope-fetcher";
 import { fetchRawSeismicData, fetchStationMetadata } from "../../../../shared/seismic/earthscope-client";
 import { getMetadataForChannel } from "../../../../shared/seismic/channel-metadata-utils";
+import { extractMiniseedRecords } from "../../../../shared/seismic/miniseed-records";
+import { createOpfsCache, SeismicCache } from "../../../../shared/seismic/opfs-seismic-cache";
+import { dayIndex, dayRange } from "../../../../shared/seismic/seismic-day";
 import { miniseed } from "seisplotjs";
 import {
   EnvelopeTileData, ChannelMetadata, NullableNumberArray, SeismicViewportParams, ViewportQueryResult, RawSegment,
-  StationData, StationId, TimeRange, StationQuery
+  StationData, StationId, TimeRange
 } from "../../../../shared/seismic/seismic-types";
 
 type EnvelopeCacheEntry = EnvelopeTileData | "loading" | "missing";
 type RawCacheEntry = RawSegment[] | "loading" | "missing";
 
-const MAX_RAW_CACHE_ENTRIES = 100;
+/** Limit on the decoded samples in rawCache: about 35 hours of data at 200 Hz, or 6 days at 50 Hz. */
+export const MAX_RAW_CACHE_BYTES = 200_000_000;
+
+/** The wait that isSettledCopy requires: one week. */
+export const RAW_DATA_SETTLE_SECONDS = 7 * 86400;
+
+/**
+ * Whether a copy of raw data was made long enough after the data ended to be reused. Data can
+ * reach EarthScope late, so an earlier copy may have gaps that were filled in since.
+ */
+export function isSettledCopy(dataEndSec: number, copiedAtSec: number) {
+  return copiedAtSec >= dataEndSec + RAW_DATA_SETTLE_SECONDS;
+}
+
+/** The files of raw data, one per UTC day, that envelope and model processing save on this device. */
+type DayFileCache = Pick<SeismicCache, "dayWrittenAt" | "readDayChunk">;
+
+export interface SeismicQueryServiceOptions {
+  dayCache?: DayFileCache;
+  maxRawCacheBytes?: number;
+}
 
 export function envelopeCacheKey(stationData: StationData, level: number, tileIndex: number) {
   return getTileS3Key(stationData, level, tileIndex);
@@ -30,6 +53,11 @@ export function envelopeCacheKey(stationData: StationData, level: number, tileIn
 
 export function rawCacheKey(stationData: StationData, chunkIndex: number) {
   return `${getStationChannelPrefix(stationData)}/raw/${chunkIndex}`;
+}
+
+function rawEntryBytes(entry: RawCacheEntry | undefined) {
+  if (!entry || entry === "loading" || entry === "missing") return 0;
+  return entry.reduce((total, segment) => total + segment.samples.byteLength, 0);
 }
 
 // Finds the average, largest absolute value, and range of the numbers in the given arrays,
@@ -68,6 +96,12 @@ export class SeismicQueryService {
   /** Tracks access order for rawCache LRU eviction (plain Map, not observable) */
   private rawCacheOrder: Map<string, true> = new Map();
 
+  /**
+   * Cache keys of the raw chunks or envelope tiles that each caller is showing, keyed by callerId.
+   * These raw chunks are never evicted, and a fetch that any caller still needs isn't canceled.
+   */
+  private visibleKeys: Map<string, Set<string>> = new Map();
+
   /** Station metadata cache keyed by "{network}_{station}" */
   metadataCache: Map<string, ChannelMetadata[]> = observable.map();
 
@@ -77,11 +111,25 @@ export class SeismicQueryService {
   /** In-flight AbortControllers keyed by callerId */
   private inflightByCallerId: Map<string, Map<string, AbortController>> = new Map();
 
-  constructor() {
-    makeAutoObservable<SeismicQueryService, "inflightByCallerId">(this, {
+  private dayCache: DayFileCache;
+  private maxRawCacheBytes: number;
+
+  constructor({
+    dayCache = createOpfsCache(), maxRawCacheBytes = MAX_RAW_CACHE_BYTES
+  }: SeismicQueryServiceOptions = {}) {
+    this.dayCache = dayCache;
+    this.maxRawCacheBytes = maxRawCacheBytes;
+    makeAutoObservable<
+      SeismicQueryService,
+      "dayCache" | "inflightByCallerId" | "maxRawCacheBytes" | "rawCacheOrder" | "visibleKeys"
+    >(this, {
       envelopeCache: observable,
       rawCache: observable,
       metadataCache: observable,
+      dayCache: false,
+      maxRawCacheBytes: false,
+      rawCacheOrder: false,
+      visibleKeys: false,
       // Internal bookkeeping — deep observability would replace inner Maps with
       // observable copies, orphaning the ones registerInflight mutates.
       inflightByCallerId: false,
@@ -117,13 +165,24 @@ export class SeismicQueryService {
   }
 
   /**
-   * Triggers fetches for missing data. Cancels stale fetches from previous
-   * call with the same callerId.
+   * Triggers fetches for missing data, and cancels fetches that no caller shows
+   * anymore. Raw chunks in the viewport stay cached until the caller's next
+   * call, or until it calls releaseViewport.
    */
   loadViewport(callerId: string, params: SeismicViewportParams): void {
     const { startTime, endTime, pixelWidth } = params;
     const level = this.selectLevel(startTime, endTime, pixelWidth);
     this.loadData(callerId, params, level);
+  }
+
+  /**
+   * Let a caller's raw chunks be evicted, and cancel fetches that no caller is waiting for anymore.
+   * Call this when its viewport is no longer shown.
+   */
+  releaseViewport(callerId: string): void {
+    this.visibleKeys.delete(callerId);
+    this.cancelStale();
+    this.evictRawCache();
   }
 
   /**
@@ -141,7 +200,7 @@ export class SeismicQueryService {
       for (const [key, controller] of [...callerInflight]) {
         if (key.startsWith(prefix)) {
           controller.abort();
-          this.removeInflight(callerId, key);
+          this.removeInflight(callerId, key, controller);
         }
       }
     }
@@ -240,8 +299,11 @@ export class SeismicQueryService {
       }
     }
 
-    // Cancel stale fetches for this caller
-    this.cancelStale(callerId, neededKeys);
+    this.visibleKeys.set(callerId, neededKeys);
+
+    this.cancelStale();
+    // The chunks this caller left can go now, even if everything it needs is cached
+    this.evictRawCache();
 
     if (toFetch.length === 0) return;
 
@@ -250,6 +312,8 @@ export class SeismicQueryService {
     // Fetch missing tiles
     for (const index of toFetch) {
       const key = getKey(index);
+      // The wait for metadata may have ended this caller's need for the chunk, or let another load start it
+      if (raw && (!this.visibleKeys.get(callerId)?.has(key) || this.hasRawCache(key))) continue;
       const controller = new AbortController();
       this.registerInflight(callerId, key, controller);
 
@@ -269,17 +333,12 @@ export class SeismicQueryService {
         }
       };
       const finallyFunction = () => {
-        this.removeInflight(callerId, key);
+        this.removeInflight(callerId, key, controller);
       };
 
       if (raw) {
-        const chunkStartISO = DateTime.fromSeconds(index * RAW_CHUNK_DURATION, { zone: "utc" }).toISO();
-        const chunkEndISO = DateTime.fromSeconds((index + 1) * RAW_CHUNK_DURATION, { zone: "utc" }).toISO();
-        if (!chunkStartISO || !chunkEndISO) continue;
-
-        this.fetchAndParseRaw(
-          { ...stationData, startTime: chunkStartISO, endTime: chunkEndISO }, metadata, controller.signal
-        ).then(segments => {
+        const range = { start: index * RAW_CHUNK_DURATION, end: (index + 1) * RAW_CHUNK_DURATION };
+        this.loadRawChunk(stationData, range, metadata, controller.signal).then(segments => {
           runInAction(() => {
             this.setRawCache(key, segments.length > 0 ? segments : "missing");
           });
@@ -421,11 +480,65 @@ export class SeismicQueryService {
     return metadata;
   }
 
-  private async fetchAndParseRaw(
-    query: StationQuery, metadata: ChannelMetadata[], signal: AbortSignal
+  /** Load a chunk from its day's file if there is a usable one, and otherwise download it. */
+  private async loadRawChunk(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
   ): Promise<RawSegment[]> {
-    const response = await fetchRawSeismicData(query, { signal });
-    const buffer = await response.arrayBuffer();
+    const segments = await this.readRawFromDisk(stationData, range, metadata, signal);
+    if (signal.aborted) throw new DOMException("Raw chunk load canceled", "AbortError");
+    return segments ?? this.downloadRaw(stationData, range, metadata, signal);
+  }
+
+  /**
+   * Read a chunk from the file of its day. Returns null if that can't supply it for any reason,
+   * since the chunk can be downloaded instead, or if the load is canceled.
+   */
+  private async readRawFromDisk(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
+  ): Promise<RawSegment[] | null> {
+    const day = dayIndex(range.start);
+    let writtenAt: number | null;
+    try {
+      writtenAt = await this.dayCache.dayWrittenAt(stationData, day);
+    } catch {
+      return null; // Most likely this browser can't store files, which needs no warning
+    }
+    if (signal.aborted) return null;
+    if (writtenAt === null || !isSettledCopy(dayRange(day).end, writtenAt)) return null;
+    try {
+      const dayBuffer = await this.dayCache.readDayChunk(stationData, day);
+      if (!dayBuffer || signal.aborted) return null;
+      // Parsing a whole day can block the page for seconds, so parse only this chunk's records.
+      const records = extractMiniseedRecords(dayBuffer, range);
+      if (records.byteLength === 0) return null;
+      const segments = this.parseRaw(records, stationData, range, metadata);
+      return segments.length > 0 ? segments : null;
+    } catch (error) {
+      console.warn("Couldn't use this device's file of raw seismic data, so downloading the data instead", error);
+      return null;
+    }
+  }
+
+  private async downloadRaw(
+    stationData: StationData, range: TimeRange, metadata: ChannelMetadata[], signal: AbortSignal
+  ): Promise<RawSegment[]> {
+    // Leave out the milliseconds. Browsers may hold incomplete copies under URLs that include them,
+    // and "force-cache" would reuse those.
+    const toQueryTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
+    const query = { ...stationData, startTime: toQueryTime(range.start), endTime: toQueryTime(range.end) };
+    // Newer data is kept out of the browser's cache altogether, and asked for on the proxy's `live`
+    // path. Otherwise a copy that was stored too early would be reused once the data itself is old enough.
+    const settled = isSettledCopy(range.end, Date.now() / 1000);
+    const response = await fetchRawSeismicData(query, {
+      cache: settled ? "force-cache" : "no-store", live: !settled, signal
+    });
+    return this.parseRaw(await response.arrayBuffer(), stationData, range, metadata);
+  }
+
+  /** Parse miniSEED data into segments, keeping only the samples in [range.start, range.end). */
+  private parseRaw(
+    buffer: ArrayBuffer, stationData: StationData, range: TimeRange, metadata: ChannelMetadata[]
+  ): RawSegment[] {
     const records = miniseed.parseDataRecords(buffer);
     const seismogram = miniseed.merge(records);
 
@@ -433,15 +546,22 @@ export class SeismicQueryService {
     const segments: RawSegment[] = [];
     if (seismogram && seismogram.segments) {
       for (const seg of seismogram.segments) {
-        const segStartTime = seg.startTime.toSeconds();
-        const sensitivity = getMetadataForChannel(metadata, query, segStartTime)?.scale ?? 1;
-        const sampleRate = seg.sampleRate;
-        const y = seg.y;
-        const samples = new Float64Array(y.length);
-        for (let i = 0; i < y.length; i++) {
-          samples[i] = y[i] / sensitivity;
+        const { sampleRate, y } = seg;
+        const segStart = seg.startTime.toSeconds();
+        // The 0.01-sample allowance absorbs floating-point error, so that both chunks agree that a sample
+        // on their boundary belongs to the later one. They can still disagree about one sample if a record
+        // doesn't start on a whole millisecond, since seisplotjs rounds record start times to that.
+        const firstIndex = Math.max(0, Math.ceil((range.start - segStart) * sampleRate - 0.01));
+        const endIndex = Math.min(y.length, Math.ceil((range.end - segStart) * sampleRate - 0.01));
+        if (endIndex <= firstIndex) continue;
+
+        const startTime = segStart + firstIndex / sampleRate;
+        const sensitivity = getMetadataForChannel(metadata, stationData, startTime)?.scale ?? 1;
+        const samples = new Float64Array(endIndex - firstIndex);
+        for (let i = 0; i < samples.length; i++) {
+          samples[i] = y[firstIndex + i] / sensitivity;
         }
-        segments.push({ startTime: segStartTime, sampleRate, samples });
+        segments.push({ startTime, sampleRate, samples });
       }
     }
     return segments;
@@ -474,35 +594,41 @@ export class SeismicQueryService {
     this.rawCacheOrder.delete(key);
   }
 
+  /** Whether any caller is showing a raw chunk or envelope tile. */
+  private isVisible(key: string): boolean {
+    return [...this.visibleKeys.values()].some(keys => keys.has(key));
+  }
+
+  /**
+   * Evict the least recently used chunks until the samples are within the limit. Chunks that are
+   * being shown are kept, even if that leaves the cache over the limit. So are chunks that are
+   * loading, since cancelStale cancels the loads of chunks that aren't shown.
+   */
   private evictRawCache(): void {
-    let checked = 0;
-    const total = this.rawCacheOrder.size;
-    while (this.rawCacheOrder.size > MAX_RAW_CACHE_ENTRIES && checked < total) {
-      const oldest = this.rawCacheOrder.keys().next().value;
-      if (oldest === undefined) break;
-      checked++;
-      // Don't evict entries that are still loading
-      if (this.rawCache.get(oldest) === "loading") {
-        // Move to end so we check the next oldest
-        this.rawCacheOrder.delete(oldest);
-        this.rawCacheOrder.set(oldest, true);
-        continue;
-      }
-      this.rawCache.delete(oldest);
-      this.rawCacheOrder.delete(oldest);
+    let total = 0;
+    for (const entry of this.rawCache.values()) total += rawEntryBytes(entry);
+
+    for (const key of [...this.rawCacheOrder.keys()]) {
+      if (total <= this.maxRawCacheBytes) return;
+      const entry = this.rawCache.get(key);
+      if (this.isVisible(key)) continue;
+      total -= rawEntryBytes(entry);
+      this.deleteRawCache(key);
     }
   }
 
   // --- Cancellation helpers ---
 
-  private cancelStale(callerId: string, neededKeys: Set<string>): void {
-    const callerInflight = this.inflightByCallerId.get(callerId);
-    if (!callerInflight) return;
-
-    for (const [key, controller] of callerInflight) {
-      if (!neededKeys.has(key)) {
+  /**
+   * Cancel the fetches that no caller is showing. A fetch is started by the first caller to need
+   * its key, and other callers wait on it, so it is canceled only once none of them shows the key.
+   */
+  private cancelStale(): void {
+    for (const [callerId, callerInflight] of [...this.inflightByCallerId]) {
+      for (const [key, controller] of [...callerInflight]) {
+        if (this.isVisible(key)) continue;
         controller.abort();
-        callerInflight.delete(key);
+        this.removeInflight(callerId, key, controller);
 
         if (this.envelopeCache.get(key) === "loading") {
           this.envelopeCache.delete(key);
@@ -524,9 +650,11 @@ export class SeismicQueryService {
     callerMap.set(key, controller);
   }
 
-  private removeInflight(callerId: string, key: string): void {
+  private removeInflight(callerId: string, key: string, controller: AbortController): void {
     const callerMap = this.inflightByCallerId.get(callerId);
-    if (callerMap) {
+    // A canceled fetch can finish after the caller has started another for the same key. Leave that
+    // one registered so it can still be canceled.
+    if (callerMap?.get(key) === controller) {
       callerMap.delete(key);
       if (callerMap.size === 0) {
         this.inflightByCallerId.delete(callerId);

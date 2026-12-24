@@ -159,6 +159,36 @@ product (`FL_LEARN_*`). `functions-v2/src/chat/fl-provider.ts` picks one per tur
   message (`unknown`, `clear`, `watch`, `warning` or `critical`); a reply that was not evaluated
   stores `unknown`. What a missing field means is in `shared/chat-tutor-safety.ts`. The chat panel
   does not show the level.
+- **Early reply.** A CLUE release can send its reply as soon as Learn has checked it, several seconds
+  before `quest_receipt` and `done` (the stream order is described at `releaseWatcher` in
+  `functions-v2/src/chat/fl-learn-client.ts`).
+  - **Where it goes.** Functions writes the reply at once, read by the same reader as the final one,
+    as the assistant message `reply-<message id>` marked `early: true`. A later `safety_update` raises
+    its `safetyLevel` (never lowers it). The chat panel shows it and stops showing that Ada is typing;
+    the composer stays locked until the turn saves.
+  - **When the turn saves.** Its commit replaces the early reply in place, with no `early`. It keeps
+    the early reply's `createdAt`, so it stays above any question asked after it appeared, and, when
+    both came from the same request, the higher of the two safety levels.
+  - **Readers.** Until the turn saves, the reply is unconfirmed: anything that reads chat history as
+    saved output (reports, research exports, analysis, memory) must skip `early: true`. Today the
+    chat panel and the drain are its only readers; the panel's copy button copies what it shows.
+  - **Failures.** A failure that can still be recovered keeps the early reply: replaying the saved
+    request gives the same words, and the recovered reply replaces it whether or not Learn releases
+    it early again. A failure that ends the message removes it, and the notice keeps the level it
+    carried as `shownSafetyLevel`. An early reply that passed the session, safety-receipt and packet
+    checks can still belong to a turn the complete stream refuses (a wrong composition, say). That
+    turn is `unknown` and keeps the reply; if every replay is refused the same way, the reply stays
+    beside the notice until support clears the delivery (see "Clearing a delivery that needs
+    support").
+  - **What shows nothing early.** A stream whose `display_complete` does not come before its
+    `safety_status` (a release that does not send early), a reply the reader refuses, any other event
+    out of place or malformed, and a closeout. Event types the watcher does not know are skipped, as
+    the complete stream's reader skips them. An error writing the early reply never fails the turn,
+    but the write runs inside the turn's network deadline, so one that stalls past it leaves the turn
+    `unknown`.
+  - **Cost.** A read and a write to show the reply, and another of each for every raise; the commit
+    of a turn that saved its request reads `reply-<message id>` once, and so does a failure that ends
+    the message.
 - **Highlights.** With `chatTutorHighlights` on, Learn chooses highlights itself and binds each to
   the document it was asked about. A highlight whose tile or node the sent snapshot does not hold
   is dropped and the reply kept. The sidebar shows a button only while that document is the
@@ -301,7 +331,10 @@ in `prepareRecovery` (`functions-v2/src/chat/delivery-recovery.ts`), done by han
    - when a saved request existed, set `flTurn` and `flTraceId` from its `parentUpdate` (or, if that
      is missing, `flTurn` to the parent's value plus one), set `flContent` from the source message's
      `rightContent` when it is a non-empty string, and delete the saved request;
-   - merge `{resolved: true, resolution: "continued"}` into `messages/delivery-<messageId>`.
+   - merge `{resolved: true, resolution: "continued"}` into `messages/delivery-<messageId>`;
+   - when `messages/reply-<messageId>` is an early reply (`kind: "assistant"` and `early: true`),
+     copy its `safetyLevel` into the notice as `shownSafetyLevel` and delete it: this procedure does
+     not add the reply to the transcript, so a reply shown early comes down with it.
 3. If the learner sent messages after the source message, start the drain for them: after the
    transaction commits, write a `messages` doc with `kind: "recovery"`, `provider: "foreverlearning"`,
    `action: "retry"`, the parent's `uid`, `context_id` and `problemPath`, any `recoveryId` (such as
@@ -325,7 +358,9 @@ no model calls. `chat-fl-learn.test.ts` and `chat-fl-learn-highlights.test.ts` c
 Learn client, routing and the response packet. `chat-learn-durability-emulator.test.ts` and
 `chat-learn-session-reopen-emulator.test.ts` run the same real drain against a loopback stand-in for
 Learn, the second one enforcing Learn's one-open-session rule, and `tutor-settings-emulator.test.ts`
-covers the runtime switch. `firebase-test/src/chat-tutor-settings-rules.test.ts` checks that clients
+covers the runtime switch. `chat-fl-learn-early.test.ts` covers the early reply as the stream arrives, and
+`chat-learn-early-reply-emulator.test.ts` how the drain shows, replaces and removes it.
+`firebase-test/src/chat-tutor-settings-rules.test.ts` checks that clients
 can neither read nor write `settings/chatTutor`.
 `chat-drain-emulator.test.ts` uses an isolated project and a path outside the deployed trigger
 pattern, so it is safe with the full local emulator stack. These are delivery tests, not proof of
@@ -333,6 +368,14 @@ hosted FL reconciliation or teaching behavior.
 
 ## Deploying
 
+- Before rolling Functions back to a version without early replies, let running turns finish, then
+  find any early reply that is left: the older version would add its reply beside one, or leave it
+  in place after a failure. An early reply's message keeps its saved request until the turn saves, so
+  list `chatTutorPendingRequests` and read `reply-<message id>` beside each one's `sourcePath`. The
+  exception is a turn stopped while Learn's closed session was being reopened, which drops the saved
+  request before saving the next: its conversation's `delivery` is `retryable` and names the message.
+  For each early reply found, copy its `safetyLevel` onto `messages/delivery-<message id>` as
+  `shownSafetyLevel` when that notice exists, then delete it.
 - Deploy the functions while no tutor turn is generating: a turn the old code is part-way through
   would be resent by the new code under a new `Idempotency-Key`, so FL could answer it twice.
 - Do not change `FL_BASE_URL` or `FL_SOLUTION_ID` while failed saved legacy requests exist: a saved legacy

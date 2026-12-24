@@ -10,7 +10,8 @@
 import {CollectedStream, collectEvent, emptyStream, SseParser} from "../../../shared/fl-packet/sse";
 import {ContextPacket} from "../../../shared/fl-packet/packet";
 import {FlDeliveryError, flResponseFailure} from "./fl-delivery-error";
-import {flLearnChat, LearnConfig, LearnIntent} from "./fl-learn-client";
+import {flLearnChat, LearnConfig, LearnEarlyReply, LearnIntent} from "./fl-learn-client";
+import {SafetyLevel} from "../../../shared/chat-tutor-safety";
 
 export interface FlClientConfig {
   baseUrl: string;
@@ -40,6 +41,13 @@ export interface FlChatArgs {
   serializedBody?: string;
   /** The saved Learn request templates; a turn after setup adds the session id setup returned. */
   learn?: LearnIntent;
+  /**
+   * Called once when Learn has sent a complete, checked CLUE reply ahead of the rest of its turn. Not part of
+   * the request: serializeFlChatBody leaves it out.
+   */
+  onRelease?: (reply: LearnEarlyReply) => Promise<void>;
+  /** Called when a later safety_update raises the level of a reply already shown by onRelease. */
+  onRaise?: (level: SafetyLevel) => Promise<void>;
 }
 
 export function serializeFlChatBody(args: FlChatArgs): string {

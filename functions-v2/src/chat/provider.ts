@@ -31,7 +31,21 @@ export interface TutorProvider {
   processTurn(parent: DocumentData, message: DocumentData, persistence?: TurnPersistence): Promise<TurnResult>;
 }
 
+// A reply that is complete before its turn is, so the student can read it sooner (see releaseWatcher in
+// fl-learn-client.ts).
+export interface EarlyReply {
+  assistantText: string;
+  highlights?: TutorHighlight[];
+  safetyLevel?: SafetyLevel;
+  requestId?: string;
+}
+
 // Supplied by the drain for the actual source message, never from client message fields.
 export interface TurnPersistence {
   reserve<T extends object>(prepare: () => Promise<T>): Promise<T>;
+  // Shows an early reply once, where the turn's final reply will land. The turn's own commit replaces it. A
+  // failure to show it is not a failure of the turn: the final reply still lands.
+  showEarly?(reply: EarlyReply): Promise<void>;
+  // Raises the shown early reply's safety level when a later safety_update arrives; never lowers it.
+  raiseEarly?(level: SafetyLevel): Promise<void>;
 }
