@@ -1680,6 +1680,14 @@ describe('normalize', () => {
     });
   });
 
+  // A diagram's arrows are its variables' inputs, so they have to survive normalization.
+  it('keeps a variable\'s inputs, dropping empty entries', () => {
+    const { normalizedModel } = normalize(withVariables([
+      { id: 'v-a', name: 'a' }, { id: 'v-b', name: 'b', inputs: ['v-a', null] }
+    ]) as any);
+    expect(normalizedModel.variables[1].inputs).toEqual(['v-a']);
+  });
+
   it('leaves labels undefined for a variable that carries none', () => {
     const { normalizedModel } = normalize(withVariables([
       { id: 'v-mode', name: 'simulation_mode_key', displayName: 'Simulation Mode', value: 0 },
@@ -1914,5 +1922,51 @@ describe("documentSummarizer with sparrows", () => {
     const result = documentSummarizer({ annotations: document.annotations }, {});
     expect(result).toContain("This document has 1 sparrow.");
     expect(result).toContain("One is not shown");
+  });
+});
+
+describe("documentSummarizer with flowchart, diagram and variable chip tiles", () => {
+  const chipText = JSON.stringify({ object: "value", document: { children: [{ type: "paragraph", children: [
+    { text: "See " }, { type: "m2s-variable", reference: "v-f", children: [{ text: "" }] }
+  ] }] } });
+  const content = {
+    rowOrder: ["r1", "r2"],
+    rowMap: {
+      r1: { id: "r1", tiles: [{ tileId: "f1" }, { tileId: "t1" }] },
+      r2: { id: "r2", tiles: [{ tileId: "q1" }] }
+    },
+    tileMap: {
+      f1: { id: "f1", content: { type: "Flowchart",
+        nodes: { n1: { id: "n1", shape: "rectangle", text: "Start" } }, wires: {} } },
+      t1: { id: "t1", content: { type: "Text", format: "slate", text: chipText } },
+      q1: { id: "q1", content: { type: "Question", questionId: "qid", rowOrder: ["qr1", "qr2"], rowMap: {
+        qr1: { id: "qr1", tiles: [{ tileId: "qp" }] },
+        qr2: { id: "qr2", tiles: [{ tileId: "d1" }] }
+      } } },
+      qp: { id: "qp", content: { type: "Text", text: "Model the force." } },
+      d1: { id: "d1", content: { type: "Diagram", root: { nodes: {
+        n1: { id: "n1", variable: "v-m" }, n2: { id: "n2", variable: "v-f" }
+      } } } }
+    },
+    sharedModelMap: {
+      vars: { sharedModel: { type: "SharedVariables", id: "vars", variables: [
+        { id: "v-m", name: "mass" }, { id: "v-f", name: "force", inputs: ["v-m"] }
+      ] }, tiles: ["d1", "t1"] }
+    }
+  };
+
+  const summary = documentSummarizer(content, {});
+
+  it("summarizes a flowchart with its own handler", () => {
+    expect(summary).toContain('"n1" [shape="box", label="Start"];');
+  });
+
+  it("gives a diagram inside a question its variables and arrows", () => {
+    expect(summary).toContain('"v-f" [name="force"];');
+    expect(summary).toContain('"v-m" -> "v-f";');
+  });
+
+  it("names a text tile's variable chip", () => {
+    expect(summary).toContain("See [variable force (v-f)]");
   });
 });

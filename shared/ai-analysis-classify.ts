@@ -58,12 +58,12 @@ export const tileCapabilities: Record<string, TileRepresentationCapability> = {
   Drawing: capability(true, "full", true),
   Image: capability(false, "stub", true),
   Geometry: capability(false, "fallback", true),
-  Diagram: capability(false, "fallback", true),
+  Diagram: capability(false, "full", true),
   BarGraph: capability(false, "fallback", true),
   DataCard: capability(false, "fallback", true),
   Numberline: capability(false, "fallback", true),
   Expression: capability(false, "fallback", true),
-  Flowchart: capability(false, "fallback", true),
+  Flowchart: capability(true, "full", true),
   Timeline: capability(false, "fallback", true),
   WaveRunner: capability(false, "fallback", true),
   AI: capability(false, "fallback", true),
@@ -109,6 +109,16 @@ export function drawingTileHasText(content: any): boolean {
     object?.type === "text" && typeof object.text === "string" && object.text.trim().length > 0);
 }
 
+/** A Flowchart tile counts as student text only when a shape or wire label actually says something. */
+export function flowchartTileHasText(content: any): boolean {
+  const nodes: any[] = Object.values(content?.nodes ?? {});
+  const nodeIds = new Set(nodes.map(node => node?.id));
+  // The summary leaves out wires to a deleted shape, so their labels don't count either.
+  const wires = Object.values(content?.wires ?? {})
+    .filter((wire: any) => nodeIds.has(wire?.fromNode) && nodeIds.has(wire?.toNode));
+  return [...nodes, ...wires].some((item: any) => typeof item?.text === "string" && item.text.trim().length > 0);
+}
+
 /**
  * Whether a tile of a detailed-summary type actually holds the thing its summarizer describes.
  *
@@ -123,6 +133,10 @@ function tileHoldsSummarizableContent(tileType: string, content: any): boolean {
     case "Text": return textTileHasContent(content);
     // The handler emits a row per object, so one object is one row of student work.
     case "Drawing": return Array.isArray(content?.objects) && content.objects.length > 0;
+    // The handler emits a node per shape, so one shape is one node of student work.
+    case "Flowchart": return Object.keys(content?.nodes ?? {}).length > 0;
+    // The handler emits a node per variable the diagram shows, with its formula and inputs.
+    case "Diagram": return Object.keys(content?.root?.nodes ?? {}).length > 0;
     // A table's cases live in a shared data set, not in the tile, so there is nothing here to
     // count. It does not matter: a Table is `containsStudentText`, so `hasStudentText` already
     // carries it through the first half of the rule.
@@ -295,6 +309,7 @@ export function classifyDocument(content: any): DocumentClassification {
     let hasStudentText = tileCapability.containsStudentText;
     if (tileType === "Text") hasStudentText = textTileHasContent(tileContent);
     if (tileType === "Drawing") hasStudentText = drawingTileHasText(tileContent);
+    if (tileType === "Flowchart") hasStudentText = flowchartTileHasText(tileContent);
     // An authored question prompt is not student work, whatever it happens to contain.
     if (role === "prompt") hasStudentText = false;
 
@@ -367,6 +382,8 @@ function tileCountsAsStudentWork(tileType: string, content: any): boolean {
   switch (tileType) {
     case "Text": return textTileHasContent(content);
     case "Drawing": return Array.isArray(content?.objects) && content.objects.length > 0;
+    case "Flowchart": return Object.keys(content?.nodes ?? {}).length > 0;
+    case "Diagram": return Object.keys(content?.root?.nodes ?? {}).length > 0;
     case "Graph": return graphTileHasContent(content);
     default: return !kNeverStudentWorkTypes.has(tileType);
   }

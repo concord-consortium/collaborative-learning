@@ -1,6 +1,7 @@
 import { getSnapshot } from "mobx-state-tree";
 import {
-  classifyDocument, documentHasStudentWork, drawingTileHasText, kMaxQuestionDepth, textTileHasContent
+  classifyDocument, documentHasStudentWork, drawingTileHasText, flowchartTileHasText, kMaxQuestionDepth,
+  textTileHasContent
 } from "./ai-analysis-classify";
 import { DocumentContentModel } from "../src/models/document/document-content";
 import { registerTileTypes } from "../src/register-tile-types";
@@ -101,6 +102,24 @@ describe("whether the summary carries student work", () => {
       .summaryCarriesStudentWork).toBe(true);
     expect(classifyDocument(doc([[{ tileId: "f1" }]], { f1: empty }))
       .tiles[0].carriesStudentWork).toBe(true);
+  });
+
+  it("counts a diagram with variables, and not an empty one", () => {
+    const withNode = { content: { type: "Diagram", root: { nodes: { n1: { id: "n1", variable: "v1" } } } } };
+    const empty = { content: { type: "Diagram", root: { nodes: {} } } };
+    expect(classifyDocument(doc([[{ tileId: "d1" }]], { d1: withNode })).summaryCarriesStudentWork).toBe(true);
+    expect(classifyDocument(doc([[{ tileId: "d1" }]], { d1: empty })).summaryCarriesStudentWork).toBe(false);
+    expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: withNode }))).toBe(true);
+    expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: empty }))).toBe(false);
+  });
+
+  it("counts a flowchart with shapes, and not an empty one", () => {
+    const withShape = { content: { type: "Flowchart", nodes: { n1: { id: "n1", shape: "rectangle", text: "" } } } };
+    const empty = { content: { type: "Flowchart", nodes: {} } };
+    expect(classifyDocument(doc([[{ tileId: "f1" }]], { f1: withShape }))
+      .summaryCarriesStudentWork).toBe(true);
+    expect(classifyDocument(doc([[{ tileId: "f1" }]], { f1: empty }))
+      .summaryCarriesStudentWork).toBe(false);
   });
 
   // A real GraphModel, not a hand-written fixture: GraphModel.afterCreate() always adds a default
@@ -224,6 +243,26 @@ describe("instance-level checks", () => {
     expect(drawingTileHasText({ objects: [{ type: "text", text: "  " }] })).toBe(false);
     expect(drawingTileHasText({ objects: [{ type: "text", text: "hinge" }] })).toBe(true);
     expect(drawingTileHasText({})).toBe(false);
+  });
+
+  it("counts a Flowchart tile only when a shape or wire label says something", () => {
+    const shape = (text: string) => ({ n1: { id: "n1", shape: "rectangle", text } });
+    expect(flowchartTileHasText({ nodes: shape(""), wires: {} })).toBe(false);
+    expect(flowchartTileHasText({ nodes: shape(" \n "), wires: {} })).toBe(false);
+    expect(flowchartTileHasText({ nodes: shape("Start"), wires: {} })).toBe(true);
+    const wire = (toNode: string) => ({ w1: { id: "w1", fromNode: "n1", toNode, text: "yes" } });
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("n1") })).toBe(true);
+    // The summary leaves out a wire to a deleted shape, so its label doesn't count.
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("gone") })).toBe(false);
+    expect(flowchartTileHasText({})).toBe(false);
+  });
+
+  it("classifies a flowchart as mixed once a shape has a label, and visual-only without one", () => {
+    const flowchart = (text: string) => ({
+      content: { type: "Flowchart", nodes: { n1: { id: "n1", shape: "rectangle", text } }, wires: {} }
+    });
+    expect(classifyDocument(doc([[{ tileId: "f1" }]], { f1: flowchart("Start") })).computedModality).toBe("mixed");
+    expect(classifyDocument(doc([[{ tileId: "f1" }]], { f1: flowchart("") })).computedModality).toBe("visual-only");
   });
 
   it("classifies an empty Text tile as an empty document, not a text-only one", () => {
@@ -407,6 +446,14 @@ describe("documentHasStudentWork", () => {
     expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: drawingTile([{ type: "rectangle" }]) })))
       .toBe(true);
     expect(documentHasStudentWork(doc([[{ tileId: "d1" }]], { d1: drawingTile([]) }))).toBe(false);
+  });
+
+  it("counts a Flowchart tile only when it has shapes", () => {
+    const flowchart = (nodes: Record<string, any>) => ({ content: { type: "Flowchart", nodes, wires: {} } });
+    expect(documentHasStudentWork(doc([[{ tileId: "f1" }]], {
+      f1: flowchart({ n1: { id: "n1", shape: "diamond", text: "" } })
+    }))).toBe(true);
+    expect(documentHasStudentWork(doc([[{ tileId: "f1" }]], { f1: flowchart({}) }))).toBe(false);
   });
 
   // A real GraphModel, not a hand-written fixture: GraphModel.afterCreate() always adds a default

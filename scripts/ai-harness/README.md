@@ -539,10 +539,11 @@ The authoritative tile-type list is `shared/tile-types.ts`. `test/tile-types.tes
 `src/register-tile-types.ts` as text and fails if the two drift apart, so registering a new tile type
 also forces a capability record for it.
 
-Classification of a real document adds instance-level checks, but only for two types: a Text tile
-counts as text only when its content is non-empty after trimming, and a Drawing tile counts as
-containing student text only when it has text objects with content. The other types that claim
-student text — Table and Dataflow — are taken at their type's word, so an empty one still counts.
+Classification of a real document adds instance-level checks, but only for three types: a Text tile
+counts as text only when its content is non-empty after trimming, a Drawing tile counts as
+containing student text only when it has text objects with content, and a Flowchart tile only when
+a shape or wire label has content. The other types that claim student text — Table and Dataflow —
+are taken at their type's word, so an empty one still counts.
 See "Which documents a run declines to send" for what that means in practice.
 
 Question tiles are traversed into: the authored prompt is not student work, response tiles classify
@@ -658,9 +659,9 @@ judgement about how to group a result, not a claim about what the document conta
   harness reads the same field so a run measures the request production would actually send.
 
   **Table and Dataflow are exceptions: they count even when empty.** Both are marked as holding
-  student-authored text at the type level, and unlike Text and Drawing that mark is never narrowed
-  per instance — so the first half of the rule answers `true` before the "does it hold anything"
-  check is reached. An empty Dataflow canvas and a Table with no data set therefore send a summary
+  student-authored text at the type level, and unlike Text, Drawing and Flowchart that mark is never
+  narrowed per instance — so the first half of the rule answers `true` before the "does it hold
+  anything" check is reached. An empty Dataflow canvas and a Table with no data set therefore send a summary
   that describes little more than the tile's presence. That is pre-existing rather than something
   the rule introduced, and narrowing it would move such documents between modalities, which would
   reclassify recorded results; it is logged with the thin-summary work instead.

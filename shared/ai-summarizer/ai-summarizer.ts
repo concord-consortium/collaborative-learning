@@ -262,6 +262,7 @@ export function normalize(model: DocumentContentSnapshotType) {
           displayName: v.displayName,
           expression: v.expression,
           id: v.id,
+          inputs: v.inputs?.filter((input): input is string => typeof input === "string"),
           labels: v.labels,
           name: v.name,
           sharedModelId: sharedModel.id ?? id,
@@ -311,6 +312,7 @@ export function summarize(normalizedModel: NormalizedModel, tileMap: TileMap | u
       variables,
       rowsSummary({
         dataSets,
+        variables,
         rows: sections[0].rows,
         tileMap,
         headingLevel: 2,
@@ -402,12 +404,13 @@ interface SectionsSummaryParams {
   headingLevel: number;
 }
 export function sectionsSummary({normalizedModel, tileMap, options, headingLevel}: SectionsSummaryParams): string {
-  const { dataSets } = normalizedModel;
+  const { dataSets, variables } = normalizedModel;
   const summaries = normalizedModel.sections.map((section, index) => {
     const maybeSectionId = section.sectionId ? ` (${section.sectionId})` : "";
     return heading(headingLevel, `Section ${index + 1}${maybeSectionId}`) +
       rowsSummary({
         dataSets,
+        variables,
         rows: section.rows,
         tileMap,
         headingLevel: headingLevel + 1,

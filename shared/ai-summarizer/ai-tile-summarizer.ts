@@ -4,7 +4,9 @@ import {
 import { heading } from "./ai-summarizer-utils";
 import { generateTileDescription } from "./generate-tile-description";
 import { handleDataflowTile } from "./tile-summarizers/handle-dataflow-tile";
+import { handleDiagramTile } from "./tile-summarizers/handle-diagram-tile";
 import { handleDrawingTile } from "./tile-summarizers/handle-drawing-tile";
+import { handleFlowchartTile } from "./tile-summarizers/handle-flowchart-tile";
 import { handleGraphTile } from "./tile-summarizers/handle-graph-tile";
 import { handleImageTile } from "./tile-summarizers/handle-image-tile";
 import { handleSimulatorTile } from "./tile-summarizers/handle-simulator-tile";
@@ -40,13 +42,14 @@ export function handleAiTile({ tile }: TileHandlerParams): string|undefined {
 // (documentSummarizerWithDrawings's own SVG handler) but not for questionBodyFromInlineTiles below,
 // whose only caller is the curriculum summarizer.
 function questionPromptSummary({
-  dataSets, tileMap, headingLevel, options, promptTile, forwardTileHandlers
+  dataSets, variables, tileMap, headingLevel, options, promptTile, forwardTileHandlers
 }: TileHandlerBaseParams & { promptTile: any; forwardTileHandlers?: boolean }): string {
   if (!promptTile?.content) { return ""; }
   return heading(headingLevel, "Question Prompt") +
     tileIdLine({ model: promptTile, number: 0 } as INormalizedTile) +
     tileSummary({
       dataSets,
+      variables,
       tile: { model: promptTile, number: 0 },
       tileMap,
       headingLevel,
@@ -63,7 +66,7 @@ function questionPromptSummary({
 // array using the same shape as the outer content.tiles: a bare object is a one-tile row, an
 // array is a multi-tile row.
 function questionBodyFromInlineTiles(
-  { dataSets, tileMap, headingLevel, options }: TileHandlerParams, inlineTiles: any[]
+  { dataSets, variables, tileMap, headingLevel, options }: TileHandlerParams, inlineTiles: any[]
 ): string {
   if (inlineTiles.length === 0) {
     return "This question does not contain any response tiles.\n\n";
@@ -73,7 +76,9 @@ function questionBodyFromInlineTiles(
   const promptTile = Array.isArray(promptItem) ? promptItem[0] : promptItem;
 
   let result = responseItems.length === 0 ? "This question does not contain any response tiles.\n\n" : "";
-  result += questionPromptSummary({ dataSets, tileMap, headingLevel, options, promptTile, forwardTileHandlers: true });
+  result += questionPromptSummary({
+    dataSets, variables, tileMap, headingLevel, options, promptTile, forwardTileHandlers: true
+  });
 
   if (responseItems.length === 0) {
     return result;
@@ -91,6 +96,7 @@ function questionBodyFromInlineTiles(
   result += heading(headingLevel, "Question Response");
   result += rowsSummary({
     dataSets,
+    variables,
     rows: normalizedResponseRows,
     rowHeadingPrefix: "Response ",
     tileMap,
@@ -103,7 +109,7 @@ function questionBodyFromInlineTiles(
 // A runtime document has rows/tiles already expanded into rowOrder/rowMap/tileMap -- RowList does
 // that expansion once an authored `tiles` array is loaded into MST, so a live document never has
 // the inlined shape questionBodyFromInlineTiles handles.
-function questionBodyFromRows({ dataSets, tile, headingLevel, tileMap, options }: TileHandlerParams): string {
+function questionBodyFromRows({ dataSets, variables, tile, headingLevel, tileMap, options }: TileHandlerParams): string {
   const { rowOrder, rowMap } = tile.model.content;
   let result = "";
   if (!rowOrder || rowOrder.length < 2) {
@@ -117,7 +123,7 @@ function questionBodyFromRows({ dataSets, tile, headingLevel, tileMap, options }
   const firstRow = rowMap?.[firstRowId];
   const promptTileId = firstRow?.tiles?.[0]?.tileId;
   const promptTile = promptTileId ? tileMap?.[promptTileId] : null;
-  result += questionPromptSummary({ dataSets, tileMap, headingLevel, options, promptTile });
+  result += questionPromptSummary({ dataSets, variables, tileMap, headingLevel, options, promptTile });
 
   if (!rowOrder || rowOrder.length < 2) {
     return result;
@@ -141,6 +147,7 @@ function questionBodyFromRows({ dataSets, tile, headingLevel, tileMap, options }
   }));
   result += rowsSummary({
     dataSets,
+    variables,
     rows: normalizedResponseRows,
     rowHeadingPrefix: "Response ",
     tileMap,
@@ -170,7 +177,9 @@ export function handleQuestionTile(params: TileHandlerParams): string|undefined 
 export const defaultTileHandlers: TileHandler[] = [
   handleAiTile,
   handleDataflowTile,
+  handleDiagramTile,
   handleDrawingTile,
+  handleFlowchartTile,
   handleGraphTile,
   handleImageTile,
   handlePlaceholderTile,
@@ -214,10 +223,11 @@ function tileIdLine(tile: INormalizedTile): string {
   return tile.model?.id ? `This tile's id is \`${tile.model.id}\`.\n\n` : "";
 }
 
-export function tilesSummary({dataSets, tiles, tileMap, headingLevel, options}: TilesHandlerParams): string {
+export function tilesSummary({dataSets, variables, tiles, tileMap, headingLevel, options}: TilesHandlerParams): string {
   return tiles.map((tile) => {
     const summary = tileSummary({
       dataSets,
+      variables,
       tile,
       tileMap,
       headingLevel: headingLevel + 1,
@@ -237,7 +247,7 @@ interface RowsSummaryParams extends TileHandlerBaseParams {
   rowHeadingPrefix?: string;
 }
 export function rowsSummary({
-  dataSets, rows, rowHeadingPrefix, tileMap, headingLevel, options
+  dataSets, variables, rows, rowHeadingPrefix, tileMap, headingLevel, options
 }: RowsSummaryParams): string {
   const summaries = rows.map((row) => {
     let rowHeading = "";
@@ -248,6 +258,7 @@ export function rowsSummary({
     }
     return rowHeading + tilesSummary({
       dataSets,
+      variables,
       tiles: row.tiles,
       tileMap,
       headingLevel: tileHeadingLevel,

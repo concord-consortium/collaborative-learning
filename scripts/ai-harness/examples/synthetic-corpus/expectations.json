@@ -79,10 +79,10 @@
       "handlerTier": "full"
     },
     "diagram": {
-      "expectDistinctiveInDefaultSummary": false,
+      "expectDistinctiveInDefaultSummary": true,
       "defaultSummaryMustSucceed": true,
       "minimalSummaryMustSucceed": true,
-      "distinctiveString": "diagram-fixture-marker",
+      "distinctiveString": "\"diagram-var-1\" [name=\"latchForce\"",
       "computedModality": "visual-only",
       "tileTypes": [
         "Diagram"
@@ -91,7 +91,8 @@
         "containsStudentText": false,
         "requiresVisualRepresentation": true
       },
-      "handlerTier": "fallback"
+      "handlerTier": "full",
+      "notes": "One node showing a shared variable. The production handler emits a dot node per variable the diagram shows, so the marker the default summary must carry is that node's declaration, which only the handler writes; the variable's id alone also appears in the Shared Variables table, and no summarizer emits the tile's fixtureMarker."
     },
     "drawing": {
       "expectDistinctiveInDefaultSummary": true,
@@ -156,10 +157,10 @@
       "handlerTier": "fallback"
     },
     "flowchart": {
-      "expectDistinctiveInDefaultSummary": false,
+      "expectDistinctiveInDefaultSummary": true,
       "defaultSummaryMustSucceed": true,
       "minimalSummaryMustSucceed": true,
-      "distinctiveString": "flowchart-fixture-marker",
+      "distinctiveString": "\"flowchart-shape-1\" [shape=\"box\"",
       "computedModality": "visual-only",
       "tileTypes": [
         "Flowchart"
@@ -168,7 +169,8 @@
         "containsStudentText": false,
         "requiresVisualRepresentation": true
       },
-      "handlerTier": "fallback"
+      "handlerTier": "full",
+      "notes": "One unlabelled shape, so the instance-level check keeps containsStudentText false. The production handler emits a dot node per shape, so the marker the default summary must carry is that node's declaration, which only the handler writes; no summarizer emits the tile's fixtureMarker."
     },
     "geometry": {
       "expectDistinctiveInDefaultSummary": false,

@@ -1,8 +1,8 @@
 import { slateToMarkdown } from "../../slate-to-markdown";
-import { AnnotationDescriberParams, TileHandlerParams } from "../ai-summarizer-types";
+import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
 import { genericObjectPhrase } from "../ai-summarizer-utils";
 
-export function handleTextTile({ tile, options }: TileHandlerParams): string|undefined {
+export function handleTextTile({ tile, options, variables = [] }: TileHandlerParams): string|undefined {
   const content: any = tile.model.content;
   if (content.type !== "Text") { return undefined; }
   let textFormat = "Markdown";
@@ -10,7 +10,7 @@ export function handleTextTile({ tile, options }: TileHandlerParams): string|und
   switch (content.format) {
     case "slate":
       try {
-        result = slateToMarkdown(content.text);
+        result = slateToMarkdown(content.text, { variableChip: id => variableChipText(id, variables) });
       } catch (error) {
         console.error("Error deserializing slate content:", error);
         result = content.text;
@@ -30,6 +30,13 @@ export function handleTextTile({ tile, options }: TileHandlerParams): string|und
   return options.minimal ? `\`\`\`text\n${result || ""}\n\`\`\``
     : `This tile contains the following ${textFormat} text content delimited below by a text code fence:` +
       `\n\n\`\`\`text\n${result || ""}\n\`\`\``;
+}
+
+/** A chip shows its variable's name; the id ties it to the same variable in other tiles. */
+function variableChipText(id: string, variables: NormalizedVariable[]) {
+  const variable = variables.find(v => v.id === id);
+  const name = variable?.displayName || variable?.name;
+  return name ? `[variable ${name} (${id})]` : `[variable ${id}]`;
 }
 
 // The two kinds of thing a text tile lets a sparrow point at. Both strings are the client's: the

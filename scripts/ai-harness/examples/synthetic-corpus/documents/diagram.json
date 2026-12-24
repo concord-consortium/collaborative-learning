@@ -18,7 +18,17 @@
       "id": "diagram-tile",
       "content": {
         "type": "Diagram",
-        "fixtureMarker": "diagram-fixture-marker"
+        "fixtureMarker": "diagram-fixture-marker",
+        "root": {
+          "nodes": {
+            "diagram-node-1": {
+              "id": "diagram-node-1",
+              "variable": "diagram-var-1",
+              "x": 100,
+              "y": 100
+            }
+          }
+        }
       }
     }
   },
@@ -38,7 +48,9 @@
           }
         ]
       },
-      "tiles": []
+      "tiles": [
+        "diagram-tile"
+      ]
     }
   }
 }

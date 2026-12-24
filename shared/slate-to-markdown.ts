@@ -33,7 +33,12 @@
 //       tag?: string;
 //     };
 
-export function slateToMarkdown(slateText: any): string {
+interface SlateToMarkdownOptions {
+  /** Renders a variable chip from its variable id. Without it a chip, which holds no text, is dropped. */
+  variableChip?: (variableId: string) => string;
+}
+
+export function slateToMarkdown(slateText: any, options: SlateToMarkdownOptions = {}): string {
   let input: any;
   try {
     input = JSON.parse(slateText);
@@ -49,13 +54,13 @@ export function slateToMarkdown(slateText: any): string {
   const children = document.nodes || document.children;
 
   for (const node of children) {
-    lines.push(serializeNode(node).trim());
+    lines.push(serializeNode(node, options).trim());
   }
 
   return lines.join('\n\n').trim();
 }
 
-function serializeNode(node: any): string {
+function serializeNode(node: any, options: SlateToMarkdownOptions): string {
   if (node.object === 'text' && typeof node.text === 'string') {
     return applyMarks(node.text, node.marks || []);
   }
@@ -64,7 +69,11 @@ function serializeNode(node: any): string {
     return applyInlineFormatting(node);
   }
 
-  const children = (node.nodes || node.children || []).map(serializeNode).join('');
+  if (node.type === 'm2s-variable' && typeof node.reference === 'string' && options.variableChip) {
+    return options.variableChip(node.reference);
+  }
+
+  const children = (node.nodes || node.children || []).map((child: any) => serializeNode(child, options)).join('');
 
   switch (node.type) {
     case 'paragraph':
@@ -78,11 +87,11 @@ function serializeNode(node: any): string {
       return `> ${children}`;
     case 'bulleted-list':
       return (node.nodes || node.children || [])
-        .map((li: any) => `- ${serializeNode(li)}`)
+        .map((li: any) => `- ${serializeNode(li, options)}`)
         .join('\n');
     case 'numbered-list':
       return (node.nodes || node.children || [])
-        .map((li: any, i: number) => `${i + 1}. ${serializeNode(li)}`)
+        .map((li: any, i: number) => `${i + 1}. ${serializeNode(li, options)}`)
         .join('\n');
     case 'list-item':
       return children;
