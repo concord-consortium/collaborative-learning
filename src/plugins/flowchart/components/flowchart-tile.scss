@@ -13,8 +13,11 @@
       outline: none;
     }
 
-    // Dragging empty canvas selects rather than pans, so use the default cursor.
-    .react-flow__pane {
+    // Dragging empty canvas selects rather than pans, and shapes and wires show the arrow, as in
+    // Sketch, rather than React Flow's grab and pointer.
+    .react-flow__pane,
+    .react-flow__node,
+    .react-flow__edge {
       cursor: default;
     }
 
@@ -84,19 +87,24 @@
       }
     }
 
-    // Looks like the label it replaces; the selection marks the shape or wire being edited.
+    // Sketch's text box, which is the browser's: a gray frame, and its blue focus ring. The frame's
+    // size is kLabelEditorFrame.
     .flowchart-label-editor {
       display: block;
+      box-sizing: border-box;
       margin: 0;
-      padding: 0;
-      border: none;
-      outline: none;
-      background: none;
+      padding: 2px;
+      border: 1px solid #767676;
+      background: #ffffff;
       resize: none;
       overflow: hidden;
       color: #000000;
       text-align: center;
       cursor: text;
+
+      &:focus {
+        outline: 1px auto #005fcc;
+      }
     }
 
     // The background breaks the wire under its label. React Flow turns off pointer events for

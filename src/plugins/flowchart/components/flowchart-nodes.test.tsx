@@ -155,8 +155,9 @@ describe("Flowchart shape nodes", () => {
         type: "diamond", data: { width: 200, height: 160, text: "One\nTwo", editor: editor() }
       })} />);
       const textBox = getByRole("textbox", { name: "Shape label" });
-      // The diamond's label box is 100x80 at (50, 40); two 18px lines sit in its middle.
-      expect(textBox).toHaveStyle({ height: "36px", top: "62px", left: "58px", width: "84px" });
+      // The diamond's label box is 100x80 at (50, 40); two 18px lines sit in its middle, 84px wide,
+      // and the text box's 3px frame goes around them.
+      expect(textBox).toHaveStyle({ height: "42px", top: "59px", left: "55px", width: "90px" });
     });
 
     it("keeps the typed text when shown again with the text the edit started with", () => {
