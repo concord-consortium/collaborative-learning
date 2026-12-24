@@ -105,19 +105,18 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       // the picker's header rather than in the list.
       const picker = focused?.closest(".pending-event-type");
       if (picker?.querySelector(".list.show")) return;
-      // Escape on a grabbed handle only drops it.
-      if (focused?.matches(".pending-event-handle.grabbed")) return;
       e.stopPropagation();
       if (content.isPlacingMarker) {
         content.stopPlacingMarker();
         announce("Marker placement cancelled.");
       } else {
-        // The pending event's controls go with it, taking focus with them.
-        if (focused instanceof HTMLElement && focused.closest(".pending-event-overlay")) {
-          focusFirstContentControl(focused);
-        }
+        // The pending event's controls go with it, taking focus with them. Prev and Next are
+        // re-enabled by the next render, so wait for it.
+        const container = focused instanceof HTMLElement && focused.closest(".pending-event-overlay")
+          ? focused.closest<HTMLElement>(".timeline-container") : null;
         content.cancelEventCreation();
         announce(kEventCreationCancelled);
+        if (container) requestAnimationFrame(() => focusFirstContentControl(container));
       }
     };
     window.addEventListener("keydown", onKeyDown, true);

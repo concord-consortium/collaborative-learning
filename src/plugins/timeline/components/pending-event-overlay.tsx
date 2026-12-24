@@ -50,8 +50,6 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   // the ref is what gets committed and the state is what gets drawn.
   const [drag, setDragState] = useState<IDrag | undefined>();
   const dragRef = useRef<IDrag | undefined>();
-  // A handle grabbed with Enter, which the arrow keys then move.
-  const [grabbed, setGrabbed] = useState<Edge | undefined>();
   const [saveError, setSaveError] = useState<string>();
 
   const setDrag = (value?: IDrag) => {
@@ -65,10 +63,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
   // pointerup or lostpointercapture that would end the drag.
   useEffect(() => {
     if (!pending && dragRef.current) setDrag(undefined);
-    if (!pending) {
-      setGrabbed(undefined);
-      setSaveError(undefined);
-    }
+    if (!pending) setSaveError(undefined);
   }, [pending]);
   const startMs = drag?.edge === "start" ? drag.ms : pending?.startMs;
   const endMs = drag?.edge === "end" ? drag.ms : pending?.endMs;
@@ -81,14 +76,21 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     ? Math.min(ms, (endMs ?? ms) - kMinGapMs)
     : Math.max(ms, (startMs ?? ms) + kMinGapMs);
 
+  // Not limited to the view: the grab offset is added to this, and a pointer held past the view's
+  // side should carry the edge the rest of the way.
   const msAtClientX = (clientX: number) => {
     const rect = overlayRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return undefined;
-    return content.viewPctToTime(clampPct((clientX - rect.left) / rect.width * 100))?.toMillis();
+    const { viewStartMs, viewRangeMs } = content;
+    if (!rect || rect.width <= 0 || viewStartMs === undefined || viewRangeMs === undefined) return undefined;
+    return viewStartMs + (clientX - rect.left) / rect.width * viewRangeMs;
   };
+  // Limited to the data, so the edge drawn and announced mid-drag is the one the commit will keep.
   const dragMs = (current: IDrag, clientX: number) => {
     const ms = msAtClientX(clientX);
-    return ms === undefined ? undefined : constrain(current.edge, ms + current.offsetMs);
+    const { dataStartTime, dataEndTime } = content;
+    if (ms === undefined || !dataStartTime || !dataEndTime) return undefined;
+    const inData = Math.max(dataStartTime.toMillis(), Math.min(dataEndTime.toMillis(), ms + current.offsetMs));
+    return constrain(current.edge, inData);
   };
 
   const commit = (edge: Edge, ms: number) => {
@@ -112,6 +114,8 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     tabIndex: 0,
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0 || dragRef.current || edgeMs === undefined) return;
+      // The offset is measured against the view as it is now, so a running zoom has to finish first.
+      content.settleViewAnimation();
       const pointerMs = msAtClientX(e.clientX);
       if (pointerMs === undefined) return;
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
@@ -128,40 +132,16 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
       if (current?.pointerId !== e.pointerId) return;
       setDrag(undefined);
       if (!current.moved) return;
-      // From where the pointer is now, in case the view panned under a handle held still.
+      // From where the pointer is now, in case the view panned since its last move.
       commit(edge, dragMs(current, e.clientX) ?? current.ms);
     },
     onPointerCancel: dropDrag,
     onLostPointerCapture: dropDrag,
-    onBlur: () => setGrabbed(undefined),
-    // Enter or Space grabs the handle and drops it again; only a grabbed handle moves with the arrow
-    // keys, so they otherwise keep their meaning in the tile. Steps are from the edge's own time
-    // rather than its clamped position, since a zoom can leave an edge outside the view.
+    // Steps are from the edge's own time rather than its clamped position, since a zoom can leave an
+    // edge outside the view.
     onKeyDown: (e: React.KeyboardEvent) => {
       const { viewStartMs, viewRangeMs } = content;
       if (edgeMs === undefined || viewStartMs === undefined || viewRangeMs === undefined) return;
-      const name = edge === "start" ? "Event start" : "Event end";
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (grabbed === edge) {
-          setGrabbed(undefined);
-          announce(`${name} dropped at ${formatTime(DateTime.fromMillis(edgeMs))}.`);
-        } else {
-          setGrabbed(edge);
-          announce(`${name} grabbed. Use the arrow keys to move it, then Enter to drop it.`);
-        }
-        return;
-      }
-      if (grabbed !== edge) return;
-      if (e.key === "Escape") {
-        // Drops the handle without cancelling the event.
-        e.preventDefault();
-        e.stopPropagation();
-        setGrabbed(undefined);
-        announce(`${name} dropped.`);
-        return;
-      }
       let ms = edgeMs;
       switch (e.key) {
         case "ArrowLeft": case "ArrowDown": ms -= kKeyboardStepFraction * viewRangeMs; break;
@@ -245,7 +225,7 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
               <div
                 key={edge}
                 className={classNames("pending-event-handle", edge,
-                  { dragging: drag?.edge === edge, grabbed: grabbed === edge })}
+                  { dragging: drag?.edge === edge })}
                 {...handleProps(edge, edge === "start" ? startMs : endMs, edge === "start" ? startPct : endPct)}
               />
             ))}

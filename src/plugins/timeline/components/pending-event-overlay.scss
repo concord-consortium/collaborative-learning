@@ -157,9 +157,4 @@ $dash-width: 2px;
       outline-offset: $focus-ring-inner-width;
     }
   }
-
-  // Grabbed with Enter: filled, so it reads as held while the arrow keys move it.
-  &.grabbed::after {
-    background-color: map-get($default, base);
-  }
 }

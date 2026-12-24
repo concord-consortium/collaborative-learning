@@ -10,7 +10,7 @@ jest.mock("uplot", () => {
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateTime } from "luxon";
 import { observable } from "mobx";
-import { Provider } from "mobx-react";
+import { observer, Provider } from "mobx-react";
 import React from "react";
 import { ReadOnlyContext } from "../../../components/document/read-only-context";
 import { TileModelContext } from "../../../components/tiles/tile-api";
@@ -110,12 +110,8 @@ describe("PendingEventOverlay", () => {
   const viewPctOf = (content: ReturnType<typeof renderOverlay>["content"], ms: number) =>
     content.timeToViewPct(DateTime.fromMillis(ms));
 
-  /** Enter grabs a handle, after which the arrow and paging keys move it. */
   function pressOnHandle(name: string, key: string) {
-    const handle = screen.getByRole("slider", { name });
-    fireEvent.keyDown(handle, { key: "Enter" });
-    fireEvent.keyDown(handle, { key });
-    fireEvent.keyDown(handle, { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("slider", { name }), { key });
   }
 
   function chooseType(type: string) {
@@ -222,24 +218,6 @@ describe("PendingEventOverlay", () => {
       expect(content.pendingEvent!.startMs).toBeCloseTo(before + 0.02 * content.viewRangeMs!, 6);
     });
 
-    it("leaves the arrow keys to the tile until the handle is grabbed", () => {
-      const { content } = renderOverlay();
-      const before = { ...content.pendingEvent };
-      fireEvent.keyDown(screen.getByRole("slider", { name: "Event start" }), { key: "ArrowLeft" });
-      expect(content.pendingEvent).toEqual(before);
-    });
-
-    it("drops a grabbed handle when it loses focus", () => {
-      const { content } = renderOverlay();
-      const handle = screen.getByRole("slider", { name: "Event start" });
-      fireEvent.keyDown(handle, { key: "Enter" });
-      expect(handle).toHaveClass("grabbed");
-      fireEvent.blur(handle);
-      const before = content.pendingEvent!.startMs;
-      fireEvent.keyDown(handle, { key: "ArrowLeft" });
-      expect(content.pendingEvent!.startMs).toBe(before);
-    });
-
     it("never closes the window below the minimum", () => {
       const { content } = renderOverlay();
       pressOnHandle("Event end", "Home");
@@ -261,9 +239,7 @@ describe("PendingEventOverlay", () => {
           </TileModelContext.Provider>
         </Provider>
       );
-      const handle = screen.getByRole("slider", { name: "Event end" });
-      fireEvent.keyDown(handle, { key: "Enter" });
-      fireEvent.keyDown(handle, { key: "ArrowUp" });
+      fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "ArrowUp" });
       expect(onTileKeyDown).not.toHaveBeenCalled();
     });
   });
@@ -318,6 +294,36 @@ describe("PendingEventOverlay", () => {
     const before = viewPctOf(content, content.pendingEvent!.endMs)!;
     dragTo("Event end", 640, 740);
     expect(viewPctOf(content, content.pendingEvent!.endMs)).toBeCloseTo(before + 10);
+  });
+
+  // Pressed 10px left of its edge, the start used to stop 10px short of the view's side.
+  it("carries an edge pressed off-center all the way to the data's start when dragged past the view", () => {
+    const { content, container } = renderOverlay();
+    stubOverlayRect(container);
+    const dataStartMs = dataStart.toMillis();
+    act(() => {
+      content.panView(dataStart, DateTime.fromMillis(dataStartMs + content.viewRangeMs!));
+      content.setPendingEventWindow(dataStartMs + 60_000, dataStartMs + 120_000);
+    });
+    const handle = screen.getByRole("slider", { name: "Event start" });
+    const handleX = viewPctOf(content, content.pendingEvent!.startMs)! * 10;
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: handleX - 10 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: -200 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: -200 });
+    expect(content.pendingEvent!.startMs).toBe(dataStartMs);
+  });
+
+  it("finishes the zoom into a new event before measuring a press on a handle", () => {
+    (window.matchMedia as jest.Mock).mockReturnValue({ matches: false });
+    try {
+      const { content, container } = renderOverlay();
+      stubOverlayRect(container);
+      expect(content.viewRangeMs).not.toBe(360_000);
+      fireEvent.pointerDown(screen.getByRole("slider", { name: "Event end" }), { pointerId: 1, clientX: 600 });
+      expect(content.viewRangeMs).toBe(360_000);
+    } finally {
+      (window.matchMedia as jest.Mock).mockReturnValue({ matches: true });
+    }
   });
 
   it("drops a drag whose pointer capture is lost", () => {
@@ -419,6 +425,9 @@ describe("PendingEventOverlay", () => {
     content.startCreatingEvent();
     content.beginPendingEvent(center);
     const model = TileModel.create({ content });
+    // Off while an event is being created, as the real Prev is.
+    const Prev = observer(() =>
+      <button type="button" className="timeline-button" disabled={content.isCreatingEvent}>Prev</button>);
     render(
       <Provider stores={specStores()}>
         <ReadOnlyContext.Provider value={false}>
@@ -426,7 +435,7 @@ describe("PendingEventOverlay", () => {
             <div className={kTileClass} {...tileDomAttributes(model.id)}>
               <div className="timeline-container">
                 <div className="event-row">
-                  <button type="button" className="timeline-button">Prev</button>
+                  <Prev />
                 </div>
                 <TimelinePlot><div /></TimelinePlot>
                 <PendingEventOverlay />
@@ -440,27 +449,16 @@ describe("PendingEventOverlay", () => {
   }
 
   // Escape removes the control that has focus, which would otherwise drop it to the page.
-  it("keeps focus in the tile when Escape cancels from a pending control", () => {
+  it("keeps focus in the tile when Escape cancels from a pending control", async () => {
     const { content } = renderInTile();
     const handle = screen.getByRole("slider", { name: "Event start" });
     handle.focus();
 
     fireEvent.keyDown(handle, { key: "Escape" });
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(resolve)); });
 
     expect(content.pendingEvent).toBeUndefined();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Prev" }));
-  });
-
-  it("drops a grabbed handle on Escape, keeping the event", () => {
-    const { content } = renderInTile();
-    const handle = screen.getByRole("slider", { name: "Event start" });
-    handle.focus();
-    fireEvent.keyDown(handle, { key: "Enter" });
-
-    fireEvent.keyDown(handle, { key: "Escape" });
-
-    expect(content.pendingEvent).toBeDefined();
-    expect(handle).not.toHaveClass("grabbed");
   });
 
   it("closes the open type list on Escape, keeping the event, and cancels on a second Escape", async () => {
