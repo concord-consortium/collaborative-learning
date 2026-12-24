@@ -235,17 +235,6 @@ export const TimelineContentModel = TileContentModel
       if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
     },
-    // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
-    canDeleteSelectedEvent(hiddenEventTypes: string[]) {
-      if (self.isCreatingEvent) return false;
-      const event = self.selectedEvent;
-      return !!event && !hiddenEventTypes.includes(event.eventType);
-    },
-    /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
-    eventAt(time: DateTime, hiddenEventTypes: string[]): TimelineEvent | undefined {
-      const hits = self.shownEvents(hiddenEventTypes).filter(e => e.windowStart <= time && time <= e.windowEnd);
-      return hits[hits.length - 1];
-    },
     // The label keeps the selected event's number even when its type is switched off and nothing
     // is drawn for it. Clearing the selection instead would move the view out from under a reader
     // who only meant to filter the key.
@@ -276,6 +265,19 @@ export const TimelineContentModel = TileContentModel
       const { markerTime, dataStartTime, dataEndTime } = self;
       if (!markerTime || !dataStartTime || !dataEndTime) return false;
       return markerTime >= dataStartTime && markerTime <= dataEndTime;
+    }
+  }))
+  .views(self => ({
+    // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
+    canDeleteSelectedEvent(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
+      const event = self.selectedEvent;
+      return !!event && !hiddenEventTypes.includes(event.eventType);
+    },
+    /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
+    eventAt(time: DateTime, hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const hits = self.shownEvents(hiddenEventTypes).filter(e => e.windowStart <= time && time <= e.windowEnd);
+      return hits[hits.length - 1];
     }
   }))
   .views(self => ({

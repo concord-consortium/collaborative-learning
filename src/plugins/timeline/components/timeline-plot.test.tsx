@@ -18,6 +18,9 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
+import { createEventsDataSet } from "../../shared-seismogram/events-table";
+import { addCasesToDataSet } from "../../../models/data/data-set";
+import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import {
   kMinViewRangeSeconds, kNewEventViewSeconds, TimelineContentModel, TimelineContentModelType
 } from "../models/timeline-content";
@@ -47,8 +50,10 @@ describe("TimelinePlot", () => {
   const dataEnd = DateTime.fromISO("2026-02-05T00:00:00.000Z");
   const day = (n: number) => dataStart.plus({ days: n });
   const kPlotWidth = 1000;
+  let eventsTable: ReturnType<typeof SharedDataSet.create> | undefined;
 
   beforeEach(() => {
+    eventsTable = undefined;
     const mockSharedSeismogram = {
       station: { network: "AK", station: "K204", location: "", channel: "HNZ" },
       startTime: dataStart,
@@ -58,6 +63,7 @@ describe("TimelinePlot", () => {
       isReady: true,
       getTileSharedModelsByType: (_self: any, type: any) => {
         if (type === SharedSeismogram) return [mockSharedSeismogram];
+        if (type === SharedDataSet) return eventsTable ? [eventsTable] : [];
         return [];
       },
     } as any);
@@ -118,6 +124,49 @@ describe("TimelinePlot", () => {
   it("renders its children", () => {
     const { container } = renderPlot(dataStart, dataEnd);
     expect(container.querySelector(".timeline-plot .plot-content")).toBeInTheDocument();
+  });
+
+  describe("on an event's band", () => {
+    // The view is one day over 1000px: the band from 09:00 to 12:00 spans 375px to 500px.
+    beforeEach(() => {
+      eventsTable = SharedDataSet.create({ dataSet: createEventsDataSet() });
+      addCasesToDataSet(eventsTable.dataSet, [
+        { eventType: "Earthquake", windowStart: day(0).plus({ hours: 2 }).toISO()!,
+          windowEnd: day(0).plus({ hours: 3 }).toISO()! },
+        { eventType: "Noise", windowStart: day(1).plus({ hours: 9 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 12 }).toISO()! }
+      ]);
+    });
+
+    it("selects the event instead of zooming", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      expect(content.selectedEventIndex).toBe(0);
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(1);
+    });
+
+    it("zooms as before off the band", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 800);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.viewRangeSeconds).toBeCloseTo(12 * 3600);
+    });
+
+    it("keeps the click for the new event while one is being created", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startCreatingEvent(); });
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.pendingEvent).toBeDefined();
+    });
+
+    it("keeps the click for the marker while one is being placed", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startPlacingMarker(); });
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.markerTime).toBeDefined();
+    });
   });
 
   it("zooms in on a click, centered on the clicked time", () => {
