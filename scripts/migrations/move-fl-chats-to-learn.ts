@@ -23,11 +23,14 @@
 //
 // Usage (from the repository root; dry run unless --apply is given):
 //
-//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --notice
-//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --notice --chat <chat path>
-//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --notice --apply
+//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --project <id> --notice
+//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --project <id> --notice --chat <chat path>
+//   npx --prefix scripts tsx scripts/migrations/move-fl-chats-to-learn.ts --project <id> --notice --apply
 //
 // Options:
+//   --project <id>  The Firebase project, e.g. collaborative-learning-staging, reached with the gcloud
+//                   application-default credentials (`gcloud auth application-default login`). Without
+//                   it, the project of scripts/serviceAccountKey.json, with that key.
 //   --chat <path>   Consider only this chat (repeatable), e.g. authed/learn_concord_org/chatTutor/<id>.
 //                   Without it, every chat in the project.
 //   --notice        Add the new-conversation notice to each chat moved.
@@ -36,9 +39,8 @@
 //
 // It writes a JSON report to scripts/output/, with the project, the commit it ran from and the run's
 // times, and each chat's outcome; record each run that writes as scripts/migrations/README.md describes.
-// It needs scripts/serviceAccountKey.json (see scripts/README.md), and authenticates as a service
-// account, so the Firestore rules don't apply. Run it against staging first, by swapping in the
-// staging key as "Local Setup" in scripts/README.md describes.
+// It authenticates with admin credentials either way, so the Firestore rules don't apply. Run it
+// against staging first.
 
 import type { DocumentData, DocumentReference, Firestore, Query, Timestamp } from "firebase-admin/firestore";
 
@@ -48,6 +50,7 @@ export const kNoticeId = "delivery-session-learn-migration";
 const kChatFields = ["flSessionId", "flProtocol", "flTurn", "delivery", "status"];
 
 export interface IOptions {
+  project?: string;
   chats: string[];
   notice: boolean;
   apply: boolean;
@@ -121,7 +124,10 @@ export function parseArgs(argv: string[]): IOptions {
     }
     return [path];
   });
-  return { chats, notice: argv.includes("--notice"), apply: argv.includes("--apply") };
+  const projectAt = argv.indexOf("--project");
+  const project = projectAt >= 0 ? argv[projectAt + 1] : undefined;
+  if (projectAt >= 0 && (!project || project.startsWith("--"))) throw new Error("--project needs a project id");
+  return { project, chats, notice: argv.includes("--notice"), apply: argv.includes("--apply") };
 }
 
 function toMessage(data: DocumentData): IMessage | undefined {
@@ -214,9 +220,14 @@ async function main() {
   const source = getRunSource(getScriptRootFilePath("."));
   const refusal = options.apply ? writeRunRefusal(source) : undefined;
   if (refusal) throw new Error(refusal);
-  const keyPath = getScriptRootFilePath("serviceAccountKey.json");
-  const project = JSON.parse(fs.readFileSync(keyPath, "utf8")).project_id;
-  admin.initializeApp({ credential: admin.credential.cert(keyPath) });
+  let project = options.project;
+  if (project) {
+    admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: project });
+  } else {
+    const keyPath = getScriptRootFilePath("serviceAccountKey.json");
+    project = JSON.parse(fs.readFileSync(keyPath, "utf8")).project_id as string;
+    admin.initializeApp({ credential: admin.credential.cert(keyPath) });
+  }
   const db = admin.firestore();
   const learnNewSessions = (await db.doc("settings/chatTutor").get()).data()?.learnNewSessions;
   console.log(`${project}: ${options.apply ? "applying" : "dry run"}; learnNewSessions ${learnNewSessions}`);

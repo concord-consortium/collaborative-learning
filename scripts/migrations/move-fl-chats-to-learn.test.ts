@@ -74,9 +74,16 @@ describe("placeNotice", () => {
 describe("parseArgs", () => {
   it("reads repeated chats and the flags", () => {
     expect(parseArgs(["--chat", chat, "--notice", "--chat", `${chat}2`])).toEqual({
-      chats: [chat, `${chat}2`], notice: true, apply: false
+      project: undefined, chats: [chat, `${chat}2`], notice: true, apply: false
     });
-    expect(parseArgs(["--apply"])).toEqual({ chats: [], notice: false, apply: true });
+    expect(parseArgs(["--apply"])).toEqual({ project: undefined, chats: [], notice: false, apply: true });
+  });
+
+  it("reads the project and rejects a missing id", () => {
+    expect(parseArgs(["--project", "collaborative-learning-staging", "--apply"]))
+      .toMatchObject({ project: "collaborative-learning-staging", apply: true });
+    expect(() => parseArgs(["--project", "--apply"])).toThrow("--project needs a project id");
+    expect(() => parseArgs(["--project"])).toThrow("--project needs a project id");
   });
 
   it("rejects a path that isn't a chat", () => {

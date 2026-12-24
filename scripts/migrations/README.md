@@ -83,5 +83,5 @@ Learn, by removing their session fields so their next message opens a Learn sess
 client release whose Functions open Learn sessions, once `settings/chatTutor.learnNewSessions` is true;
 a run that writes is refused otherwise. With `--notice` each moved chat also gets the "A new
 conversation has started" line, since Ada no longer has its earlier messages. Its header has the
-commands, options and skip cases. Try it on one chat with `--chat` first, and rerun until nothing is
+commands, options (`--project` names the project and uses your gcloud login) and skip cases. Try it on one chat with `--chat` first, and rerun until nothing is
 skipped for a pending reason.
