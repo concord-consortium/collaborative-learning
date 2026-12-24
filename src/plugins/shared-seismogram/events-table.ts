@@ -1,5 +1,5 @@
 import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet, newCaseId } from "../../models/data/data-set";
-import { addEventNumberColumn, skipDeletedEventsInNumbering } from "./event-number-column";
+import { addEventNumberColumn, kDeletedAtAttrName, skipDeletedEventsInNumbering } from "./event-number-column";
 
 export type EventSource = "model" | "student";
 
@@ -57,9 +57,6 @@ export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields):
   addEventNumberColumn(dataSet);
   return caseId;
 }
-
-// Deleting keeps the row: a deleted model event is a student's judgment that the model was wrong.
-const kDeletedAtAttrName = "deletedAt";
 
 export function isEventDeleted(dataSet: IDataSet, caseId: string) {
   const attr = dataSet.attrFromName(kDeletedAtAttrName);

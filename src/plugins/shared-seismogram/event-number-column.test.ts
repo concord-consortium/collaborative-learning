@@ -119,6 +119,19 @@ describe("the Event Number column", () => {
     expect(numbers(dataSet)).toEqual(["1", "", "2"]);
   });
 
+  it("skips deleted events when it numbers a table that already has some", () => {
+    const sharedDataSet = SharedDataSet.create();
+    const dataSet: IDataSet = sharedDataSet.dataSet;
+    ["eventType", "windowStart", "windowEnd", "deletedAt"].forEach(name => addAttributeToDataSet(dataSet, { name }));
+    addCasesToDataSet(dataSet, [
+      { eventType: "Earthquake", windowStart: at(1), windowEnd: at(1, 30), deletedAt: "2026-12-24T00:00:00.000Z" },
+      { eventType: "Noise", windowStart: at(2), windowEnd: at(2, 30), deletedAt: "" }
+    ]);
+    addEventNumberColumn(dataSet);
+    evaluateFormulas(sharedDataSet);
+    expect(numbers(dataSet)).toEqual(["", "1"]);
+  });
+
   it("leaves a formula someone has changed alone when the first event is deleted", () => {
     const dataSet = eventsDataSet([{ windowStart: at(1) }]);
     dataSet.attrFromName(kEventNumberAttrName)!.setFormula("rank(windowEnd)");

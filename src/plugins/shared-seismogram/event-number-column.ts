@@ -3,6 +3,9 @@ import { addAttributeToDataSet, IDataSet } from "../../models/data/data-set";
 // The table shows an attribute's name as its column header, so this is the heading the student
 // reads: "Event Number", as the story asks, not a camelCase key.
 export const kEventNumberAttrName = "Event Number";
+// Set on a deleted event's row. Its rows stay: a deleted model event is a student's judgment that the
+// model was wrong.
+export const kDeletedAtAttrName = "deletedAt";
 
 // The Timeline draws a case only when both of its times parse and its type is non-empty (see
 // `events` in timeline-content.ts), and numbers what it draws in `windowStart` order. The filter
@@ -13,7 +16,8 @@ const kDrawnEventCondition = `isDate(windowStart) and isDate(windowEnd) and even
 const kEventNumberFormula = `rank(windowStart, ${kDrawnEventCondition})`;
 // Nor does the Timeline draw a deleted event. A formula can't name a column that isn't there, and a
 // table has `deletedAt` only from its first delete, so the condition grows with the column.
-const kEventNumberSkippingDeletedFormula = `rank(windowStart, ${kDrawnEventCondition} and deletedAt = "")`;
+const kEventNumberSkippingDeletedFormula =
+  `rank(windowStart, ${kDrawnEventCondition} and ${kDeletedAtAttrName} = "")`;
 
 /**
  * Gives `dataSet` an "Event Number" column, first, holding each event's place in time order.
@@ -33,7 +37,7 @@ export function addEventNumberColumn(dataSet: IDataSet) {
   addAttributeToDataSet(dataSet, { name: kEventNumberAttrName, formulaHidden: true },
                         dataSet.attributes[0]?.id);
   dataSet.attrFromName(kEventNumberAttrName)?.setFormula(
-    dataSet.attrFromName("deletedAt") ? kEventNumberSkippingDeletedFormula : kEventNumberFormula);
+    dataSet.attrFromName(kDeletedAtAttrName) ? kEventNumberSkippingDeletedFormula : kEventNumberFormula);
 }
 
 /** Stops numbering deleted events, once the table can say which they are. A changed formula is left alone. */
