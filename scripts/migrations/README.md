@@ -75,3 +75,13 @@ can be read.
 tile, which make history playback fail at the start of a document. Its header has the commands and
 options, and the cases it skips. For a full repair, run it with `--any-tile-type`, trying it first
 on a subset with `--limit` or `--doc`.
+
+### Moving Ada chats onto ForeverLearning's Learn protocol
+
+`move-fl-chats-to-learn.ts` moves chats that started on ForeverLearning's original tutor protocol onto
+Learn, by removing their session fields so their next message opens a Learn session. Run it after the
+client release whose Functions open Learn sessions, once `settings/chatTutor.learnNewSessions` is true;
+a run that writes is refused otherwise. With `--notice` each moved chat also gets the "A new
+conversation has started" line, since Ada no longer has its earlier messages. Its header has the
+commands, options and skip cases. Try it on one chat with `--chat` first, and rerun until nothing is
+skipped for a pending reason.
