@@ -1,12 +1,22 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
-import { IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelEditor } from "./flowchart-nodes";
+import { kWireClass, kWireLabelClass } from "./flowchart-dom";
+import {
+  focusNeighbor, IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelEditor
+} from "./flowchart-nodes";
 
 export interface IFlowchartWireData {
   text: string;
   editor?: IFlowchartLabelEditor;
+  ariaLabel?: string;
+}
+
+/** What a screen reader calls a wire: the shapes it connects, named as they are, and its label. */
+export function wireAriaLabel(from: string, to: string, text: string) {
+  const words = text.replace(/\s+/g, " ").trim();
+  return `Wire from ${from} to ${to}, ${words ? `label ${words}` : "no label"}`;
 }
 
 // Where a loop's control points sit: how far out from its shape, and how far to each side.
@@ -52,14 +62,26 @@ function loopPath(x: number, y: number, position: Position): [path: string, labe
  * loop when both ends are on the same point.
  */
 function FlowchartWire({
-  source, target, sourceHandleId, targetHandleId, sourceX, sourceY, targetX, targetY,
+  id, source, target, sourceHandleId, targetHandleId, sourceX, sourceY, targetX, targetY,
   sourcePosition, targetPosition, markerStart, markerEnd, selected, data
 }: EdgeProps<IFlowchartWireData>) {
+  const wireRef = useRef<SVGGElement>(null);
+  // Pass focus on when the wire is removed.
+  useLayoutEffect(() => {
+    const wire = wireRef.current;
+    return () => {
+      if (wire?.contains(document.activeElement)) focusNeighbor(wire);
+    };
+  }, []);
   const isLoop = source === target && sourceHandleId === targetHandleId;
   const [path, labelX, labelY] = isLoop
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const { text = "", editor } = data ?? {};
+  const { text = "", editor, ariaLabel } = data ?? {};
+  // A wire Tab reaches is a toggle button to a screen reader, pressed while it's selected, as a shape is.
+  const a11yProps = ariaLabel
+    ? { tabIndex: 0, role: "button", "aria-label": ariaLabel, "aria-pressed": !!selected }
+    : {};
   // A loop's label is lined up just past the loop, on the side away from the shape.
   const out = kOutward[sourcePosition];
   const labelAlign = isLoop ? `${(out.x - 1) * 50}%, ${(out.y - 1) * 50}%` : "-50%, -50%";
@@ -73,17 +95,19 @@ function FlowchartWire({
   };
   return (
     <>
-      {selected &&
-        <path d={path} fill="none" stroke={kSelectionColor}
-          strokeWidth={kSelectionBandWidth} strokeOpacity={kSelectionBandOpacity} strokeLinecap="round"
-          pointerEvents="none" />
-      }
-      <BaseEdge path={path} markerStart={markerStart} markerEnd={markerEnd}
-        style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
+      <g className={kWireClass} data-wireid={id} data-source={source} ref={wireRef} {...a11yProps}>
+        {selected &&
+          <path d={path} fill="none" stroke={kSelectionColor}
+            strokeWidth={kSelectionBandWidth} strokeOpacity={kSelectionBandOpacity} strokeLinecap="round"
+            pointerEvents="none" />
+        }
+        <BaseEdge path={path} markerStart={markerStart} markerEnd={markerEnd}
+          style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
+      </g>
       {(text || editor) &&
         // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
-          <div className="flowchart-wire-label"
+          <div className={kWireLabelClass} data-wireid={id}
               style={{
                 transform: `translate(${labelAlign}) translate(${labelX}px, ${labelY}px)`,
                 fontFamily: defaultFontStack,
