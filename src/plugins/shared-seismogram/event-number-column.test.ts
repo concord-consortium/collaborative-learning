@@ -3,6 +3,7 @@ import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../
 import { evaluateFormulas } from "../../models/formula/formula-test-harness";
 import { SharedDataSet } from "../../models/shared/shared-data-set";
 import { addEventNumberColumn, kEventNumberAttrName } from "./event-number-column";
+import { deleteEvent } from "./events-table";
 
 interface TestEvent { windowStart: string; windowEnd?: string; eventType?: string }
 
@@ -109,5 +110,19 @@ describe("the Event Number column", () => {
     const numberAttrId = dataSet.attrFromName(kEventNumberAttrName)!.id;
     dataSet.setCanonicalCaseValues([{ __id__: dataSet.cases[0].__id__, [numberAttrId]: 99 }]);
     expect(numbers(dataSet)).toEqual(["1", "2"]);
+  });
+
+  // The Timeline numbers only the events it draws, and it draws no deleted one.
+  it("leaves a deleted event unnumbered and closes up the numbers after it", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(2) }, { windowStart: at(3) }]);
+    deleteEvent(dataSet, dataSet.cases[1].__id__, Date.UTC(2026, 11, 24));
+    expect(numbers(dataSet)).toEqual(["1", "", "2"]);
+  });
+
+  it("leaves a formula someone has changed alone when the first event is deleted", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }]);
+    dataSet.attrFromName(kEventNumberAttrName)!.setFormula("rank(windowEnd)");
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    expect(dataSet.attrFromName(kEventNumberAttrName)!.formula.display).toBe("rank(windowEnd)");
   });
 });

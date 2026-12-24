@@ -9,8 +9,11 @@ export const kEventNumberAttrName = "Event Number";
 // holds this column to the same events, as nearly as the formula language's date parsing matches
 // luxon's: they agree on every ISO form, and differ only on formats a student would have to type
 // on purpose, such as `Feb 1, 2026`.
-const kEventNumberFormula =
-  `rank(windowStart, isDate(windowStart) and isDate(windowEnd) and eventType != "")`;
+const kDrawnEventCondition = `isDate(windowStart) and isDate(windowEnd) and eventType != ""`;
+const kEventNumberFormula = `rank(windowStart, ${kDrawnEventCondition})`;
+// Nor does the Timeline draw a deleted event. A formula can't name a column that isn't there, and a
+// table has `deletedAt` only from its first delete, so the condition grows with the column.
+const kEventNumberSkippingDeletedFormula = `rank(windowStart, ${kDrawnEventCondition} and deletedAt = "")`;
 
 /**
  * Gives `dataSet` an "Event Number" column, first, holding each event's place in time order.
@@ -29,5 +32,12 @@ export function addEventNumberColumn(dataSet: IDataSet) {
 
   addAttributeToDataSet(dataSet, { name: kEventNumberAttrName, formulaHidden: true },
                         dataSet.attributes[0]?.id);
-  dataSet.attrFromName(kEventNumberAttrName)?.setFormula(kEventNumberFormula);
+  dataSet.attrFromName(kEventNumberAttrName)?.setFormula(
+    dataSet.attrFromName("deletedAt") ? kEventNumberSkippingDeletedFormula : kEventNumberFormula);
+}
+
+/** Stops numbering deleted events, once the table can say which they are. A changed formula is left alone. */
+export function skipDeletedEventsInNumbering(dataSet: IDataSet) {
+  const attr = dataSet.attrFromName(kEventNumberAttrName);
+  if (attr?.formula.display === kEventNumberFormula) attr.setFormula(kEventNumberSkippingDeletedFormula);
 }
