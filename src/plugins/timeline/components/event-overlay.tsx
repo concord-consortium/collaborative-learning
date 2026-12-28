@@ -6,6 +6,7 @@ import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useDeleteSelectedEvent } from "../hooks/use-delete-selected-event";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { getEventColorClass, TimelineEvent } from "../timeline-types";
+import { kEventCreationCancelled } from "./describe-view";
 import { EventShape } from "./event-shape";
 import { useHiddenEventTypes } from "./hidden-event-types-context";
 
@@ -35,7 +36,7 @@ export const EventOverlay = observer(function EventOverlay() {
   }
 
   const selected = !readOnly && content.canDeleteSelectedEvent(hiddenEventTypes.types)
-    ? content.selectedEvent : undefined;
+    ? content.pickedEvent : undefined;
   const selectedPos = selected && getEventPosition(selected);
 
   return (
@@ -51,8 +52,11 @@ export const EventOverlay = observer(function EventOverlay() {
           width: `${pos.widthPct}%`,
         };
         const labelStyle = { left: `${pos.leftPct + pos.widthPct / 2}%` };
-        const onLabelClick = () => content.selectEvent(event.index);
-        const isSelected = content.hasSelectedEvent && event.index === content.selectedEventIndex;
+        const onLabelClick = () => {
+          if (content.isCreatingEvent) announce(kEventCreationCancelled);
+          content.selectEvent(event.index);
+        };
+        const isSelected = event.caseId === content.pickedEvent?.caseId;
 
         return (
           <React.Fragment key={event.index}>

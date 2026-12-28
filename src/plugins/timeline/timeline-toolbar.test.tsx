@@ -382,6 +382,23 @@ describe("Timeline toolbar — Delete button", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("View All drops an event being created, and says so", () => {
+    jest.useFakeTimers();
+    try {
+      const { content } = withEvents(false);
+      content.startCreatingEvent();
+      const { container } = renderToolbarButton(content, "view-all");
+      act(() => { content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z")); });
+      fireEvent.click(screen.getByRole("button", { name: "View All" }));
+      act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
+      expect(content.pendingEvent).toBeUndefined();
+      expect(content.isCreatingEvent).toBe(false);
+      expect(container.querySelector("[aria-live='polite']")).toHaveTextContent("Event creation cancelled.");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it("asks before deleting, and Cancel keeps the event", async () => {
     const { content } = withEvents();
     renderToolbarButton(content, "delete");

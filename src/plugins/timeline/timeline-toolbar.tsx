@@ -56,14 +56,21 @@ const ZoomOutButton = observer(function ZoomOutButton({ name }: IToolbarButtonCo
 
 const ViewAllButton = observer(function ViewAllButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
+  const { announcerRef, announce } = useLiveAnnouncer();
+
+  const handleClick = () => {
+    if (content?.isCreatingEvent) announce(kEventCreationCancelled);
+    content?.fitToData();
+  };
 
   return (
     <TileToolbarButton
       name={name}
       title="View All"
-      onClick={() => content?.fitToData()}
+      onClick={handleClick}
       // Also how to leave an event being created, even one begun with the whole range in view.
       disabled={!content?.canFitToData && !content?.isCreatingEvent}
+      extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
     >
       <ZoomToFitIcon/>
     </TileToolbarButton>

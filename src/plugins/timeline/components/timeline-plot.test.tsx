@@ -145,6 +145,15 @@ describe("TimelinePlot", () => {
       expect(content.selectedEventIndex).toBe(1);
     });
 
+    it("zooms inside the event already selected", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 450);
+      const range = content.viewRangeSeconds!;
+      click(plot, 450);
+      expect(content.viewRangeSeconds).toBeCloseTo(range / 2);
+      expect(content.selectedEventIndex).toBe(1);
+    });
+
     it("zooms as before off the band", () => {
       const { content, plot } = renderPlot(day(1), day(2));
       click(plot, 800);

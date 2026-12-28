@@ -509,7 +509,7 @@ describe("event views", () => {
       const deleted = content.deleteSelectedEvent([]);
       expect(deleted?.eventType).toBe("Noise");
       expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Earthquake"]);
-      expect(content.hasSelectedEvent).toBe(false);
+      expect(content.pickedEvent).toBeUndefined();
       expect(content.nextEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
       expect(content.prevEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(1).windowStart));
     });
@@ -671,7 +671,7 @@ describe("event views", () => {
     expect(content.selectedEventLabel).toBe("Event 2");
   });
 
-  describe("with nothing selected", () => {
+  describe("selecting events", () => {
     beforeEach(() => {
       mockSharedDataSet = createEventsDataSet([
         { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
@@ -695,12 +695,26 @@ describe("event views", () => {
       expect(content.selectedEventIndex).toBe(2);
     });
 
+    it("keeps the selection on its event when rows are added or removed elsewhere", () => {
+      content.selectEvent(1);
+      addCasesToDataSet(mockSharedDataSet.dataSet, [
+        { windowStart: "2026-02-01T00:30:00.000Z", windowEnd: "2026-02-01T00:31:00.000Z", eventType: "Noise" }
+      ]);
+      expect(content.pickedEvent?.windowStart.toMillis()).toBe(Date.parse("2026-02-01T02:00:00.000Z"));
+      expect(content.eventPositionLabel).toBe("Event 3 of 4");
+      // As when Undo takes back the save that selected it.
+      mockSharedDataSet.dataSet.removeCases([content.pickedEvent!.caseId]);
+      expect(content.pickedEvent).toBeUndefined();
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.eventPositionLabel).toBe("3 events");
+    });
+
     it("lets go of the selection on a zoom out, but not a zoom in", () => {
       content.selectEvent(1);
       content.zoom(0.5);
-      expect(content.hasSelectedEvent).toBe(true);
+      expect(content.pickedEvent).toBeDefined();
       content.zoom(2);
-      expect(content.hasSelectedEvent).toBe(false);
+      expect(content.pickedEvent).toBeUndefined();
       expect(content.eventPositionLabel).toBe("3 events");
     });
   });

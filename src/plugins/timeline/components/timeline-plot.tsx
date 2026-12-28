@@ -193,9 +193,10 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
       announce(`Marker placed at ${formatTime(time)}.`);
       return;
     }
-    // A click on an event's band selects it, as its number label does, rather than zooming.
+    // A click on an event's band selects it, as its number label does, rather than zooming. Inside the
+    // event already selected it zooms, so a student can look closer at it.
     const event = e.shiftKey ? undefined : content.eventAt(time, hiddenEventTypes.types);
-    if (event) {
+    if (event && event.caseId !== content.pickedEvent?.caseId) {
       content.selectEvent(event.index);
       announce(`${content.selectedEventLabel} selected.`);
       return;

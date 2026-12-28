@@ -7,11 +7,13 @@ import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
 import { ClueTileAccessibilityBridge } from "../../../hooks/use-clue-accessibility";
+import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useStores } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { hasSelectionModifier } from "../../../utilities/event-utils";
 import { useTimelineContent } from "../hooks/use-timeline-content";
+import { kEventCreationCancelled } from "./describe-view";
 import { HiddenEventTypesContext, usePaneHiddenEventTypes } from "./hidden-event-types-context";
 import { Timeline } from "./timeline";
 import { getContentControls } from "./timeline-content-controls";
@@ -61,8 +63,11 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
     if (content.isCreatingEvent) content.cancelEventCreation();
   }, [content, content.isPlacingMarker, content.isCreatingEvent, isSelected, readOnly]);
 
+  const { announcerRef, announce } = useLiveAnnouncer();
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;
+    // Moving to another event drops an unsaved one, as Escape does.
+    if (content.isCreatingEvent) announce(kEventCreationCancelled);
     if (direction === "prev") {
       content.selectPrevEvent(hiddenEventTypes.types);
     } else {
@@ -165,6 +170,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
           }}
         />
       )}
+      <div ref={announcerRef} className="visually-hidden" aria-live="polite" />
     </div>
     </HiddenEventTypesContext.Provider>
   );

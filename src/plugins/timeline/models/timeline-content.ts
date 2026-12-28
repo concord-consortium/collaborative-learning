@@ -81,8 +81,9 @@ export const TimelineContentModel = TileContentModel
     isPlacingMarker: false,
     isCreatingEvent: false,
     // `selectedEventIndex` is kept with the document, but an event counts as selected only once the
-    // student picks one, and until they zoom out, View All or delete it.
-    hasSelectedEvent: false,
+    // student picks one, and until they zoom out, View All or delete it. Held by case id, so a row
+    // added, removed or undone elsewhere can't move the selection onto another event.
+    selectedCaseId: undefined as string | undefined,
     // The event being created, before Save Event; and the view to go back to if it is cancelled.
     pendingEvent: undefined as IPendingEvent | undefined,
     viewBeforePending: undefined as { startISO?: string, endISO?: string } | undefined,
@@ -188,6 +189,10 @@ export const TimelineContentModel = TileContentModel
      */
     shownEvents(hiddenEventTypes: string[]): TimelineEvent[] {
       return self.events.filter(e => !hiddenEventTypes.includes(e.eventType));
+    },
+    get pickedEvent(): TimelineEvent | undefined {
+      const caseId = self.selectedCaseId;
+      return caseId ? self.events.find(e => e.caseId === caseId) : undefined;
     }
   }))
   .views(self => ({
@@ -232,13 +237,15 @@ export const TimelineContentModel = TileContentModel
     // the view: Next at the first event not wholly before it, Prev at the last not wholly after it.
     nextEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const shown = self.shownEvents(hiddenEventTypes);
-      if (self.hasSelectedEvent) return shown.find(e => e.index > self.selectedEventIndex);
+      const picked = self.pickedEvent;
+      if (picked) return shown.find(e => e.index > picked.index);
       const viewStart = self.viewStartTime;
       return viewStart ? shown.find(e => e.windowEnd > viewStart) : shown[0];
     },
     prevEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const shown = self.shownEvents(hiddenEventTypes);
-      if (self.hasSelectedEvent) return shown.filter(e => e.index < self.selectedEventIndex).pop();
+      const picked = self.pickedEvent;
+      if (picked) return shown.filter(e => e.index < picked.index).pop();
       const viewEnd = self.viewEndTime;
       return viewEnd ? shown.filter(e => e.windowStart < viewEnd).pop() : shown[shown.length - 1];
     },
@@ -247,13 +254,14 @@ export const TimelineContentModel = TileContentModel
     // who only meant to filter the key.
     get selectedEventLabel() {
       if (self.events.length === 0) return "Event";
-      return `Event ${self.selectedEventIndex + 1}`;
+      return `Event ${(self.pickedEvent?.index ?? self.selectedEventIndex) + 1}`;
     },
     // Between Prev and Next. The total counts every event, shown or not, as the numbers do.
     get eventPositionLabel() {
       const count = self.events.length;
-      if (!self.hasSelectedEvent) return count === 1 ? "1 event" : `${count} events`;
-      return `Event ${self.selectedEventIndex + 1} of ${count}`;
+      const picked = self.pickedEvent;
+      if (!picked) return count === 1 ? "1 event" : `${count} events`;
+      return `Event ${picked.index + 1} of ${count}`;
     },
     timeToViewPct(time: DateTime): number | undefined {
       const { viewStartMs, viewRangeMs } = self;
@@ -281,7 +289,6 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .views(self => ({
-    // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
     canSelectPrev(hiddenEventTypes: string[]) {
       return !!self.prevEventToSelect(hiddenEventTypes);
     },
@@ -290,9 +297,8 @@ export const TimelineContentModel = TileContentModel
     },
     // Only an event the student can see: a pan can take the selected event out of view.
     canDeleteSelectedEvent(hiddenEventTypes: string[]) {
-      if (self.isCreatingEvent || !self.hasSelectedEvent) return false;
-      const event = self.selectedEvent;
-      return !!event && !hiddenEventTypes.includes(event.eventType) &&
+      const event = self.pickedEvent;
+      return !self.isCreatingEvent && !!event && !hiddenEventTypes.includes(event.eventType) &&
         self.visibleEvents.some(e => e.index === event.index);
     },
     /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
@@ -552,9 +558,9 @@ export const TimelineContentModel = TileContentModel
     /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
     // Zooming out lets go of the selected event, as View All does: deleting is for an event in close-up.
     zoom(factor: number, center?: DateTime) {
-      if (factor > 1) self.hasSelectedEvent = false;
       self.settleViewAnimation();
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      if (factor > 1) self.selectedCaseId = undefined;
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
     },
@@ -581,7 +587,7 @@ export const TimelineContentModel = TileContentModel
     // Leaving an unsaved event behind, as Prev, Next and the event labels do.
     fitToData() {
       if (self.isCreatingEvent) self.cancelEventCreation(false);
-      self.hasSelectedEvent = false;
+      self.selectedCaseId = undefined;
       self.settleViewAnimation();
       if (self.dataStartTime && self.dataEndTime) {
         self.setViewRange(self.dataStartTime, self.dataEndTime);
@@ -592,7 +598,7 @@ export const TimelineContentModel = TileContentModel
       if (events.length === 0) return;
       if (self.isCreatingEvent) self.cancelEventCreation(false);
       self.selectedEventIndex = Math.max(0, Math.min(index, events.length - 1));
-      self.hasSelectedEvent = true;
+      self.selectedCaseId = events[self.selectedEventIndex].caseId;
       self.focusEvent();
     }
   }))
@@ -651,7 +657,7 @@ export const TimelineContentModel = TileContentModel
       const saved = self.events.find(e => e.caseId === caseId);
       if (saved) {
         self.selectedEventIndex = saved.index;
-        self.hasSelectedEvent = true;
+        self.selectedCaseId = saved.caseId;
       }
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
@@ -661,10 +667,10 @@ export const TimelineContentModel = TileContentModel
     /** The event deleted, if any. Nothing is selected after; Prev and Next start from the view. */
     deleteSelectedEvent(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const dataSet = self.sharedDataSet?.dataSet;
-      const event = self.selectedEvent;
+      const event = self.pickedEvent;
       if (!dataSet || !event || !self.canDeleteSelectedEvent(hiddenEventTypes)) return undefined;
       deleteEvent(dataSet, event.caseId, Date.now());
-      self.hasSelectedEvent = false;
+      self.selectedCaseId = undefined;
       return event;
     }
   }));
