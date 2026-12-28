@@ -105,6 +105,8 @@ interface StationStats {
   bytes: number;
   /** The days that have a file. */
   cachedDays?: Set<number>;
+  /** How many files the selected stations have in all. Only on the stats for all selected stations. */
+  cachedCount?: number;
   /** The days a download would fetch: those with no file, and those whose file was written too soon. */
   missingCount: number;
 }
@@ -452,8 +454,13 @@ export class SeismicAdminStore {
   }
 
   get allStats(): StationStats {
+    let cachedCount = 0;
+    this.selectedStations.forEach(key => {
+      cachedCount += this.stats.get(key)?.cachedDays?.size ?? 0;
+    });
     return {
       bytes: this.selectedBytes,
+      cachedCount,
       missingCount: this.selectedMissingRawDays
     };
   }

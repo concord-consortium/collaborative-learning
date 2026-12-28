@@ -73,7 +73,8 @@ const MOCK_FILES: MockFile[] = [
  *
  * The two paths share CloudFront's stored replies, so a `cached` request could receive a reply
  * stored by a `live` request for the same URL. To keep their URLs apart, `live` requests send
- * times with milliseconds and `cached` requests send them without.
+ * times with milliseconds and `cached` requests send them without. This relies on the times
+ * being whole seconds, which they are for the days and chunks the app requests.
  */
 function proxyRequest(endTime: string) {
   const settled = isSettledCopy(new Date(endTime).getTime() / 1000, Date.now() / 1000);

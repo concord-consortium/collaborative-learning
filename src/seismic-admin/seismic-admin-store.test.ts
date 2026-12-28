@@ -41,6 +41,8 @@ it("counts a day as missing when its file was written less than a week after the
   const key = [...store.stations.keys()][0];
   expect(store.statsFor(key).cachedDays?.has(d30)).toBe(true);
   expect(store.statsFor(key).missingCount).toBe(3);
+  // The total for all selected stations counts the file too.
+  expect(store.allStats).toMatchObject({ cachedCount: 1, missingCount: 3 });
 });
 
 it("deletes a station's days in range via the cache", async () => {

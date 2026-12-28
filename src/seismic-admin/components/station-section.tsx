@@ -134,7 +134,7 @@ export const StationSection = observer(function StationSection({ stationKey }: I
 
   const allTotalDays = rangeDays * selectedStations.size;
   const cachedDaysMessage = allStations
-    ? `${allTotalDays - stats.missingCount} / ${allTotalDays}`
+    ? `${stats.cachedCount ?? 0} / ${allTotalDays}`
     : `${stats.cachedDays?.size ?? 0} / ${rangeDays}`;
 
   const downloadLabel = `Download ${allStations ? "all " : ""}missing raw data`;

@@ -162,6 +162,16 @@ describe("downloadRange", () => {
 
       expect(events.some(e => e.type === "dayWritten")).toBe(false);
     });
+
+    it("reports nothing for the day when the run is canceled and the reply is then empty", async () => {
+      const controller = new AbortController();
+      const fetchRaw = jest.fn(async () => { controller.abort(); return new ArrayBuffer(0); });
+      const { events, onEvent } = collect();
+      const params = { ...JAN_30, signal: controller.signal };
+      await downloadRange(makeDeps({ fetchRaw, cache: unsettledCache }), params, onEvent);
+
+      expect(events).toEqual([{ type: "done" }]);
+    });
   });
 
   it("emits dayEmpty for days with no availability and never fetches them", async () => {
