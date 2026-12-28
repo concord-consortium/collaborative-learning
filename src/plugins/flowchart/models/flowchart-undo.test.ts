@@ -74,7 +74,7 @@ describe("Flowchart undo and redo", () => {
     const { content, wire, expectOneUndoStep } = setup();
     content.setSelectedIds([wire]);
     await expectOneUndoStep(() => content.deleteSelection());
-    expect(content.nodes.size).toBe(2);
+    expect(content.wires.get(wire)).toBeUndefined();
   });
 
   it("undoes moving several shapes in one step", async () => {

@@ -1,0 +1,160 @@
+@import "../../../components/vars";
+@import "./timeline-event-colors.scss";
+@import "./timeline-button";
+@import "../../wave-runner/components/dropdown-appearance";
+
+$default: map-get($event-colors, "default");
+
+.pending-event-overlay {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+// Sits in the band above the graph where event numbers go: the picker and Save Event together over
+// the left edge, the bubble over the center. Only its controls take the pointer.
+.pending-event-bar {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  left: 0;
+  position: absolute;
+  right: 0;
+  top: -40px;
+  z-index: 1;
+
+  > * {
+    pointer-events: auto;
+  }
+
+  // Centered, so in a narrow tile it can sit over Save Event.
+  > .pending-event-bubble {
+    pointer-events: none;
+  }
+}
+
+.pending-event-error {
+  background-color: white;
+  border-radius: 3px;
+  color: #b00020;
+  font-size: 12px;
+  padding: 2px 6px;
+}
+
+.pending-event-type {
+  @include wave-runner-dropdown-appearance;
+  position: relative;
+  width: 170px;
+
+  .title-icon {
+    display: flex;
+    margin-left: 8px;
+  }
+
+  .header .title-icon + .item {
+    margin-left: 6px;
+  }
+
+  // As wide as the picker whatever is chosen, and tall enough for every type without scrolling.
+  .list {
+    max-height: none;
+    width: 100%;
+  }
+
+  .list-item .item-icon {
+    display: flex;
+    margin-right: 6px;
+  }
+}
+
+.pending-event-bubble {
+  background-color: map-get($default, base);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px #949494, 0 0 0 2px white;
+  color: #121212;
+  font-size: 12px;
+  left: 50%;
+  line-height: 20px;
+  min-width: 24px;
+  position: absolute;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.save-event-button {
+  @include timeline-button;
+  height: 26px;
+}
+
+$dash-color: map-get($default, select);
+$dash: 6px;
+$dash-gap: 4px;
+$dash-width: 2px;
+
+.pending-event-window {
+  // A border's dashes can't be sized, so the outline is drawn as four dashed gradient strips.
+  background:
+    repeating-linear-gradient(90deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      top / 100% $dash-width no-repeat,
+    repeating-linear-gradient(90deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      bottom / 100% $dash-width no-repeat,
+    repeating-linear-gradient(0deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      left / $dash-width 100% no-repeat,
+    repeating-linear-gradient(0deg, $dash-color 0 $dash, transparent $dash ($dash + $dash-gap))
+      right / $dash-width 100% no-repeat,
+    map-get($default, fill);
+  height: 100%;
+  position: absolute;
+  top: 0;
+}
+
+.pending-event-handle {
+  cursor: ew-resize;
+  height: 100%;
+  pointer-events: auto;
+  position: absolute;
+  top: 0;
+  // The overlay is a sibling of .timeline-plot; see time-marker-overlay.scss.
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+  width: 32px;
+
+  &.start {
+    left: -16px;
+  }
+
+  &.end {
+    right: -16px;
+  }
+
+  // Too narrow on screen for both handles to straddle their edges: each reaches outward instead, so
+  // neither covers the other.
+  .narrow > &.start {
+    left: -32px;
+  }
+
+  .narrow > &.end {
+    right: -32px;
+  }
+
+  &::after {
+    border: 2px solid map-get($default, base);
+    content: "";
+    height: 24px;
+    left: 4px;
+    position: absolute;
+    top: calc(50% - 12px);
+    width: 24px;
+  }
+
+  // The double ring from vars.scss, which shows over both the black plot and the window's gray fill.
+  &:focus-visible {
+    outline: none;
+
+    &::after {
+      box-shadow: 0 0 0 $focus-ring-inner-width $focus-ring-inner-color;
+      outline: $focus-ring-outer-width solid $focus-ring-color;
+      outline-offset: $focus-ring-inner-width;
+    }
+  }
+}
