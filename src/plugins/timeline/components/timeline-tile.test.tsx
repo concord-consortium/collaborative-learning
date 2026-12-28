@@ -267,7 +267,7 @@ describe("TimelineComponent", () => {
       expect(elements?.contentElement).toBeUndefined();
     });
 
-    it("Tabs through the title, info button, Prev, Next, thumb and the Event Key, both ways", () => {
+    it("Tabs through the title, info, Prev, Next, the event's delete, thumb and Event Key, both ways", () => {
       provideData({ eventCount: 3, seismogram: true });
       (model.content as TimelineContentModelType).selectEvent(1);
       const { api, elements } = renderInTile();
@@ -275,6 +275,7 @@ describe("TimelineComponent", () => {
       const info = screen.getByRole("button", { name: "Using the Timeline" });
       const prev = screen.getByRole("button", { name: "Prev" });
       const next = screen.getByRole("button", { name: "Next" });
+      const deleteEvent = screen.getByRole("button", { name: "Delete Event 2" });
       const thumb = screen.getByRole("slider");
       // provideData gives every event one type, so the Event Key holds a single checkbox, and it
       // renders after the Full Timeline — making it the last control in the tile's contents.
@@ -285,8 +286,8 @@ describe("TimelineComponent", () => {
       const trap = createFocusTrap(api!);
       act(() => trap.enterTrap());
       expect(document.activeElement).toBe(title);
-      expect(pressTab(6)).toEqual([info, prev, next, thumb, keyBox, title]);
-      expect(pressTab(6, true)).toEqual([keyBox, thumb, next, prev, info, title]);
+      expect(pressTab(7)).toEqual([info, prev, next, deleteEvent, thumb, keyBox, title]);
+      expect(pressTab(7, true)).toEqual([keyBox, thumb, deleteEvent, next, prev, info, title]);
       trap.destroy();
     });
 
@@ -347,7 +348,7 @@ describe("TimelineComponent", () => {
       timeline.setMarkerTime(kDataStart.plus({ days: 2 }));
     }
 
-    it("puts a placed marker in the Tab order, between Next and the thumb", () => {
+    it("puts a placed marker in the Tab order, after the selected event's delete and before the thumb", () => {
       provideData({ eventCount: 3, seismogram: true });
       (model.content as TimelineContentModelType).selectEvent(1);
       placeAMarker();
@@ -357,11 +358,12 @@ describe("TimelineComponent", () => {
       const next = screen.getByRole("button", { name: "Next" });
       const marker = screen.getByRole("slider", { name: "Time marker" });
       const del = screen.getByRole("button", { name: "Delete marker" });
+      const deleteEvent = screen.getByRole("button", { name: "Delete Event 2" });
       const thumb = screen.getByRole("slider", { name: "Timeline scroll position" });
 
       const trap = createFocusTrap(api!);
       act(() => trap.enterTrap());
-      expect(pressTab(6)).toEqual([info, prev, next, marker, del, thumb]);
+      expect(pressTab(7)).toEqual([info, prev, next, deleteEvent, marker, del, thumb]);
       trap.destroy();
     });
 

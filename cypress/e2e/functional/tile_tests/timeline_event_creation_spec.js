@@ -155,6 +155,8 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     addEventButton().should("not.have.class", "selected");
 
     armAndOpenAtCenter();
+    // Next goes from the view as drawn, so let the zoom to the new event finish.
+    tile().find(".range-duration").should("have.text", "6 minutes");
     tile().find(".next-button").click();
     tile().find(".pending-event-window").should("not.exist");
     // Nothing was selected, so Next goes to the first event after the view around noon.

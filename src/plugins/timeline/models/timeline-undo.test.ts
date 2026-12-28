@@ -74,5 +74,6 @@ describe("Timeline event deletion history", () => {
     expect(isEventDeleted(dataSet, firstId)).toBe(false);
     expect(content.events).toHaveLength(2);
     expect(content.selectedEventIndex).toBe(0);
+    expect(content.pickedEvent?.caseId).toBe(firstId);
   });
 });

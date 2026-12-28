@@ -709,6 +709,26 @@ describe("event views", () => {
       expect(content.eventPositionLabel).toBe("3 events");
     });
 
+    it("starts Prev at an event on screen before one that started later but ended before the view", () => {
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: "2026-02-01T09:00:00.000Z", windowEnd: "2026-02-01T12:00:00.000Z", eventType: "Noise" },
+        { windowStart: "2026-02-01T10:00:00.000Z", windowEnd: "2026-02-01T10:05:00.000Z", eventType: "Earthquake" }
+      ]);
+      content.setViewRange(DateTime.fromISO("2026-02-01T11:00:00.000Z"), DateTime.fromISO("2026-02-01T11:30:00.000Z"));
+      expect(content.prevEventToSelect([])?.eventType).toBe("Noise");
+      content.setViewRange(DateTime.fromISO("2026-02-01T12:30:00.000Z"), DateTime.fromISO("2026-02-01T13:00:00.000Z"));
+      expect(content.prevEventToSelect([])?.eventType).toBe("Earthquake");
+    });
+
+    it("drops an event being created on Next even when no event is left to go to", () => {
+      content.selectEvent(2);
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T03:00:30.000Z"));
+      content.selectNextEvent([]);
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
+
     it("lets go of the selection on a zoom out, but not a zoom in", () => {
       content.selectEvent(1);
       content.zoom(0.5);

@@ -145,6 +145,16 @@ describe("TimelinePlot", () => {
       expect(content.selectedEventIndex).toBe(1);
     });
 
+    it("selects a brief event anywhere on the 2px its band is drawn", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).plus({ hours: 15 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 15, seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 626.5);
+      expect(content.pickedEvent?.windowStart.toMillis()).toBe(day(1).plus({ hours: 15 }).toMillis());
+    });
+
     it("zooms inside the event already selected", () => {
       const { content, plot } = renderPlot(day(1), day(2));
       click(plot, 450);

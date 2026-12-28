@@ -382,6 +382,19 @@ describe("Timeline toolbar — Delete button", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("View All stays on at the full range to let go of a selection", () => {
+    const { content } = withEvents(false);
+    renderToolbarButton(content, "view-all");
+    const viewAll = screen.getByRole("button", { name: "View All" });
+    expect(viewAll).toHaveAttribute("aria-disabled", "true");
+    // As when an event padded for view covers the whole recording.
+    act(() => { content.selectEvent(0); content.setViewRange(dataStart, dataEnd); });
+    expect(content.pickedEvent).toBeDefined();
+    expect(viewAll).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(viewAll);
+    expect(content.pickedEvent).toBeUndefined();
+  });
+
   it("View All drops an event being created, and says so", () => {
     jest.useFakeTimers();
     try {

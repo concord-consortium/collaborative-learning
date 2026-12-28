@@ -67,7 +67,8 @@ export function isEventDeleted(dataSet: IDataSet, caseId: string) {
 export function deleteEvent(dataSet: IDataSet, caseId: string, atMs: number) {
   if (!dataSet.attrFromName(kDeletedAtAttrName)) {
     addAttributeToDataSet(dataSet, { name: kDeletedAtAttrName });
-    skipDeletedEventsInNumbering(dataSet);
   }
+  // Also when a linked Table added the column before any delete.
+  skipDeletedEventsInNumbering(dataSet);
   dataSet.setCaseValues([{ __id__: caseId, [kDeletedAtAttrName]: new Date(atMs).toISOString() }]);
 }

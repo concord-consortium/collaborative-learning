@@ -1,12 +1,13 @@
 import classNames from "classnames";
 import { observer } from "mobx-react-lite";
-import React from "react";
+import React, { useRef } from "react";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useDeleteSelectedEvent } from "../hooks/use-delete-selected-event";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { getEventColorClass, TimelineEvent } from "../timeline-types";
 import { kEventCreationCancelled } from "./describe-view";
+import { focusFirstContentControl } from "./timeline-content-controls";
 import { EventShape } from "./event-shape";
 import { useHiddenEventTypes } from "./hidden-event-types-context";
 
@@ -22,7 +23,12 @@ export const EventOverlay = observer(function EventOverlay() {
                           .filter(event => !hiddenEventTypes.types.includes(event.eventType));
   const colorWords = content.eventTypeColorWords;
   const { announcerRef, announce } = useLiveAnnouncer();
-  const confirmDelete = useDeleteSelectedEvent(announce);
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  // The button goes with its event, so the dialog can't hand focus back to it.
+  const confirmDelete = useDeleteSelectedEvent(announce, () => {
+    const container = deleteButtonRef.current?.closest<HTMLElement>(".timeline-container") ?? null;
+    requestAnimationFrame(() => focusFirstContentControl(container));
+  });
 
   function getEventPosition(event: TimelineEvent) {
     const startPct = content.timeToViewPct(event.windowStart);
@@ -68,6 +74,8 @@ export const EventOverlay = observer(function EventOverlay() {
               style={labelStyle}
               onClick={onLabelClick}
               aria-current={isSelected || undefined}
+              // A read-only copy shares this model, so it mustn't drop the editable pane's unsaved event.
+              disabled={readOnly && content.isCreatingEvent}
               tabIndex={readOnly ? undefined : -1}
             >
               {event.index + 1}
@@ -80,12 +88,12 @@ export const EventOverlay = observer(function EventOverlay() {
       })}
       {selectedPos && selectedPos.widthPct > 0 &&
         <button
+          ref={deleteButtonRef}
           className="event-delete-button"
           style={{ left: `${selectedPos.leftPct + selectedPos.widthPct}%` }}
           onClick={confirmDelete}
           aria-label={`Delete ${content.selectedEventLabel}`}
           title="Delete Event"
-          tabIndex={-1}
         >
           <DeleteEventIcon />
         </button>

@@ -68,8 +68,9 @@ const ViewAllButton = observer(function ViewAllButton({ name }: IToolbarButtonCo
       name={name}
       title="View All"
       onClick={handleClick}
-      // Also how to leave an event being created, even one begun with the whole range in view.
-      disabled={!content?.canFitToData && !content?.isCreatingEvent}
+      // Also how to leave an event being created or let go of a selection, even with the whole range
+      // in view.
+      disabled={!content?.canFitToData && !content?.isCreatingEvent && !content?.pickedEvent}
       extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
     >
       <ZoomToFitIcon/>

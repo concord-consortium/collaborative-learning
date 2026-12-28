@@ -75,15 +75,16 @@ export const TimelineContentModel = TileContentModel
     hiddenEventTypes: types.array(types.string),
     markerTimeISO: types.maybe(types.string),
     selectedEventIndex: types.optional(types.number, 0),
+    // `selectedEventIndex` is where the view was focused last; an event is selected only once the
+    // student picks one, and until they zoom out, View All or delete it. Held by case id, so a row
+    // added or removed elsewhere can't move the selection onto another event, and saved so that Undo
+    // brings it back with the view.
+    selectedCaseId: types.maybe(types.string),
   })
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
     isPlacingMarker: false,
     isCreatingEvent: false,
-    // `selectedEventIndex` is kept with the document, but an event counts as selected only once the
-    // student picks one, and until they zoom out, View All or delete it. Held by case id, so a row
-    // added, removed or undone elsewhere can't move the selection onto another event.
-    selectedCaseId: undefined as string | undefined,
     // The event being created, before Save Event; and the view to go back to if it is cancelled.
     pendingEvent: undefined as IPendingEvent | undefined,
     viewBeforePending: undefined as { startISO?: string, endISO?: string } | undefined,
@@ -234,20 +235,23 @@ export const TimelineContentModel = TileContentModel
     // Prev and Next walk the shown events, so a switched-off type is stepped over rather than
     // being zoomed to by `focusEvent` and left invisible. Numbering is untouched: an event keeps
     // its index in the full list however many types are off. With nothing selected they start from
-    // the view: Next at the first event not wholly before it, Prev at the last not wholly after it.
+    // what is on screen: the first or last event in view, else the nearest one beyond it.
     nextEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.find(e => e.index > picked.index);
-      const viewStart = self.viewStartTime;
-      return viewStart ? shown.find(e => e.windowEnd > viewStart) : shown[0];
+      const { viewStartTime: start, viewEndTime: end } = self;
+      if (!start || !end) return shown[0];
+      return shown.find(e => e.windowStart < end && e.windowEnd > start) ?? shown.find(e => e.windowStart >= end);
     },
     prevEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.filter(e => e.index < picked.index).pop();
-      const viewEnd = self.viewEndTime;
-      return viewEnd ? shown.filter(e => e.windowStart < viewEnd).pop() : shown[shown.length - 1];
+      const { viewStartTime: start, viewEndTime: end } = self;
+      if (!start || !end) return shown[shown.length - 1];
+      return shown.filter(e => e.windowStart < end && e.windowEnd > start).pop() ??
+        shown.filter(e => e.windowEnd <= start).pop();
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
     // is drawn for it. Clearing the selection instead would move the view out from under a reader
@@ -301,9 +305,14 @@ export const TimelineContentModel = TileContentModel
       return !self.isCreatingEvent && !!event && !hiddenEventTypes.includes(event.eventType) &&
         self.visibleEvents.some(e => e.index === event.index);
     },
-    /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
-    eventAt(time: DateTime, hiddenEventTypes: string[]): TimelineEvent | undefined {
-      const hits = self.shownEvents(hiddenEventTypes).filter(e => e.windowStart <= time && time <= e.windowEnd);
+    /**
+     * The shown event whose window holds `time`, give or take `slopMs`; where windows overlap, the last
+     * drawn, which is on top.
+     */
+    eventAt(time: DateTime, hiddenEventTypes: string[], slopMs = 0): TimelineEvent | undefined {
+      const ms = time.toMillis();
+      const hits = self.shownEvents(hiddenEventTypes).filter(e =>
+        e.windowStart.toMillis() - slopMs <= ms && ms <= e.windowEnd.toMillis() + slopMs);
       return hits[hits.length - 1];
     }
   }))
@@ -619,15 +628,16 @@ export const TimelineContentModel = TileContentModel
         self.hiddenEventTypes.push(eventType);
       }
     },
-    // Settled first: with nothing selected they start from the view, so from where a zoom is going.
+    // The target comes from the view as drawn, as whether the button is enabled does. Moving on drops
+    // an unsaved event even if no target is left.
     selectNextEvent(hiddenEventTypes: string[]) {
-      self.settleViewAnimation();
       const next = self.nextEventToSelect(hiddenEventTypes);
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
       if (next) self.selectEvent(next.index);
     },
     selectPrevEvent(hiddenEventTypes: string[]) {
-      self.settleViewAnimation();
       const prev = self.prevEventToSelect(hiddenEventTypes);
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
       if (prev) self.selectEvent(prev.index);
     },
     /** A Timeline made before the Wave Runner has run has no table until a student saves an event. */

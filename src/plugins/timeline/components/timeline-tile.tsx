@@ -128,9 +128,10 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
       </div>
       <div className="timeline-container" ref={timelineContainerRef}>
         <div className="event-row">
+          {/* A read-only copy shares this model, so it mustn't drop the editable pane's unsaved event. */}
           <button
             className="timeline-button prev-button"
-            disabled={!content.canSelectPrev(hiddenEventTypes.types)}
+            disabled={!content.canSelectPrev(hiddenEventTypes.types) || (readOnly && content.isCreatingEvent)}
             onClick={e => handleSelectEvent(e, "prev")}
           >
             <ScrollArrowIcon /><span>Prev</span>
@@ -138,7 +139,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
           <div className="event-label">{content.eventPositionLabel}</div>
           <button
             className="timeline-button next-button"
-            disabled={!content.canSelectNext(hiddenEventTypes.types)}
+            disabled={!content.canSelectNext(hiddenEventTypes.types) || (readOnly && content.isCreatingEvent)}
             onClick={e => handleSelectEvent(e, "next")}
           >
             <span>Next</span><ScrollArrowIcon style={{ transform: "rotate(180deg)" }} />

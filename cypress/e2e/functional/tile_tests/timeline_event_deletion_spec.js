@@ -57,10 +57,12 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
     toolbarButton("delete").should("have.focus").and("have.attr", "aria-disabled", "true");
     tile().find(".event-delete-button").should("not.exist");
 
-    // The canvas handles cmd-z (see canvas.tsx); press it with focus inside the tile. Undo comes
-    // before View All, which is itself an undoable change.
+    // The canvas handles cmd-z (see canvas.tsx), which is Ctrl+Z off macOS; press it with focus inside
+    // the tile. Undo comes before View All, which is itself an undoable change.
     tile().find(".metadata-display").click();
-    cy.realPress(["Meta", "z"]);
+    cy.window().then(win => {
+      cy.realPress([win.navigator.platform.startsWith("Mac") ? "Meta" : "Control", "z"]);
+    });
     labels().should("have.length", 1).and("have.text", "2");
     toolbarButton("view-all").click();
     labels().should("have.length", 3);
@@ -73,5 +75,7 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
     tile().find(".event-delete-button").should("be.visible").click();
     cy.get(".custom-modal button").contains("Delete Event").click();
     labels().should("not.exist");
+    // The button went with its event, so focus moves to a control that stays.
+    cy.focused().should("match", ".timeline-container .timeline-button");
   });
 });

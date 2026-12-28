@@ -132,6 +132,13 @@ describe("the Event Number column", () => {
     expect(numbers(dataSet)).toEqual(["", "1"]);
   });
 
+  it("skips deleted events when a linked Table added the deletedAt column before any delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(2) }]);
+    addAttributeToDataSet(dataSet, { name: "deletedAt" });
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    expect(numbers(dataSet)).toEqual(["", "1"]);
+  });
+
   it("leaves a formula someone has changed alone when the first event is deleted", () => {
     const dataSet = eventsDataSet([{ windowStart: at(1) }]);
     dataSet.attrFromName(kEventNumberAttrName)!.setFormula("rank(windowEnd)");

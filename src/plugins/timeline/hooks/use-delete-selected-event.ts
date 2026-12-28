@@ -10,7 +10,7 @@ import { useTimelineContent } from "./use-timeline-content";
  * Returns a function that asks for confirmation, then deletes the selected event. `announce` must
  * belong to an element that outlives the delete.
  */
-export function useDeleteSelectedEvent(announce: (message: string) => void) {
+export function useDeleteSelectedEvent(announce: (message: string) => void, onDeleted?: () => void) {
   const content = useTimelineContent();
   const hiddenEventTypes = useHiddenEventTypes();
   const tile = useContext(TileModelContext);
@@ -20,6 +20,7 @@ export function useDeleteSelectedEvent(announce: (message: string) => void) {
     const event = content.deleteSelectedEvent(hiddenEventTypes.types);
     if (!event) return;
     announce(`${label} deleted.`);
+    onDeleted?.();
     // The delete has happened; a logging failure must not look like it failed.
     try {
       logTileChangeEvent(LogEventName.TIMELINE_TOOL_CHANGE, {

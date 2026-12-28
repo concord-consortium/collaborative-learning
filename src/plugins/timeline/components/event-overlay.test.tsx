@@ -108,6 +108,12 @@ describe("EventOverlay", () => {
     expect(shapes[1].querySelector(".event-shape")).toHaveClass("orange-event");
   });
 
+  // A read-only copy shares the editable pane's model.
+  it("keeps the event labels off in a read-only pane while an event is being created", () => {
+    const { container } = renderOverlay(true, [], true);
+    container.querySelectorAll(".event-label-button").forEach(button => expect(button).toBeDisabled());
+  });
+
   it("leaves an event being created when an event label is clicked", () => {
     const { container, content } = renderOverlay(false, [], true);
     fireEvent.click(container.querySelectorAll(".event-label-button")[1]);
