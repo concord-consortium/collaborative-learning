@@ -130,11 +130,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
           >
             <ScrollArrowIcon /><span>Prev</span>
           </button>
-          {/* Numbers count every event, shown or not, so the total does too. */}
-          <div className="event-label">
-            {content.events.length
-              ? `${content.selectedEventLabel} of ${content.events.length}` : content.selectedEventLabel}
-          </div>
+          <div className="event-label">{content.eventPositionLabel}</div>
           <button
             className="timeline-button next-button"
             disabled={!content.canSelectNext(hiddenEventTypes.types)}

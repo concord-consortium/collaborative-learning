@@ -80,8 +80,8 @@ export const TimelineContentModel = TileContentModel
     hoverTime: undefined as DateTime | undefined,
     isPlacingMarker: false,
     isCreatingEvent: false,
-    // `selectedEventIndex` is where Prev and Next step from; an event is only selected, for deleting,
-    // once the student picks one.
+    // `selectedEventIndex` is kept with the document, but an event counts as selected only once the
+    // student picks one, and until they zoom out, View All or delete it.
     hasSelectedEvent: false,
     // The event being created, before Save Event; and the view to go back to if it is cancelled.
     pendingEvent: undefined as IPendingEvent | undefined,
@@ -228,12 +228,19 @@ export const TimelineContentModel = TileContentModel
     },
     // Prev and Next walk the shown events, so a switched-off type is stepped over rather than
     // being zoomed to by `focusEvent` and left invisible. Numbering is untouched: an event keeps
-    // its index in the full list however many types are off.
-    canSelectPrev(hiddenEventTypes: string[]) {
-      return self.shownEvents(hiddenEventTypes).some(e => e.index < self.selectedEventIndex);
+    // its index in the full list however many types are off. With nothing selected they start from
+    // the view: Next at the first event not wholly before it, Prev at the last not wholly after it.
+    nextEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const shown = self.shownEvents(hiddenEventTypes);
+      if (self.hasSelectedEvent) return shown.find(e => e.index > self.selectedEventIndex);
+      const viewStart = self.viewStartTime;
+      return viewStart ? shown.find(e => e.windowEnd > viewStart) : shown[0];
     },
-    canSelectNext(hiddenEventTypes: string[]) {
-      return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
+    prevEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const shown = self.shownEvents(hiddenEventTypes);
+      if (self.hasSelectedEvent) return shown.filter(e => e.index < self.selectedEventIndex).pop();
+      const viewEnd = self.viewEndTime;
+      return viewEnd ? shown.filter(e => e.windowStart < viewEnd).pop() : shown[shown.length - 1];
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
     // is drawn for it. Clearing the selection instead would move the view out from under a reader
@@ -241,6 +248,12 @@ export const TimelineContentModel = TileContentModel
     get selectedEventLabel() {
       if (self.events.length === 0) return "Event";
       return `Event ${self.selectedEventIndex + 1}`;
+    },
+    // Between Prev and Next. The total counts every event, shown or not, as the numbers do.
+    get eventPositionLabel() {
+      const count = self.events.length;
+      if (!self.hasSelectedEvent) return count === 1 ? "1 event" : `${count} events`;
+      return `Event ${self.selectedEventIndex + 1} of ${count}`;
     },
     timeToViewPct(time: DateTime): number | undefined {
       const { viewStartMs, viewRangeMs } = self;
@@ -269,6 +282,12 @@ export const TimelineContentModel = TileContentModel
   }))
   .views(self => ({
     // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
+    canSelectPrev(hiddenEventTypes: string[]) {
+      return !!self.prevEventToSelect(hiddenEventTypes);
+    },
+    canSelectNext(hiddenEventTypes: string[]) {
+      return !!self.nextEventToSelect(hiddenEventTypes);
+    },
     // Only an event the student can see: a pan can take the selected event out of view.
     canDeleteSelectedEvent(hiddenEventTypes: string[]) {
       if (self.isCreatingEvent || !self.hasSelectedEvent) return false;
@@ -531,7 +550,9 @@ export const TimelineContentModel = TileContentModel
       self.panView(newStart, newStart.plus({ seconds: range }));
     },
     /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
+    // Zooming out lets go of the selected event, as View All does: deleting is for an event in close-up.
     zoom(factor: number, center?: DateTime) {
+      if (factor > 1) self.hasSelectedEvent = false;
       self.settleViewAnimation();
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
@@ -592,15 +613,15 @@ export const TimelineContentModel = TileContentModel
         self.hiddenEventTypes.push(eventType);
       }
     },
+    // Settled first: with nothing selected they start from the view, so from where a zoom is going.
     selectNextEvent(hiddenEventTypes: string[]) {
-      if (!self.canSelectNext(hiddenEventTypes)) return;
-      const next = self.shownEvents(hiddenEventTypes).find(e => e.index > self.selectedEventIndex);
+      self.settleViewAnimation();
+      const next = self.nextEventToSelect(hiddenEventTypes);
       if (next) self.selectEvent(next.index);
     },
     selectPrevEvent(hiddenEventTypes: string[]) {
-      if (!self.canSelectPrev(hiddenEventTypes)) return;
-      const shownBefore = self.shownEvents(hiddenEventTypes).filter(e => e.index < self.selectedEventIndex);
-      const prev = shownBefore[shownBefore.length - 1];
+      self.settleViewAnimation();
+      const prev = self.prevEventToSelect(hiddenEventTypes);
       if (prev) self.selectEvent(prev.index);
     },
     /** A Timeline made before the Wave Runner has run has no table until a student saves an event. */
@@ -637,17 +658,12 @@ export const TimelineContentModel = TileContentModel
       self.isCreatingEvent = false;
       return true;
     },
-    /** The event deleted, if any. Prev and Next go on from the next shown event, or the previous at the end. */
+    /** The event deleted, if any. Nothing is selected after; Prev and Next start from the view. */
     deleteSelectedEvent(hiddenEventTypes: string[]): TimelineEvent | undefined {
       const dataSet = self.sharedDataSet?.dataSet;
       const event = self.selectedEvent;
       if (!dataSet || !event || !self.canDeleteSelectedEvent(hiddenEventTypes)) return undefined;
-      const shown = self.shownEvents(hiddenEventTypes);
-      const after = shown.find(e => e.index > event.index);
-      const before = shown.filter(e => e.index < event.index).pop();
       deleteEvent(dataSet, event.caseId, Date.now());
-      // Every event after the deleted one moves down a place.
-      self.selectedEventIndex = after ? after.index - 1 : before?.index ?? 0;
       self.hasSelectedEvent = false;
       return event;
     }

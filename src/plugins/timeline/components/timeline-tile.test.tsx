@@ -162,7 +162,7 @@ describe("TimelineComponent", () => {
 
   it("displays the selected event label", () => {
     renderWithStores();
-    expect(screen.getByText("Event")).toBeInTheDocument();
+    expect(screen.getByText("0 events")).toBeInTheDocument();
   });
 
   it("Prev and Next buttons are disabled when no events exist", () => {
@@ -531,6 +531,7 @@ describe("TimelineComponent", () => {
 
     it("steps Next over the types the reader's pane has switched off", () => {
       const { paneContent, inPane } = renderTwoPanes();
+      act(() => paneContent.selectEvent(0));
       fireEvent.click(inPane("my-work").getByRole("checkbox", { name: "Noise" }));
       fireEvent.click(inPane("my-work").getByRole("button", { name: "Next" }));
 

@@ -157,7 +157,8 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     armAndOpenAtCenter();
     tile().find(".next-button").click();
     tile().find(".pending-event-window").should("not.exist");
-    tile().find(".event-row .event-label").should("have.text", "Event 2 of 3");
+    // Nothing was selected, so Next goes to the first event after the view around noon.
+    tile().find(".event-row .event-label").should("have.text", "Event 3 of 3");
     plot().should("have.class", "zoom-in");
   });
 });

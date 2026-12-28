@@ -504,17 +504,14 @@ describe("event views", () => {
       ]);
     });
 
-    it("steps Prev and Next on from the next event after a delete, or the previous at the end", () => {
+    it("leaves nothing selected after a delete, with Prev and Next going on from where it was", () => {
       content.selectEvent(1);
       const deleted = content.deleteSelectedEvent([]);
       expect(deleted?.eventType).toBe("Noise");
       expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Earthquake"]);
-      expect(content.selectedEventIndex).toBe(1);
-
-      content.selectEvent(1);
-      content.deleteSelectedEvent([]);
-      expect(content.events).toHaveLength(1);
-      expect(content.selectedEventIndex).toBe(0);
+      expect(content.hasSelectedEvent).toBe(false);
+      expect(content.nextEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+      expect(content.prevEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(1).windowStart));
     });
 
     it("deletes nothing while the selected event is out of view", () => {
@@ -525,9 +522,10 @@ describe("event views", () => {
       expect(content.events).toHaveLength(3);
     });
 
-    it("skips a type switched off in the pane when choosing where Prev and Next go on from", () => {
+    it("skips a type switched off in the pane when Next goes on after a delete", () => {
       content.selectEvent(0);
       content.deleteSelectedEvent(["Noise"]);
+      content.selectNextEvent(["Noise"]);
       expect(content.selectedEvent?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
     });
 
@@ -603,6 +601,7 @@ describe("event views", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
     ]);
+    content.selectEvent(0);
     expect(content.canSelectPrev([])).toBe(false);
   });
 
@@ -666,10 +665,44 @@ describe("event views", () => {
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
       { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
     ]);
-    content.fitToData();
+    content.selectEvent(0);
     content.selectNextEvent([]);
     expect(content.selectedEventIndex).toBe(1);
     expect(content.selectedEventLabel).toBe("Event 2");
+  });
+
+  describe("with nothing selected", () => {
+    beforeEach(() => {
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
+        { windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z", eventType: "Noise" },
+        { windowStart: "2026-02-01T03:00:00.000Z", windowEnd: "2026-02-01T03:01:00.000Z", eventType: "Earthquake" }
+      ]);
+      content.fitToData();
+    });
+
+    it("counts the events, and numbers the selected one among them", () => {
+      expect(content.eventPositionLabel).toBe("3 events");
+      content.selectEvent(1);
+      expect(content.eventPositionLabel).toBe("Event 2 of 3");
+    });
+
+    it("starts Next at the first event and Prev at the last, in the full view", () => {
+      content.selectNextEvent([]);
+      expect(content.selectedEventIndex).toBe(0);
+      content.fitToData();
+      content.selectPrevEvent([]);
+      expect(content.selectedEventIndex).toBe(2);
+    });
+
+    it("lets go of the selection on a zoom out, but not a zoom in", () => {
+      content.selectEvent(1);
+      content.zoom(0.5);
+      expect(content.hasSelectedEvent).toBe(true);
+      content.zoom(2);
+      expect(content.hasSelectedEvent).toBe(false);
+      expect(content.eventPositionLabel).toBe("3 events");
+    });
   });
 
   it("selectPrevEvent decrements selectedEventIndex", () => {

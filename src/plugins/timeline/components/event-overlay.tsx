@@ -52,16 +52,18 @@ export const EventOverlay = observer(function EventOverlay() {
         };
         const labelStyle = { left: `${pos.leftPct + pos.widthPct / 2}%` };
         const onLabelClick = () => content.selectEvent(event.index);
+        const isSelected = content.hasSelectedEvent && event.index === content.selectedEventIndex;
 
         return (
           <React.Fragment key={event.index}>
-            <div className={classNames("event-overlay", colorClass)} style={overlayStyle} />
+            <div className={classNames("event-overlay", colorClass, { selected: isSelected })} style={overlayStyle} />
             {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
                 Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
             <button
-              className={classNames("event-label-button", colorClass)}
+              className={classNames("event-label-button", colorClass, { selected: isSelected })}
               style={labelStyle}
               onClick={onLabelClick}
+              aria-current={isSelected || undefined}
               tabIndex={readOnly ? undefined : -1}
             >
               {event.index + 1}

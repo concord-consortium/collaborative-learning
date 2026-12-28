@@ -113,6 +113,8 @@ context("Timeline event marks and Event Key", () => {
     beforeTest();
 
     cy.log("Next from event 1 reaches event 2 while everything is shown");
+    cy.get(".event-label").should("have.text", "10 events");
+    cy.get(".next-button").click();
     cy.get(".event-label").should("have.text", "Event 1 of 10");
     cy.get(".next-button").click();
     cy.get(".event-label").should("have.text", "Event 2 of 10");

@@ -157,6 +157,18 @@ describe("EventOverlay", () => {
       expectAtRightEdgeOf(container, ".event-overlay.orange-event");
     });
 
+    it("marks the selected event's band and number", () => {
+      const { container, content } = renderOverlay();
+      expect(container.querySelector(".selected")).toBeNull();
+      act(() => content.selectEvent(1));
+      expect(container.querySelector(".event-overlay.orange-event")).toHaveClass("selected");
+      const label = container.querySelector(".event-label-button.orange-event");
+      expect(label).toHaveClass("selected");
+      expect(label).toHaveAttribute("aria-current", "true");
+      act(() => content.zoom(2));
+      expect(container.querySelector(".selected")).toBeNull();
+    });
+
     it("isn't there read-only, while an event is being created, or when its type is switched off", () => {
       const readOnly = renderOverlay(true);
       act(() => readOnly.content.selectEvent(0));

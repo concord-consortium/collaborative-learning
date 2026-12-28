@@ -16,6 +16,12 @@
       border-color: map-get($colors, select);
     }
   }
+
+  // White against the black graph, so the selected event stands out whatever its color.
+  &.selected {
+    border-width: 2px;
+    box-shadow: 0 0 0 1px white;
+  }
 }
 
 .event-label-shape {
@@ -60,6 +66,17 @@
 
   &:disabled {
     cursor: default;
+  }
+
+  &.selected {
+    box-shadow: inset 0 0 0 2px #121212, 0 0 0 2px white;
+    font-weight: bold;
+
+    @each $word, $colors in $event-colors {
+      &.#{$word}-event {
+        background-color: map-get($colors, select);
+      }
+    }
   }
 }
 
