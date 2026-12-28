@@ -1,3 +1,4 @@
+import { isSettledCopy } from "./raw-data-settle";
 import { MILLISECONDS_PER_DAY, utcDay } from "./seismic-day";
 import { ChannelMetadata, StationId, StationQuery, TimeRange } from "./seismic-types";
 
@@ -35,11 +36,6 @@ export interface EarthscopeOptions {
   baseUrl?: string | null;
   /** How raw data requests use the browser's cache. Only the proxy honors this, not the local or mock modes. */
   cache?: RequestCache;
-  /**
-   * Ask the proxy's path that CloudFront keeps for only a few minutes, for data that may still
-   * change. CloudFront keeps the `cached` path's replies for a year.
-   */
-  live?: boolean;
   proxy?: boolean;
   signal?: AbortSignal;
 }
@@ -68,6 +64,16 @@ const MOCK_FILES: MockFile[] = [
   { url: `${S3_BASE}/2026_02_05_00_00_00-2026_02_06_00_00_00_anchorage_airport.mseed`,
     startSec: utcDay(2026, 2, 5), endSec: utcDay(2026, 2, 6) },
 ];
+
+/**
+ * The proxy's path for a request whose range ends at `endTime`. CloudFront keeps the `cached`
+ * path's replies for a year and shares them among all users, so a range that may still change
+ * goes to the `live` path, which it keeps for only a few minutes.
+ */
+function proxyPath(endTime: string) {
+  const settled = isSettledCopy(new Date(endTime).getTime() / 1000, Date.now() / 1000);
+  return `/earthscope/${settled ? "cached" : "live"}`;
+}
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -138,8 +144,8 @@ async function fetchFromProxy(
     net: network, sta: station, cha: channel, loc: location || "--",
     start: startTime, end: endTime,
   });
-  const { cache, live, signal } = options ?? {};
-  const url = `${base}/earthscope/${live ? "live" : "cached"}/dataselect/1/query?${params}`;
+  const { cache, signal } = options ?? {};
+  const url = `${base}${proxyPath(endTime)}/dataselect/1/query?${params}`;
   let response = await fetch(url, { cache, signal });
   if (!response.ok && cache === "force-cache") {
     // The browser also stores error responses, and "force-cache" would return the same one every
@@ -223,8 +229,6 @@ function parseStationText(text: string): ChannelMetadata[] {
   return channels;
 }
 
-const AVAILABILITY_PATH = "/earthscope/cached/availability/1/query";
-
 /**
  * Fetch the time ranges for which data actually exists for a station/channel.
  *
@@ -259,7 +263,8 @@ export async function fetchAvailability(
     start: startTime, end: endTime, format: "text",
   });
   try {
-    const response = await fetch(`${base}${AVAILABILITY_PATH}?${params}`, { signal: options?.signal });
+    const url = `${base}${proxyPath(endTime)}/availability/1/query?${params}`;
+    const response = await fetch(url, { signal: options?.signal });
     if (!response.ok) {
       throw new Error(`availability ${response.status}: ${response.statusText}`);
     }

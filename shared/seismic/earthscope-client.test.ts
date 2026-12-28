@@ -106,16 +106,16 @@ describe("fetchRawSeismicData", () => {
     expect(calledUrl).toContain("loc=01");
   });
 
-  it("asks the proxy's cached path by default", async () => {
+  // stationTimeRange ends at the start of Jan 31, so it settles at the start of Feb 7.
+  it.each([
+    ["cached", "a week", utcDay(2026, 2, 7)],
+    ["live", "just under a week", utcDay(2026, 2, 7) - 1],
+  ])("asks the proxy's %s path for data that ended %s ago", async (path, _label, nowSec) => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000);
     fetchMock.mockResponseOnce("data");
     await fetchRawSeismicData(stationTimeRange);
-    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/cached/dataselect/");
-  });
-
-  it("asks the proxy's short-cached path for live data", async () => {
-    fetchMock.mockResponseOnce("data");
-    await fetchRawSeismicData(stationTimeRange, { live: true });
-    expect(fetchMock.mock.calls[0][0]).toContain("/earthscope/live/dataselect/");
+    now.mockRestore();
+    expect(fetchMock.mock.calls[0][0]).toContain(`/earthscope/${path}/dataselect/`);
   });
 
   it("passes the cache mode to the proxy request", async () => {
@@ -173,6 +173,18 @@ AK K204 -- HNZ M 100.0 2026-02-03T00:00:00.000000Z 2026-02-04T00:00:00.000000Z`;
       { start: utcDay(2026, 1, 30), end: utcDay(2026, 2, 1) },
       { start: utcDay(2026, 2, 3), end: utcDay(2026, 2, 4) },
     ]);
+  });
+
+  // stationTimeRange ends at the start of Jan 31, so it settles at the start of Feb 7.
+  it.each([
+    ["cached", "a week", utcDay(2026, 2, 7)],
+    ["live", "just under a week", utcDay(2026, 2, 7) - 1],
+  ])("asks the proxy's %s path for a range that ended %s ago", async (path, _label, nowSec) => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000);
+    fetchMock.mockResponseOnce(AVAILABILITY_TEXT);
+    await fetchAvailability(stationTimeRange);
+    now.mockRestore();
+    expect(fetchMock.mock.calls[0][0]).toContain(`/earthscope/${path}/availability/`);
   });
 
   it("falls back to the full requested range when not in proxy mode", async () => {

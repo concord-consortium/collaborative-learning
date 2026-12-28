@@ -1,12 +1,13 @@
 import { StationData, StationQuery, TimeRange } from "./seismic-types";
 import { EarthscopeOptions } from "./earthscope-client";
-import { daysInRange, dayToISORange } from "./seismic-day";
+import { isSettledCopy } from "./raw-data-settle";
+import { dayRange, daysInRange, dayToISORange } from "./seismic-day";
 
 export interface DownloaderDeps {
   fetchAvailability(query: StationQuery, signal?: AbortSignal): Promise<TimeRange[]>;
   fetchRaw(query: StationQuery, signal?: AbortSignal): Promise<ArrayBuffer>;
   cache: {
-    scanCachedDays(station: StationData, startDay: number, endDay: number): Promise<Set<number>>;
+    dayWrittenAt(station: StationData, day: number): Promise<number | null>;
     writeDayChunk(station: StationData, day: number, bytes: ArrayBuffer): Promise<void>;
   };
 }
@@ -46,7 +47,7 @@ function dayIsAvailable(day: number, ranges: TimeRange[]): boolean {
 }
 
 /**
- * Download every available, uncached day-chunk in [startSec, endSec) into the cache,
+ * Download every available day-chunk in [startSec, endSec) without a settled copy into the cache,
  * emitting one event per day. Does not throw for per-day failures — those become
  * `dayError` events; a fatal error (e.g. availability failure) becomes `error`.
  */
@@ -85,11 +86,15 @@ export async function downloadRange(
       }
     });
 
-    const firstDay = availableDays[0];
-    const lastDay = availableDays[availableDays.length - 1];
-    const cached = availableDays.length
-      ? await deps.cache.scanCachedDays(stationData, firstDay, lastDay)
-      : new Set<number>();
+    // A file written before its day settled may have gaps that EarthScope has filled in since,
+    // so that day is downloaded again.
+    const cached = new Set<number>();
+    const unsettled = new Set<number>();
+    for (const day of availableDays) {
+      const writtenAt = await deps.cache.dayWrittenAt(stationData, day);
+      if (writtenAt === null) continue;
+      (isSettledCopy(dayRange(day).end, writtenAt) ? cached : unsettled).add(day);
+    }
 
     const total = availableDays.length;
     let completed = 0;
@@ -133,6 +138,16 @@ export async function downloadRange(
         } catch (err) {
           lastErr = err instanceof Error ? err.message : String(err);
         }
+      }
+      if (unsettled.has(day) && !params.signal?.aborted) {
+        // The earlier file may have gaps, but it's better than no data for the day. It stays
+        // unsettled, so the next run tries again.
+        console.warn(`Couldn't download day ${day} of raw seismic data again (${lastErr}), ` +
+          "so using the copy saved earlier");
+        completed++;
+        onEvent({ type: "dayWritten", day });
+        emitProgress();
+        return;
       }
       onEvent({ type: "dayError", day, error: lastErr });
     };

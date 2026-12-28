@@ -15,6 +15,7 @@ import { fetchRawSeismicData, fetchStationMetadata } from "../../../../shared/se
 import { getMetadataForChannel } from "../../../../shared/seismic/channel-metadata-utils";
 import { extractMiniseedRecords } from "../../../../shared/seismic/miniseed-records";
 import { createOpfsCache, SeismicCache } from "../../../../shared/seismic/opfs-seismic-cache";
+import { isSettledCopy } from "../../../../shared/seismic/raw-data-settle";
 import { dayIndex, dayRange } from "../../../../shared/seismic/seismic-day";
 import { miniseed } from "seisplotjs";
 import {
@@ -27,17 +28,6 @@ type RawCacheEntry = RawSegment[] | "loading" | "missing";
 
 /** Limit on the decoded samples in rawCache: about 35 hours of data at 200 Hz, or 6 days at 50 Hz. */
 export const MAX_RAW_CACHE_BYTES = 200_000_000;
-
-/** The wait that isSettledCopy requires: one week. */
-export const RAW_DATA_SETTLE_SECONDS = 7 * 86400;
-
-/**
- * Whether a copy of raw data was made long enough after the data ended to be reused. Data can
- * reach EarthScope late, so an earlier copy may have gaps that were filled in since.
- */
-export function isSettledCopy(dataEndSec: number, copiedAtSec: number) {
-  return copiedAtSec >= dataEndSec + RAW_DATA_SETTLE_SECONDS;
-}
 
 /** The files of raw data, one per UTC day, that envelope and model processing save on this device. */
 type DayFileCache = Pick<SeismicCache, "dayWrittenAt" | "readDayChunk">;
@@ -526,12 +516,10 @@ export class SeismicQueryService {
     // and "force-cache" would reuse those.
     const toQueryTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
     const query = { ...stationData, startTime: toQueryTime(range.start), endTime: toQueryTime(range.end) };
-    // Newer data is kept out of the browser's cache altogether, and asked for on the proxy's `live`
-    // path. Otherwise a copy that was stored too early would be reused once the data itself is old enough.
+    // Newer data is kept out of the browser's cache altogether. Otherwise a copy that was stored too
+    // early would be reused once the data itself is old enough.
     const settled = isSettledCopy(range.end, Date.now() / 1000);
-    const response = await fetchRawSeismicData(query, {
-      cache: settled ? "force-cache" : "no-store", live: !settled, signal
-    });
+    const response = await fetchRawSeismicData(query, { cache: settled ? "force-cache" : "no-store", signal });
     return this.parseRaw(await response.arrayBuffer(), stationData, range, metadata);
   }
 

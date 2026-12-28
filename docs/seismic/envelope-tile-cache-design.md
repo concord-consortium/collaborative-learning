@@ -172,7 +172,9 @@ A chunk stops loading once no waveform on screen shows it.
 
 Data can reach EarthScope late, so a copy made soon after recording may have gaps that are filled in later. A day file or a copy in the browser's cache is therefore reused only if it was made at least a week after its data ended (`RAW_DATA_SETTLE_SECONDS`). Newer data is downloaded each time it isn't in memory.
 
-CloudFront keeps the proxy's replies for a year, so newer data is asked for on the proxy's `live` path, which it keeps for five minutes. CloudFront's copies are shared by all users, so a chunk requested on the `cached` path while its data was still recent would be served to everyone for that year.
+CloudFront keeps the proxy's replies for a year, so newer data is asked for on the proxy's `live` path, which it keeps for five minutes. CloudFront's copies are shared by all users, so a chunk requested on the `cached` path while its data was still recent would be served to everyone for that year. The EarthScope client chooses the path from the end of the requested range, so every request for raw data or availability follows this rule, including the day downloads that write the day files.
+
+The day downloader applies the same rule to its own files: a day whose file was written before the week was up is downloaded again, and the new file replaces the old one.
 
 ## Missing and partial data
 

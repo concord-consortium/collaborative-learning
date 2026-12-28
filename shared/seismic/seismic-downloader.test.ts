@@ -12,13 +12,25 @@ function collect() {
   return { events, onEvent: (e: DownloadEvent) => events.push(e) };
 }
 
+const d30 = dayIndex(utcDay(2026, 1, 30));
+// Jan 30 ends at the start of Jan 31, so a copy of it is settled from the start of Feb 7.
+const D30_SETTLED_AT = utcDay(2026, 2, 7);
+
+/** A cache whose only file is Jan 30's, written at the given time. */
+function cacheWithD30(writtenAt: number): DownloaderDeps["cache"] {
+  return {
+    dayWrittenAt: async (_s, day) => day === d30 ? writtenAt : null,
+    writeDayChunk: async () => {},
+  };
+}
+
 function makeDeps(overrides: Partial<DownloaderDeps> = {}): DownloaderDeps {
   const written = new Set<number>();
   return {
     fetchAvailability: async () => AVAILABLE,
     fetchRaw: async () => new ArrayBuffer(1),
     cache: {
-      scanCachedDays: async () => new Set<number>(),
+      dayWrittenAt: async () => null,
       writeDayChunk: async (_s, day) => { written.add(day); },
     },
     ...overrides,
@@ -50,10 +62,7 @@ describe("downloadRange", () => {
   });
 
   it("omits the byte size for an already-cached day", async () => {
-    const d30 = dayIndex(utcDay(2026, 1, 30));
-    const deps = makeDeps({
-      cache: { scanCachedDays: async () => new Set([d30]), writeDayChunk: async () => {} },
-    });
+    const deps = makeDeps({ cache: cacheWithD30(D30_SETTLED_AT) });
     const { events, onEvent } = collect();
     await downloadRange(deps, RANGE, onEvent);
 
@@ -61,19 +70,48 @@ describe("downloadRange", () => {
     expect((cachedEvent as any).bytes).toBeUndefined();
   });
 
-  it("skips already-cached days but still reports them as ready", async () => {
-    const d30 = dayIndex(utcDay(2026, 1, 30));
+  it("skips a day whose file was written a week after the day ended, and reports it as ready", async () => {
     const fetchRaw = jest.fn(async () => new ArrayBuffer(1));
-    const deps = makeDeps({
-      fetchRaw,
-      cache: { scanCachedDays: async () => new Set([d30]), writeDayChunk: async () => {} },
-    });
+    const deps = makeDeps({ fetchRaw, cache: cacheWithD30(D30_SETTLED_AT) });
     const { events, onEvent } = collect();
     await downloadRange(deps, RANGE, onEvent);
 
     // d30 is reported ready without a fetch
     expect(fetchRaw).toHaveBeenCalledTimes(3);
+    expect(fetchRaw).not.toHaveBeenCalledWith(
+      expect.objectContaining({ startTime: "2026-01-30T00:00:00.000Z" }), undefined);
     expect(events.some(e => e.type === "dayWritten" && (e as any).day === d30)).toBe(true);
+  });
+
+  it("downloads a day again when its file was written less than a week after the day ended", async () => {
+    const fetchRaw = jest.fn(async () => new ArrayBuffer(512));
+    const writeDayChunk = jest.fn(async () => {});
+    const deps = makeDeps({ fetchRaw, cache: { ...cacheWithD30(D30_SETTLED_AT - 1), writeDayChunk } });
+    const { events, onEvent } = collect();
+    await downloadRange(deps, RANGE, onEvent);
+
+    expect(fetchRaw).toHaveBeenCalledWith(
+      expect.objectContaining({ startTime: "2026-01-30T00:00:00.000Z" }), undefined);
+    expect(writeDayChunk).toHaveBeenCalledWith(expect.anything(), d30, expect.anything());
+    expect(events.filter(e => e.type === "dayWritten" && (e as any).day === d30))
+      .toEqual([{ type: "dayWritten", day: d30, bytes: 512 }]);
+  });
+
+  it("reports a day's earlier file as ready when downloading it again fails", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+    const fetchRaw = jest.fn(async (q: any) => {
+      if (q.startTime === "2026-01-30T00:00:00.000Z") throw new Error("boom");
+      return new ArrayBuffer(1);
+    });
+    const deps = makeDeps({ fetchRaw, cache: cacheWithD30(D30_SETTLED_AT - 1) });
+    const { events, onEvent } = collect();
+    await downloadRange(deps, { ...RANGE, maxRetries: 2 }, onEvent);
+    const warnings = warn.mock.calls.map(args => args.join(" "));
+    warn.mockRestore();
+
+    expect(events.filter(e => (e as any).day === d30)).toEqual([{ type: "dayWritten", day: d30 }]);
+    expect(events).toContainEqual({ type: "progress", completed: 4, total: 4 });
+    expect(warnings).toEqual([expect.stringContaining("boom")]);
   });
 
   it("emits dayEmpty for days with no availability and never fetches them", async () => {
@@ -104,7 +142,7 @@ describe("downloadRange", () => {
     const writeDayChunk = jest.fn(async () => {});
     const deps = makeDeps({
       fetchRaw,
-      cache: { scanCachedDays: async () => new Set<number>(), writeDayChunk },
+      cache: { dayWrittenAt: async () => null, writeDayChunk },
     });
     const { events, onEvent } = collect();
     await downloadRange(deps, RANGE, onEvent);

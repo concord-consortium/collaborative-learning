@@ -25,8 +25,8 @@ Building a download system from scratch would mean rediscovering these constrain
 ```
 1. User selects station, channel, and time range
 2. Query fdsnws/availability → list of available day-ranges
-3. Scan OPFS cache → list of already-downloaded days
-4. Compute gaps (available - cached)
+3. Check OPFS cache → list of days with a settled file (written at least a week after the day ended)
+4. Compute gaps (available - settled)
 5. Download gaps: day-chunked, max 5 concurrent, 3 retries each
 6. Write each day's miniSEED to OPFS
 7. Update progress UI
@@ -81,6 +81,8 @@ See [ROVER documentation](https://earthscope.github.io/rover/) for details. Note
 | **OPFS** | **Persistent across sessions, no permission prompts, works well from Web Workers, supports the directory structure we need** |
 
 OPFS data survives browser crashes, tab closures, and device restarts. When a student returns to continue a download, the manager scans the OPFS directory to find which days are already cached and only downloads the gaps.
+
+Data can reach EarthScope late, so a file written less than a week after its day ended may have gaps that were filled in since. Such a file doesn't count as cached: its day is downloaded again on the next run and the file is replaced. If that download fails, the run uses the earlier file and the next run tries again. See "Raw data" in [envelope-tile-cache-design.md](envelope-tile-cache-design.md).
 
 OPFS also enables data reuse across ML runs — if a student wants to run a different model over the same station data, the raw waveforms are already on disk.
 
