@@ -1,6 +1,6 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { Provider } from "mobx-react";
-import { applySnapshot, getSnapshot } from "mobx-state-tree";
+import { applyPatch, applySnapshot, getSnapshot } from "mobx-state-tree";
 import React from "react";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { specStores } from "../../../models/stores/spec-stores";
@@ -934,6 +934,12 @@ describe("FlowchartToolComponent", () => {
     const wireElt = (container: HTMLElement, id: string) =>
       container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`);
     const useTool = (tool: FlowchartArrows) => act(() => { content.setWireTool(tool); });
+    // Undo and redo change the model with patches, not through its actions.
+    const undoAddShape = (id: string) => {
+      const shape = getSnapshot(content.getNode(id)!);
+      act(() => { applyPatch(content, { op: "remove", path: `/nodes/${id}` }); });
+      return () => act(() => { applyPatch(content, { op: "add", path: `/nodes/${id}`, value: shape }); });
+    };
 
     it("draws each wire, with its arrowheads", () => {
       mockLayout();
@@ -1089,6 +1095,41 @@ describe("FlowchartToolComponent", () => {
       expect(content.wires.size).toBe(0);
     });
 
+    describe("when undo removes the shape a half-placed wire starts from", () => {
+      it("starts over from the next point clicked", () => {
+        const { container } = renderTile();
+        useTool("end");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        undoAddShape(rectId);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
+      it("stays cancelled when redo brings the shape back", () => {
+        const { container } = renderTile();
+        useTool("end");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        const redo = undoAddShape(rectId);
+        redo();
+        expect(point(container, rectId, "right")).not.toHaveClass("wire-start");
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
+      it("starts over from the next point pressed with Enter", () => {
+        content.setWireTool("end");
+        const { container } = renderTile();
+        keyDown(point(container, rectId, "right"), "Enter");
+        undoAddShape(rectId);
+        keyDown(point(container, diamondId, "left"), "Enter");
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveAttribute("aria-pressed", "true");
+      });
+    });
+
     describe("dragging", () => {
       // React Flow finds the point under the pointer with elementFromPoint, which jsdom lacks.
       // Each test says what is under the pointer.
@@ -1204,6 +1245,35 @@ describe("FlowchartToolComponent", () => {
         expect(content.wires.size).toBe(0);
         expect(container.querySelector(".wire-start")).toBeNull();
         expect(content.wireTool).toBe("none");
+      });
+
+      it("places no wire when undo removes the shape the wire is dragged from", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        undoAddShape(rectId);
+        under = point(container, diamondId, "left");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(canvas()); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+      });
+
+      it("doesn't connect a half-placed wire to a shape that undo removes mid-drag", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        undoAddShape(rectId);
+        under = point(container, diamondId, "top");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(canvas()); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
       });
 
       it("takes nothing from a release in place after Escape", () => {
