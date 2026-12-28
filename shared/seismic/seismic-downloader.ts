@@ -1,6 +1,6 @@
 import { StationData, StationQuery, TimeRange } from "./seismic-types";
 import { EarthscopeOptions } from "./earthscope-client";
-import { isSettledCopy } from "./raw-data-settle";
+import { dayNeedsDownload } from "./raw-data-settle";
 import { dayRange, daysInRange, dayToISORange } from "./seismic-day";
 
 export interface DownloaderDeps {
@@ -27,7 +27,7 @@ export type DownloadRunner = (
   cancel: { onCancel: (fn: () => void) => void }
 ) => void;
 
-// `bytes` is the size of the chunk just written; absent when the day was already cached.
+// `bytes` is the size of the chunk just written; absent when the day's saved file is used.
 export type DownloadEvent = { type: "dayWritten"; day: number; bytes?: number }
   | { type: "dayEmpty"; day: number }
   | { type: "dayError"; day: number; error: string }
@@ -47,7 +47,7 @@ function dayIsAvailable(day: number, ranges: TimeRange[]): boolean {
 }
 
 /**
- * Download every available day-chunk in [startSec, endSec) without a settled copy into the cache,
+ * Download into the cache every available day-chunk in [startSec, endSec) that needs it,
  * emitting one event per day. Does not throw for per-day failures — those become
  * `dayError` events; a fatal error (e.g. availability failure) becomes `error`.
  */
@@ -89,11 +89,12 @@ export async function downloadRange(
     // A file written before its day settled may have gaps that EarthScope has filled in since,
     // so that day is downloaded again.
     const cached = new Set<number>();
-    const unsettled = new Set<number>();
+    const earlierFile = new Set<number>();
+    const nowSec = Date.now() / 1000;
     for (const day of availableDays) {
       const writtenAt = await deps.cache.dayWrittenAt(stationData, day);
       if (writtenAt === null) continue;
-      (isSettledCopy(dayRange(day).end, writtenAt) ? cached : unsettled).add(day);
+      (dayNeedsDownload(dayRange(day).end, writtenAt, nowSec) ? earlierFile : cached).add(day);
     }
 
     const total = availableDays.length;
@@ -113,6 +114,16 @@ export async function downloadRange(
     }
     if (cached.size) emitProgress();
 
+    // An earlier file may have gaps, but it's better than no data for the day. It isn't rewritten,
+    // so the next download of this day asks for the data again.
+    const fallBackToEarlierFile = (day: number, problem: string) => {
+      console.warn(`Couldn't download day ${day} of raw seismic data again (${problem}), ` +
+        "so using the copy saved earlier");
+      completed++;
+      onEvent({ type: "dayWritten", day });
+      emitProgress();
+    };
+
     const downloadDay = async (day: number) => {
       const { startISO: dStart, endISO: dEnd } = dayToISORange(day);
       let lastErr = "";
@@ -125,6 +136,7 @@ export async function downloadRange(
           // A 204/empty response means the station has no data for this day. Don't cache a
           // 0-byte chunk — it would masquerade as a present day and break models that read it.
           if (data.byteLength === 0) {
+            if (earlierFile.has(day)) return fallBackToEarlierFile(day, "the reply was empty");
             completed++;
             onEvent({ type: "dayEmpty", day });
             emitProgress();
@@ -139,16 +151,7 @@ export async function downloadRange(
           lastErr = err instanceof Error ? err.message : String(err);
         }
       }
-      if (unsettled.has(day) && !params.signal?.aborted) {
-        // The earlier file may have gaps, but it's better than no data for the day. It stays
-        // unsettled, so the next run tries again.
-        console.warn(`Couldn't download day ${day} of raw seismic data again (${lastErr}), ` +
-          "so using the copy saved earlier");
-        completed++;
-        onEvent({ type: "dayWritten", day });
-        emitProgress();
-        return;
-      }
+      if (earlierFile.has(day) && !params.signal?.aborted) return fallBackToEarlierFile(day, lastErr);
       onEvent({ type: "dayError", day, error: lastErr });
     };
 

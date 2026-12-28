@@ -13,6 +13,13 @@ const stationId = { network: "AK", station: "K204" };
 const stationLocation = { ...stationId, location: "", channel: "HNZ" };
 const stationTimeRange = { ...stationLocation, startTime: "2026-01-30T00:00:00Z", endTime: "2026-01-31T00:00:00Z" };
 
+// stationTimeRange ends at the start of Jan 31, so it settles at the start of Feb 7.
+// Each case: label, the current time, then the proxy path and the start and end times it's asked for.
+const settleCases: [string, number, string, string, string][] = [
+  ["a week", utcDay(2026, 2, 7), "cached", "2026-01-30T00:00:00Z", "2026-01-31T00:00:00Z"],
+  ["just under a week", utcDay(2026, 2, 7) - 1, "live", "2026-01-30T00:00:00.000Z", "2026-01-31T00:00:00.000Z"],
+];
+
 describe("earthscope-client", () => {
   beforeEach(() => {
     fetchMock.resetMocks();
@@ -106,16 +113,29 @@ describe("fetchRawSeismicData", () => {
     expect(calledUrl).toContain("loc=01");
   });
 
-  // stationTimeRange ends at the start of Jan 31, so it settles at the start of Feb 7.
-  it.each([
-    ["cached", "a week", utcDay(2026, 2, 7)],
-    ["live", "just under a week", utcDay(2026, 2, 7) - 1],
-  ])("asks the proxy's %s path for data that ended %s ago", async (path, _label, nowSec) => {
-    const now = jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000);
-    fetchMock.mockResponseOnce("data");
-    await fetchRawSeismicData(stationTimeRange);
-    now.mockRestore();
-    expect(fetchMock.mock.calls[0][0]).toContain(`/earthscope/${path}/dataselect/`);
+  describe.each(settleCases)("for data that ended %s ago", (_label, nowSec, path, start, end) => {
+    beforeEach(() => jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000));
+    afterEach(() => jest.restoreAllMocks());
+
+    it(`asks the proxy's ${path} path`, async () => {
+      fetchMock.mockResponseOnce("data");
+      await fetchRawSeismicData(stationTimeRange);
+      expect(fetchMock.mock.calls[0][0]).toContain(`/earthscope/${path}/dataselect/`);
+    });
+
+    // The two paths share CloudFront's stored replies, so the same URL on both would let a
+    // settled request receive the reply stored while the data was recent.
+    it.each([
+      ["without milliseconds", stationTimeRange],
+      ["with milliseconds", {
+        ...stationTimeRange, startTime: "2026-01-30T00:00:00.000Z", endTime: "2026-01-31T00:00:00.000Z"
+      }],
+    ])("sends times in the form that path uses, given times %s", async (_form, query) => {
+      fetchMock.mockResponseOnce("data");
+      await fetchRawSeismicData(query);
+      const { searchParams } = new URL(fetchMock.mock.calls[0][0] as string);
+      expect([searchParams.get("start"), searchParams.get("end")]).toEqual([start, end]);
+    });
   });
 
   it("passes the cache mode to the proxy request", async () => {
@@ -175,16 +195,17 @@ AK K204 -- HNZ M 100.0 2026-02-03T00:00:00.000000Z 2026-02-04T00:00:00.000000Z`;
     ]);
   });
 
-  // stationTimeRange ends at the start of Jan 31, so it settles at the start of Feb 7.
-  it.each([
-    ["cached", "a week", utcDay(2026, 2, 7)],
-    ["live", "just under a week", utcDay(2026, 2, 7) - 1],
-  ])("asks the proxy's %s path for a range that ended %s ago", async (path, _label, nowSec) => {
-    const now = jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000);
-    fetchMock.mockResponseOnce(AVAILABILITY_TEXT);
-    await fetchAvailability(stationTimeRange);
-    now.mockRestore();
-    expect(fetchMock.mock.calls[0][0]).toContain(`/earthscope/${path}/availability/`);
+  describe.each(settleCases)("for a range that ended %s ago", (_label, nowSec, path, start, end) => {
+    beforeEach(() => jest.spyOn(Date, "now").mockReturnValue(nowSec * 1000));
+    afterEach(() => jest.restoreAllMocks());
+
+    it(`asks the proxy's ${path} path, with times in the form that path uses`, async () => {
+      fetchMock.mockResponseOnce(AVAILABILITY_TEXT);
+      await fetchAvailability(stationTimeRange);
+      const url = new URL(fetchMock.mock.calls[0][0] as string);
+      expect(url.pathname).toBe(`/earthscope/${path}/availability/1/query`);
+      expect([url.searchParams.get("start"), url.searchParams.get("end")]).toEqual([start, end]);
+    });
   });
 
   it("falls back to the full requested range when not in proxy mode", async () => {

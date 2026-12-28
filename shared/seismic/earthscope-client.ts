@@ -66,13 +66,22 @@ const MOCK_FILES: MockFile[] = [
 ];
 
 /**
- * The proxy's path for a request whose range ends at `endTime`. CloudFront keeps the `cached`
- * path's replies for a year and shares them among all users, so a range that may still change
- * goes to the `live` path, which it keeps for only a few minutes.
+ * The proxy path and the form of the times for a request whose range ends at `endTime`.
+ *
+ * CloudFront keeps the `cached` path's replies for a year and shares them among all users, so a
+ * range that may still change goes to the `live` path, which it keeps for only a few minutes.
+ *
+ * The two paths share CloudFront's stored replies, so a `cached` request could receive a reply
+ * stored by a `live` request for the same URL. To keep their URLs apart, `live` requests send
+ * times with milliseconds and `cached` requests send them without.
  */
-function proxyPath(endTime: string) {
+function proxyRequest(endTime: string) {
   const settled = isSettledCopy(new Date(endTime).getTime() / 1000, Date.now() / 1000);
-  return `/earthscope/${settled ? "cached" : "live"}`;
+  const withMilliseconds = (time: string) => new Date(time).toISOString();
+  return {
+    path: `/earthscope/${settled ? "cached" : "live"}`,
+    formatTime: (time: string) => settled ? withMilliseconds(time).replace(".000Z", "Z") : withMilliseconds(time)
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -140,12 +149,13 @@ async function fetchFromProxy(
 ): Promise<Response> {
   const { channel, endTime, location, network, startTime, station } = query;
   const base = options?.baseUrl ?? CLOUDFRONT_PROXY_URL;
+  const { path, formatTime } = proxyRequest(endTime);
   const params = new URLSearchParams({
     net: network, sta: station, cha: channel, loc: location || "--",
-    start: startTime, end: endTime,
+    start: formatTime(startTime), end: formatTime(endTime),
   });
   const { cache, signal } = options ?? {};
-  const url = `${base}${proxyPath(endTime)}/dataselect/1/query?${params}`;
+  const url = `${base}${path}/dataselect/1/query?${params}`;
   let response = await fetch(url, { cache, signal });
   if (!response.ok && cache === "force-cache") {
     // The browser also stores error responses, and "force-cache" would return the same one every
@@ -258,12 +268,13 @@ export async function fetchAvailability(
     return fullRange();
   }
   const base = options?.baseUrl ?? CLOUDFRONT_PROXY_URL;
-  const params = new URLSearchParams({
-    net: network, sta: station, cha: channel, loc: location || "--",
-    start: startTime, end: endTime, format: "text",
-  });
   try {
-    const url = `${base}${proxyPath(endTime)}/availability/1/query?${params}`;
+    const { path, formatTime } = proxyRequest(endTime);
+    const params = new URLSearchParams({
+      net: network, sta: station, cha: channel, loc: location || "--",
+      start: formatTime(startTime), end: formatTime(endTime), format: "text",
+    });
+    const url = `${base}${path}/availability/1/query?${params}`;
     const response = await fetch(url, { signal: options?.signal });
     if (!response.ok) {
       throw new Error(`availability ${response.status}: ${response.statusText}`);

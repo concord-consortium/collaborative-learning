@@ -174,7 +174,9 @@ Data can reach EarthScope late, so a copy made soon after recording may have gap
 
 CloudFront keeps the proxy's replies for a year, so newer data is asked for on the proxy's `live` path, which it keeps for five minutes. CloudFront's copies are shared by all users, so a chunk requested on the `cached` path while its data was still recent would be served to everyone for that year. The EarthScope client chooses the path from the end of the requested range, so every request for raw data or availability follows this rule, including the day downloads that write the day files.
 
-The day downloader applies the same rule to its own files: a day whose file was written before the week was up is downloaded again, and the new file replaces the old one.
+The two paths share CloudFront's stored replies: a reply stored through one path can be served through the other, past the `live` path's five minutes. So the client also keeps their URLs apart. Requests on the `live` path send times with milliseconds, and requests on the `cached` path send them without.
+
+The day downloader applies the same rule to its own files: a day whose file was written before the week was up is downloaded again, and the new file replaces the old one. See "OPFS for persistent caching" in [browser-seismic-downloader.md](browser-seismic-downloader.md) for the details.
 
 ## Missing and partial data
 

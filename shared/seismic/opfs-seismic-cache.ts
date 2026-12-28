@@ -89,7 +89,7 @@ export function createOpfsCache(
         try {
           const dir = await channelYearDir(station, day, options);
           const handle = await dir.getFileHandle(fileName(day), options);
-          // An interrupted writeDayChunk leaves an empty file; treat it as missing so it's re-downloaded.
+          // An interrupted writeDayChunk leaves an empty file, which doesn't count
           if ((await handle.getFile()).size > 0) cached.add(day);
         } catch (err) {
           if (!isNotFound(err)) throw err;

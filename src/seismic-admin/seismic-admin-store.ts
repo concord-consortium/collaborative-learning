@@ -4,7 +4,8 @@ import { classifyEnvelopeDayCoverage, listEnvelopeTileIndices } from "../../shar
 import { classifyDayCoverage } from "../../shared/seismic/models/event-database";
 import { fetchModelMetadata, ModelListEntry } from "../../shared/seismic/models/model-metadata";
 import { createOpfsCache, SeismicCache } from "../../shared/seismic/opfs-seismic-cache";
-import { dayIndex, SECONDS_PER_DAY, utcDayFromString } from "../../shared/seismic/seismic-day";
+import { dayNeedsDownload } from "../../shared/seismic/raw-data-settle";
+import { dayIndex, dayRange, SECONDS_PER_DAY, utcDayFromString } from "../../shared/seismic/seismic-day";
 import { ModelMetadata, SeismicEvent } from "../../shared/seismic/models/seismic-model-types";
 import { DayCoverageState, StationConfig, StationData, TimeRange } from "../../shared/seismic/seismic-types";
 import { getStationChannelPrefix } from "../../shared/seismic/station-addressing";
@@ -18,14 +19,15 @@ import { getUncoveredRanges, loadEvents } from "../models/stores/seismic/seismic
 import { loadFilters, saveFilters } from "./utils/admin-persistence";
 import { mergeStations, missingDayCount, getStationLabel } from "./utils/seismic-admin-utils";
 
-type AdminCache = Pick<SeismicCache, "listStations" | "scanCachedDays" | "stationRawBytes" | "deleteDaysInRange">;
+type AdminCache = Pick<SeismicCache,
+  "listStations" | "scanCachedDays" | "dayWrittenAt" | "stationRawBytes" | "deleteDaysInRange">;
 
 export interface DownloadUpdate {
   completed: number;
   total: number;
   // The day that just landed in OPFS, absent on the final summary update.
   day?: number;
-  // Bytes written for that day; 0 when it was already cached.
+  // Bytes written for that day; 0 when its saved file was used.
   bytes?: number;
 }
 
@@ -101,7 +103,9 @@ export function coverageKey(stationKey: string, modelUrl: string) {
 
 interface StationStats {
   bytes: number;
+  /** The days that have a file. */
   cachedDays?: Set<number>;
+  /** The days a download would fetch: those with no file, and those whose file was written too soon. */
   missingCount: number;
 }
 
@@ -464,7 +468,13 @@ export class SeismicAdminStore {
 
     const cachedDays = await this.cache.scanCachedDays(s, firstDay, lastDay);
     const bytes = await this.cache.stationRawBytes(s, firstDay, lastDay);
-    const missingCount = missingDayCount(cachedDays.size, firstDay, lastDay);
+    const nowSec = Date.now() / 1000;
+    let currentDays = 0;
+    for (const day of cachedDays) {
+      const writtenAt = await this.cache.dayWrittenAt(s, day);
+      if (!dayNeedsDownload(dayRange(day).end, writtenAt, nowSec)) currentDays++;
+    }
+    const missingCount = missingDayCount(currentDays, firstDay, lastDay);
     runInAction(() => {
       this.stats.set(getStationChannelPrefix(s), { cachedDays, bytes, missingCount });
     });

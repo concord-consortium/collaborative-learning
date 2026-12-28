@@ -13,6 +13,7 @@ function makeStore() {
     cache: {
       listStations: async () => [stationA, stationB],
       scanCachedDays: async () => new Set<number>([1, 2, 3]),
+      dayWrittenAt: async () => 30 * 86400, // long after days 1-3 ended
       stationRawBytes: async () => 1536,
       deleteDaysInRange: async () => {},
     } as any,

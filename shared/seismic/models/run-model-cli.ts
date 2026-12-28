@@ -2,7 +2,7 @@
  * Run the seismic ML model on raw waveform data and print detected events.
  *
  * Usage (from the scripts/ directory):
- *   npx tsx ../shared/seismic/run-model-cli.ts \
+ *   npx tsx ../shared/seismic/models/run-model-cli.ts \
  *       --network AK --station K204 --channel HNZ \
  *       --start 2026-01-30 --end 2026-02-01
  *

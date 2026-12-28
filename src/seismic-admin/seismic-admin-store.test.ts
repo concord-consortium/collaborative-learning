@@ -5,10 +5,12 @@ import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../shared/seismi
 import { getTileIndicesForViewport } from "../../shared/seismic/envelopes/tile-addressing";
 import { getStationChannelPrefix } from "../../shared/seismic/station-addressing";
 
-function fakeCache(cached: number[] = []) {
+/** A cache holding files for the given days, all written at `writtenAt`: by default, long after the days ended. */
+function fakeCache(cached: number[] = [], writtenAt = utcDay(2026, 6, 1)) {
   return {
     listStations: jest.fn(async () => [{ network: "AK", station: "K204", channel: "HNZ" }]),
     scanCachedDays: jest.fn(async () => new Set(cached)),
+    dayWrittenAt: jest.fn(async () => writtenAt),
     stationRawBytes: jest.fn(async () => 1234),
     deleteDaysInRange: jest.fn(async () => {}),
   };
@@ -28,6 +30,17 @@ it("loads stations from OPFS and computes per-station stats for the range", asyn
   expect(store.statsFor(key).cachedDays?.has(d30)).toBe(true);
   expect(store.statsFor(key).bytes).toBe(1234);
   expect(store.statsFor(key).missingCount).toBe(2);
+});
+
+it("counts a day as missing when its file was written less than a week after the day ended", async () => {
+  const d30 = dayIndex(utcDay(2026, 1, 30));
+  // Jan 30 ends at the start of Jan 31, so a file of it is settled from the start of Feb 7.
+  const store = new SeismicAdminStore({ cache: fakeCache([d30], utcDay(2026, 2, 7) - 1) as any });
+  store.setRange("2026-01-30", "2026-02-01");   // 3 days: 30, 31, 1
+  await store.refresh();
+  const key = [...store.stations.keys()][0];
+  expect(store.statsFor(key).cachedDays?.has(d30)).toBe(true);
+  expect(store.statsFor(key).missingCount).toBe(3);
 });
 
 it("deletes a station's days in range via the cache", async () => {
