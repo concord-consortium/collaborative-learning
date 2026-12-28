@@ -113,16 +113,16 @@ context("Timeline event marks and Event Key", () => {
     beforeTest();
 
     cy.log("Next from event 1 reaches event 2 while everything is shown");
-    cy.get(".event-label").should("have.text", "Event 1");
+    cy.get(".event-label").should("have.text", "Event 1 of 10");
     cy.get(".next-button").click();
-    cy.get(".event-label").should("have.text", "Event 2");
+    cy.get(".event-label").should("have.text", "Event 2 of 10");
 
     cy.log("with Noise off, Next from event 1 skips event 2 and lands on 3");
     cy.get(".prev-button").click();
     keyCheckbox("Noise").uncheck();
-    cy.get(".event-label").should("have.text", "Event 1");
+    cy.get(".event-label").should("have.text", "Event 1 of 10");
     cy.get(".next-button").click();
-    cy.get(".event-label").should("have.text", "Event 3");
+    cy.get(".event-label").should("have.text", "Event 3 of 10");
   });
 
   // A read-only tile can't size its own row, so the fixture gives it room for the Key's two rows.

@@ -299,6 +299,13 @@ describe("TimelineComponent", () => {
       expect(elements?.contentElement).toContainElement(screen.getByRole("slider"));
     });
 
+    it("counts every event, shown or not, between Prev and Next", () => {
+      provideData({ eventCount: 3 });
+      (model.content as TimelineContentModelType).selectEvent(1);
+      renderInTile();
+      expect(screen.getByText("Event 2 of 3")).toBeInTheDocument();
+    });
+
     it("moves focus to Prev when Next selects the last event", () => {
       provideData({ eventCount: 2 });
       (model.content as TimelineContentModelType).selectEvent(0);
