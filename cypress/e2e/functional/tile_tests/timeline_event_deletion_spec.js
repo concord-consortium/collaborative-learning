@@ -51,8 +51,8 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
 
     toolbarButton("delete").click();
     cy.get(".custom-modal button").contains("Delete Event").click();
-    // A delete leaves the view where it was, so the event's label simply goes. The next event is
-    // selected but out of view, so nothing can be deleted until it is brought into view.
+    // A delete leaves the view where it was, so the event's label simply goes, and leaves no event
+    // selected.
     labels().should("not.exist");
     toolbarButton("delete").should("have.focus").and("have.attr", "aria-disabled", "true");
     tile().find(".event-delete-button").should("not.exist");
@@ -66,8 +66,9 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
     labels().should("have.length", 3);
   });
 
-  it("marks the selected event with a delete button that does the same", () => {
-    tile().find(".event-delete-button").should("have.length", 1);
+  it("marks an event with a delete button only once it is selected", () => {
+    tile().find(".event-delete-button").should("not.exist");
+    toolbarButton("delete").should("have.attr", "aria-disabled", "true");
     labels().eq(1).click();
     tile().find(".event-delete-button").should("be.visible").click();
     cy.get(".custom-modal button").contains("Delete Event").click();

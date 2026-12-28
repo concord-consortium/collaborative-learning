@@ -62,9 +62,6 @@ export const EventOverlay = observer(function EventOverlay() {
               className={classNames("event-label-button", colorClass)}
               style={labelStyle}
               onClick={onLabelClick}
-              // Off while an event is being created, as Prev and Next are: selecting an event moves the
-              // view away from the one being made.
-              disabled={content.isCreatingEvent}
               tabIndex={readOnly ? undefined : -1}
             >
               {event.index + 1}
@@ -75,8 +72,6 @@ export const EventOverlay = observer(function EventOverlay() {
           </React.Fragment>
         );
       })}
-      {/* One button that moves with the selection, rather than one per event, so focus returning
-          from the dialog after a delete lands on it again, now on the next event. */}
       {selectedPos && selectedPos.widthPct > 0 &&
         <button
           className="event-delete-button"

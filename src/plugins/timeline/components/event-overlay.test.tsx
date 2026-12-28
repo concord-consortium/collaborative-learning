@@ -108,10 +108,11 @@ describe("EventOverlay", () => {
     expect(shapes[1].querySelector(".event-shape")).toHaveClass("orange-event");
   });
 
-  // As Prev and Next are: selecting another event would move the view away from the one being made.
-  it("turns the event labels off while an event is being created", () => {
-    const { container } = renderOverlay(false, [], true);
-    container.querySelectorAll(".event-label-button").forEach(button => expect(button).toBeDisabled());
+  it("leaves an event being created when an event label is clicked", () => {
+    const { container, content } = renderOverlay(false, [], true);
+    fireEvent.click(container.querySelectorAll(".event-label-button")[1]);
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.selectedEventIndex).toBe(1);
   });
 
   it("keeps the event labels out of the Tab order", () => {
@@ -139,30 +140,42 @@ describe("EventOverlay", () => {
       Modal.setAppElement(appElt);
     });
 
-    it("sits at the selected event's right edge, and only there", () => {
-      const { container, content } = renderOverlay();
-      expect(deleteButtons(container)).toHaveLength(1);
-      expect(deleteButtons(container)[0].style.left).toBe("37.5%");
-      expect(deleteButtons(container)[0]).toHaveAccessibleName("Delete Event 1");
-      // Selecting an event also brings it into view.
-      act(() => content.selectEvent(1));
-      const band = container.querySelector<HTMLElement>(".event-overlay.orange-event")!;
+    const expectAtRightEdgeOf = (container: HTMLElement, bandSelector: string) => {
+      const band = container.querySelector<HTMLElement>(bandSelector)!;
       expect(deleteButtons(container)).toHaveLength(1);
       expect(deleteButtons(container)[0].style.left)
         .toBe(`${parseFloat(band.style.left) + parseFloat(band.style.width)}%`);
+    };
+
+    it("sits at the selected event's right edge, and only once one is selected", () => {
+      const { container, content } = renderOverlay();
+      expect(deleteButtons(container)).toHaveLength(0);
+      act(() => content.selectEvent(0));
+      expectAtRightEdgeOf(container, ".event-overlay.blue-event");
+      expect(deleteButtons(container)[0]).toHaveAccessibleName("Delete Event 1");
+      act(() => content.selectEvent(1));
+      expectAtRightEdgeOf(container, ".event-overlay.orange-event");
     });
 
     it("isn't there read-only, while an event is being created, or when its type is switched off", () => {
-      expect(deleteButtons(renderOverlay(true).container)).toHaveLength(0);
-      expect(deleteButtons(renderOverlay(false, [], true).container)).toHaveLength(0);
+      const readOnly = renderOverlay(true);
+      act(() => readOnly.content.selectEvent(0));
+      expect(deleteButtons(readOnly.container)).toHaveLength(0);
+
+      const creating = renderOverlay();
+      act(() => { creating.content.selectEvent(0); creating.content.startCreatingEvent(); });
+      expect(deleteButtons(creating.container)).toHaveLength(0);
+
       const { container, content } = renderOverlay(false, ["Earthquake"]);
+      act(() => content.selectEvent(0));
       expect(deleteButtons(container)).toHaveLength(0);
       act(() => content.selectEvent(1));
       expect(deleteButtons(container)).toHaveLength(1);
     });
 
-    it("asks first, then deletes the event and moves to the next", async () => {
+    it("asks first, then deletes the event, leaving nothing selected", async () => {
       const { container, content } = renderOverlay();
+      act(() => content.selectEvent(0));
       fireEvent.click(deleteButtons(container)[0]);
       // react-modal finishes opening in a requestAnimationFrame, which jsdom backs with a timer.
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
@@ -170,8 +183,7 @@ describe("EventOverlay", () => {
         .toHaveTextContent("You are about to delete an Event. Are you sure?");
       fireEvent.click(screen.getByRole("button", { name: "Delete Event" }));
       expect(content.events).toHaveLength(1);
-      expect(container.querySelectorAll(".event-overlay")).toHaveLength(1);
-      expect(deleteButtons(container)[0].style.left).toBe("75%");
+      expect(deleteButtons(container)).toHaveLength(0);
     });
   });
 });

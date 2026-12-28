@@ -323,7 +323,7 @@ describe("Timeline toolbar — Delete button", () => {
     (logTileChangeEvent as jest.Mock).mockReset();
   });
 
-  function withEvents() {
+  function withEvents(select = true) {
     const eventsTable = SharedDataSet.create({ dataSet: createEventsDataSet() });
     addCasesToDataSet(eventsTable.dataSet, [
       { eventType: "Earthquake", windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z",
@@ -339,6 +339,7 @@ describe("Timeline toolbar — Delete button", () => {
     } as any);
     const content = defaultTimelineContent();
     content.fitToData();
+    if (select) content.selectEvent(0);
     return { content, dataSet: eventsTable.dataSet };
   }
 
@@ -350,13 +351,15 @@ describe("Timeline toolbar — Delete button", () => {
     return screen.getByRole("dialog", { name: "Delete Event" });
   };
 
-  it("is off with no events, and on with an event selected", () => {
+  it("is off with no events, or none picked, and on once an event is selected", () => {
     withNoSharedModels();
     const { unmount } = renderToolbarButton(defaultTimelineContent(), "delete");
     expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
     unmount();
-    const { content } = withEvents();
+    const { content } = withEvents(false);
     renderToolbarButton(content, "delete");
+    expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
+    act(() => content.selectEvent(0));
     expect(deleteButton()).not.toHaveAttribute("aria-disabled");
   });
 

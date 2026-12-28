@@ -504,7 +504,7 @@ describe("event views", () => {
       ]);
     });
 
-    it("selects the next event after a delete, and the previous at the end", () => {
+    it("steps Prev and Next on from the next event after a delete, or the previous at the end", () => {
       content.selectEvent(1);
       const deleted = content.deleteSelectedEvent([]);
       expect(deleted?.eventType).toBe("Noise");
@@ -517,17 +517,15 @@ describe("event views", () => {
       expect(content.selectedEventIndex).toBe(0);
     });
 
-    it("deletes nothing until the selected event is in view", () => {
+    it("deletes nothing while the selected event is out of view", () => {
       content.selectEvent(1);
-      content.deleteSelectedEvent([]);
-      // Selecting Noise zoomed to it; the event now selected, an hour later, is out of view.
+      content.setViewRange(DateTime.fromISO("2026-02-01T02:30:00.000Z"), DateTime.fromISO("2026-02-01T03:30:00.000Z"));
       expect(content.canDeleteSelectedEvent([])).toBe(false);
       expect(content.deleteSelectedEvent([])).toBeUndefined();
-      content.selectEvent(1);
-      expect(content.canDeleteSelectedEvent([])).toBe(true);
+      expect(content.events).toHaveLength(3);
     });
 
-    it("skips a type switched off in the pane when choosing what to select next", () => {
+    it("skips a type switched off in the pane when choosing where Prev and Next go on from", () => {
       content.selectEvent(0);
       content.deleteSelectedEvent(["Noise"]);
       expect(content.selectedEvent?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
@@ -616,7 +614,7 @@ describe("event views", () => {
     expect(content.canSelectNext([])).toBe(true);
   });
 
-  it("Prev and Next are off while an event is being created", () => {
+  it("Prev, Next and View All leave an event being created, without saving it", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
       { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
@@ -624,16 +622,43 @@ describe("event views", () => {
     ]);
     content.fitToData();
     content.selectEvent(1);
-    content.startCreatingEvent();
-    expect(content.canSelectPrev([])).toBe(false);
-    expect(content.canSelectNext([])).toBe(false);
+    const start = () => {
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T00:30:00.000Z"));
+    };
+    start();
     content.selectNextEvent([]);
+    expect(content.selectedEventIndex).toBe(2);
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.pendingEvent).toBeUndefined();
+
+    start();
     content.selectPrevEvent([]);
     expect(content.selectedEventIndex).toBe(1);
+    expect(content.isCreatingEvent).toBe(false);
 
-    content.cancelEventCreation();
-    expect(content.canSelectPrev([])).toBe(true);
-    expect(content.canSelectNext([])).toBe(true);
+    start();
+    content.fitToData();
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.pendingEvent).toBeUndefined();
+    expect(content.viewStartTime?.toMillis()).toBe(content.dataStartTime?.toMillis());
+    expect(content.events).toHaveLength(3);
+  });
+
+  it("selects an event only once the student picks one, and not after a delete or View All", () => {
+    mockSharedDataSet = createEventsDataSet([
+      { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z", eventType: "Noise" }
+    ]);
+    content.fitToData();
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
+    content.selectEvent(0);
+    expect(content.canDeleteSelectedEvent([])).toBe(true);
+    content.fitToData();
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
+    content.selectNextEvent([]);
+    content.deleteSelectedEvent([]);
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
   });
 
   it("selectNextEvent increments selectedEventIndex", () => {

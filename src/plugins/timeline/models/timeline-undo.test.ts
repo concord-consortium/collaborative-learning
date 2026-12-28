@@ -59,6 +59,7 @@ describe("Timeline event deletion history", () => {
       { eventType: "Noise", windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z" }
     ]);
     content.setViewRange(DateTime.fromISO("2026-02-01T00:00:00.000Z"), DateTime.fromISO("2026-02-02T00:00:00.000Z"));
+    content.selectEvent(0);
     document.treeMonitor!.enableMonitoring();
     const manager = document.treeManagerAPI as Instance<typeof TreeManager>;
     const firstId = dataSet.cases[0].__id__;
