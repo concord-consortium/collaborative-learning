@@ -7,9 +7,11 @@ jest.mock("uplot", () => {
   }));
 });
 
-import { render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { DateTime } from "luxon";
 import React from "react";
+import Modal from "react-modal";
+import { ModalProvider } from "react-modal-hook";
 import { ReadOnlyContext } from "../../../components/document/read-only-context";
 import { TileModelContext } from "../../../components/tiles/tile-api";
 import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
@@ -71,7 +73,8 @@ describe("EventOverlay", () => {
     content.setViewRange(dataStart, dataEnd);
     if (creating) content.startCreatingEvent();
     const model = TileModel.create({ content });
-    return render(
+    const result = render(
+      <ModalProvider>
       <ReadOnlyContext.Provider value={readOnly}>
         <TileModelContext.Provider value={model}>
           <HiddenEventTypesContext.Provider value={{ types: hiddenTypes, toggle: jest.fn() }}>
@@ -79,7 +82,9 @@ describe("EventOverlay", () => {
           </HiddenEventTypesContext.Provider>
         </TileModelContext.Provider>
       </ReadOnlyContext.Provider>
+      </ModalProvider>
     );
+    return { ...result, content };
   }
 
   it("leaves out the events whose type its pane has switched off, keeping the others' numbers", () => {
@@ -121,5 +126,52 @@ describe("EventOverlay", () => {
     const buttons = container.querySelectorAll(".event-label-button");
     expect(buttons).toHaveLength(2);
     buttons.forEach(button => expect(button).not.toHaveAttribute("tabindex"));
+  });
+
+  describe("the selected event's delete button", () => {
+    const deleteButtons = (container: HTMLElement) =>
+      container.querySelectorAll<HTMLElement>(".event-delete-button");
+
+    // The dialog portals into the body and hides the app element, which can't be the body itself.
+    beforeEach(() => {
+      const appElt = document.createElement("div");
+      document.body.append(appElt);
+      Modal.setAppElement(appElt);
+    });
+
+    it("sits at the selected event's right edge, and only there", () => {
+      const { container, content } = renderOverlay();
+      expect(deleteButtons(container)).toHaveLength(1);
+      expect(deleteButtons(container)[0].style.left).toBe("37.5%");
+      expect(deleteButtons(container)[0]).toHaveAccessibleName("Delete Event 1");
+      // Selecting an event also brings it into view.
+      act(() => content.selectEvent(1));
+      const band = container.querySelector<HTMLElement>(".event-overlay.orange-event")!;
+      expect(deleteButtons(container)).toHaveLength(1);
+      expect(deleteButtons(container)[0].style.left)
+        .toBe(`${parseFloat(band.style.left) + parseFloat(band.style.width)}%`);
+    });
+
+    it("isn't there read-only, while an event is being created, or when its type is switched off", () => {
+      expect(deleteButtons(renderOverlay(true).container)).toHaveLength(0);
+      expect(deleteButtons(renderOverlay(false, [], true).container)).toHaveLength(0);
+      const { container, content } = renderOverlay(false, ["Earthquake"]);
+      expect(deleteButtons(container)).toHaveLength(0);
+      act(() => content.selectEvent(1));
+      expect(deleteButtons(container)).toHaveLength(1);
+    });
+
+    it("asks first, then deletes the event and moves to the next", async () => {
+      const { container, content } = renderOverlay();
+      fireEvent.click(deleteButtons(container)[0]);
+      // react-modal finishes opening in a requestAnimationFrame, which jsdom backs with a timer.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      expect(screen.getByRole("dialog", { name: "Delete Event" }))
+        .toHaveTextContent("You are about to delete an Event. Are you sure?");
+      fireEvent.click(screen.getByRole("button", { name: "Delete Event" }));
+      expect(content.events).toHaveLength(1);
+      expect(container.querySelectorAll(".event-overlay")).toHaveLength(1);
+      expect(deleteButtons(container)[0].style.left).toBe("75%");
+    });
   });
 });

@@ -62,3 +62,24 @@
     cursor: default;
   }
 }
+
+// Inside the selected event's top right corner. It overhangs to the left of a band narrower than itself.
+.event-delete-button {
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  padding: 0;
+  position: absolute;
+  top: 3px;
+  transform: translateX(calc(-100% - 3px));
+
+  &:hover {
+    filter: brightness(0.9);
+  }
+
+  svg {
+    display: block;
+  }
+}

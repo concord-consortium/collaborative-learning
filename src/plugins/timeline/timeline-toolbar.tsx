@@ -2,9 +2,6 @@ import React from "react";
 import { observer } from "mobx-react-lite";
 import { DataSetViewButton } from "../../components/toolbar/data-set-view-button";
 import { TileToolbarButton } from "../../components/toolbar/tile-toolbar-button";
-import { useCautionAlert } from "../../components/utilities/use-caution-alert";
-import { LogEventName } from "../../lib/logger-types";
-import { logTileChangeEvent } from "../../models/tiles/log/log-tile-change-event";
 import {
   IToolbarButtonComponentProps, registerTileToolbarButtons
 } from "../../components/toolbar/toolbar-button-manager";
@@ -12,6 +9,7 @@ import { useLiveAnnouncer } from "../../hooks/use-live-announcer";
 import { useTileModelContext } from "../../components/tiles/hooks/use-tile-model-context";
 import { tileSelector } from "../../components/tiles/tile-dom";
 import { useTimelineContent } from "./hooks/use-timeline-content";
+import { useDeleteSelectedEvent } from "./hooks/use-delete-selected-event";
 import { describeEventStarted, formatTime, kEventCreationCancelled } from "./components/describe-view";
 import { kMarkerStemTestId } from "./components/time-marker-overlay";
 import { kPendingEventTypeHeaderSelector } from "./components/pending-event-overlay";
@@ -205,35 +203,8 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
 const DeleteButton = observer(function DeleteButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
   const hiddenEventTypes = useHiddenEventTypes();
-  const { tile } = useTileModelContext();
   const { announcerRef, announce } = useLiveAnnouncer();
-
-  const deleteSelectedEvent = () => {
-    const label = content?.selectedEventLabel;
-    const event = content?.deleteSelectedEvent(hiddenEventTypes.types);
-    if (!event) return;
-    announce(`${label} deleted.`);
-    // The delete has happened; a logging failure must not look like it failed.
-    try {
-      logTileChangeEvent(LogEventName.TIMELINE_TOOL_CHANGE, {
-        tileId: tile?.id ?? "",
-        operation: "deleteEvent",
-        change: {
-          source: event.source, caseId: event.caseId, eventType: event.eventType,
-          windowStart: event.windowStart.toUTC().toISO(), windowEnd: event.windowEnd.toUTC().toISO()
-        }
-      });
-    } catch (e) {
-      console.error("Unable to log timeline change", e);
-    }
-  };
-
-  const [showConfirm] = useCautionAlert({
-    title: "Delete Event",
-    content: "You are about to delete an Event. Are you sure?",
-    confirmLabel: "Delete Event",
-    onConfirm: deleteSelectedEvent
-  });
+  const showConfirm = useDeleteSelectedEvent(announce);
 
   // An event being created isn't saved yet, so there is nothing to confirm.
   const handleClick = () => {

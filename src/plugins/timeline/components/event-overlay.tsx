@@ -2,10 +2,14 @@ import classNames from "classnames";
 import { observer } from "mobx-react-lite";
 import React from "react";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
+import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
+import { useDeleteSelectedEvent } from "../hooks/use-delete-selected-event";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { getEventColorClass, TimelineEvent } from "../timeline-types";
 import { EventShape } from "./event-shape";
 import { useHiddenEventTypes } from "./hidden-event-types-context";
+
+import DeleteEventIcon from "../assets/delete-event-icon.svg";
 
 import "./event-overlay.scss";
 
@@ -16,6 +20,8 @@ export const EventOverlay = observer(function EventOverlay() {
   const visibleEvents = content.visibleEvents
                           .filter(event => !hiddenEventTypes.types.includes(event.eventType));
   const colorWords = content.eventTypeColorWords;
+  const { announcerRef, announce } = useLiveAnnouncer();
+  const confirmDelete = useDeleteSelectedEvent(announce);
 
   function getEventPosition(event: TimelineEvent) {
     const startPct = content.timeToViewPct(event.windowStart);
@@ -27,6 +33,10 @@ export const EventOverlay = observer(function EventOverlay() {
 
     return { leftPct, widthPct };
   }
+
+  const selected = !readOnly && content.canDeleteSelectedEvent(hiddenEventTypes.types)
+    ? content.selectedEvent : undefined;
+  const selectedPos = selected && getEventPosition(selected);
 
   return (
     <>
@@ -65,6 +75,21 @@ export const EventOverlay = observer(function EventOverlay() {
           </React.Fragment>
         );
       })}
+      {/* One button that moves with the selection, rather than one per event, so focus returning
+          from the dialog after a delete lands on it again, now on the next event. */}
+      {selectedPos && selectedPos.widthPct > 0 &&
+        <button
+          className="event-delete-button"
+          style={{ left: `${selectedPos.leftPct + selectedPos.widthPct}%` }}
+          onClick={confirmDelete}
+          aria-label={`Delete ${content.selectedEventLabel}`}
+          title="Delete Event"
+          tabIndex={-1}
+        >
+          <DeleteEventIcon />
+        </button>
+      }
+      <div ref={announcerRef} className="visually-hidden" aria-live="polite" />
     </>
   );
 });

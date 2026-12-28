@@ -63,4 +63,12 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
     toolbarButton("view-all").click();
     labels().should("have.length", 3);
   });
+
+  it("marks the selected event with a delete button that does the same", () => {
+    tile().find(".event-delete-button").should("have.length", 1);
+    labels().eq(1).click();
+    tile().find(".event-delete-button").should("be.visible").click();
+    cy.get(".custom-modal button").contains("Delete Event").click();
+    labels().should("not.exist");
+  });
 });
