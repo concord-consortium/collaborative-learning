@@ -1,6 +1,6 @@
 import { slateToMarkdown } from "../../slate-to-markdown";
 import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
-import { genericObjectPhrase } from "../ai-summarizer-utils";
+import { genericObjectPhrase, usedValueAndUnit } from "../ai-summarizer-utils";
 
 export function handleTextTile({ tile, options, variables = [] }: TileHandlerParams): string|undefined {
   const content: any = tile.model.content;
@@ -57,10 +57,9 @@ export function describeTextObject(
     const variable = variables.find(candidate => candidate.id === objectId);
     if (!variable) { return undefined; }
     const name = variable.displayName || variable.name || objectId;
-    const value = variable.value !== undefined
-      ? ` (${variable.value}${variable.unit ? ` ${variable.unit}` : ""})`
-      : "";
-    return `the variable chip for ${name}${value}`;
+    const { value, unit } = usedValueAndUnit(variable);
+    const amount = value !== undefined ? ` (${value}${unit ? ` ${unit}` : ""})` : "";
+    return `the variable chip for ${name}${amount}`;
   }
 
   return genericObjectPhrase(objectType, objectId);

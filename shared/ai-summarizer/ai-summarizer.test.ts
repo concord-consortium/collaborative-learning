@@ -1950,7 +1950,8 @@ describe("documentSummarizer with flowchart, diagram and variable chip tiles", (
     },
     sharedModelMap: {
       vars: { sharedModel: { type: "SharedVariables", id: "vars", variables: [
-        { id: "v-m", name: "mass" }, { id: "v-f", name: "force", inputs: ["v-m"] }
+        { id: "v-m", name: "mass", value: 2, unit: "kg" },
+        { id: "v-f", name: "force", value: 10, unit: "N", expression: "mass * 3", inputs: ["v-m"] }
       ] }, tiles: ["d1", "t1"] }
     }
   };
@@ -1962,11 +1963,16 @@ describe("documentSummarizer with flowchart, diagram and variable chip tiles", (
   });
 
   it("gives a diagram inside a question its variables and arrows", () => {
-    expect(summary).toContain('"v-f" [name="force"];');
+    expect(summary).toContain('"v-f" [name="force", expression="mass * 3"];');
     expect(summary).toContain('"v-m" -> "v-f";');
   });
 
   it("names a text tile's variable chip", () => {
     expect(summary).toContain("See [variable force (v-f)]");
+  });
+
+  it("leaves a computed variable's stored value and unit out of the Shared Variables table", () => {
+    expect(summary).toContain("| v-m | mass |  |  |  | 2 | kg |");
+    expect(summary).toContain("| v-f | force |  |  | mass * 3 |  |  |");
   });
 });

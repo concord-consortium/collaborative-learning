@@ -1,4 +1,5 @@
 import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
+import { usedValueAndUnit } from "../ai-summarizer-utils";
 import { drawingToTable } from "./drawing-to-table";
 
 // There is an alternative drawing tile handler in `ai-summarizer.ts` that outputs the SVG of the
@@ -39,10 +40,9 @@ export function describeDrawingObject(
 function variableChipPhrase(object: any, variables: NormalizedVariable[]): string {
   const variable = variables.find(candidate => candidate.id === object.variableId);
   const name = variable?.displayName || variable?.name || object.variableId || object.id;
-  const value = variable?.value !== undefined
-    ? ` (${variable.value}${variable.unit ? ` ${variable.unit}` : ""})`
-    : "";
-  return `the variable chip for ${name}${value}`;
+  const { value, unit } = variable ? usedValueAndUnit(variable) : {};
+  const amount = value !== undefined ? ` (${value}${unit ? ` ${unit}` : ""})` : "";
+  return `the variable chip for ${name}${amount}`;
 }
 
 // Grouping moves a shape into its group's own `objects` array without changing its id, and the

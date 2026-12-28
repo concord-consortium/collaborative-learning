@@ -84,4 +84,13 @@ describe("describeDrawingObject", () => {
     });
     expect(result).toBe("the variable chip for speed (12 m/s)");
   });
+
+  it("leaves out a computed variable's stored value, which the chip doesn't show", () => {
+    const withChip = { type: "Drawing", objects: [{ id: "c1", type: "variable", variableId: "v1" }] };
+    const result = describeDrawingObject({
+      tile: { id: "d1", content: withChip }, objectId: "c1", objectType: "variable", dataSets: [],
+      variables: [{ id: "v1", name: "speed", value: 12, unit: "m/s", expression: "d / t", inputs: ["v2"] }]
+    });
+    expect(result).toBe("the variable chip for speed");
+  });
 });

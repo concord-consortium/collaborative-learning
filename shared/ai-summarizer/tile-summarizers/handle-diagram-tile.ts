@@ -1,23 +1,22 @@
 import { NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
+import { usedValueAndUnit } from "../ai-summarizer-utils";
 import { escapeDotString } from "./dataflow-to-graphviz";
 
 export function diagramToGraphviz(variableIds: string[], variables: NormalizedVariable[]): string {
   const lines = ["digraph diagram {"];
   variableIds.forEach(id => {
     const variable = variables.find(v => v.id === id);
-    // Once a variable has inputs the diagram shows a value and unit computed from its expression,
-    // and ignores any stored ones, which can be left over from before the inputs were connected.
-    const computed = !!variable?.inputs?.length;
+    const { value, unit } = variable ? usedValueAndUnit(variable) : {};
     const attrs = Object.entries({
       name: variable?.name,
       displayName: variable?.displayName,
-      value: computed ? undefined : variable?.value?.toString(),
-      unit: computed ? undefined : variable?.unit,
+      value: value?.toString(),
+      unit,
       expression: variable?.expression,
       description: variable?.description
     })
-      .filter(([, value]) => value)
-      .map(([key, value]) => `${key}="${escapeDotString(value!)}"`)
+      .filter(([, attr]) => attr)
+      .map(([key, attr]) => `${key}="${escapeDotString(attr!)}"`)
       .join(", ");
     lines.push(`  "${escapeDotString(id)}"${attrs ? ` [${attrs}]` : ""};`);
   });

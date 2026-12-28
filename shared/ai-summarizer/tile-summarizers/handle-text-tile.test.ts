@@ -33,6 +33,11 @@ describe("describeTextObject", () => {
       .toBe("the variable chip for speed");
   });
 
+  it("leaves out a computed variable's stored value, which the chip doesn't show", () => {
+    const variable = { id: "v1", name: "speed", value: 12, unit: "m/s", expression: "d / t", inputs: ["v2"] };
+    expect(describe_("v1", "m2s-variable", [variable])).toBe("the variable chip for speed");
+  });
+
   it("reports nothing for a chip whose variable is gone", () => {
     expect(describe_("v9", "m2s-variable", [{ id: "v1", name: "speed" }])).toBeUndefined();
   });

@@ -18,6 +18,7 @@
       "id": "diagram-tile",
       "content": {
         "type": "Diagram",
+        "version": "0.0.3",
         "fixtureMarker": "diagram-fixture-marker",
         "root": {
           "nodes": {

@@ -36,17 +36,29 @@ export function generateMarkdownTable(headers: string[], rows: string[][]): stri
   return [headerRow, separatorRow, ...dataRows].join("\n");
 }
 
+/**
+ * The stored value and unit, unless the variable is computed. Once a variable has inputs, tiles show
+ * a value and unit computed from its expression and ignore any stored ones, which can be left over
+ * from before the inputs were connected.
+ */
+export function usedValueAndUnit(variable: NormalizedVariable): { value?: number, unit?: string } {
+  return variable.inputs?.length ? {} : { value: variable.value, unit: variable.unit };
+}
+
 const variableHeaders = ["id", "Name", "Display Name", "Description", "Expression", "Value", "Unit"];
 export function generateVariablesMarkdownTable(variables: NormalizedVariable[]) {
-  return generateMarkdownTable(variableHeaders, variables.map(variable => [
-    variable.id || "",
-    variable.name || "",
-    variable.displayName || "",
-    variable.description || "",
-    variable.expression || "",
-    variable.value !== undefined ? `${variable.value}` : "",
-    variable.unit || ""
-  ]));
+  return generateMarkdownTable(variableHeaders, variables.map(variable => {
+    const { value, unit } = usedValueAndUnit(variable);
+    return [
+      variable.id || "",
+      variable.name || "",
+      variable.displayName || "",
+      variable.description || "",
+      variable.expression || "",
+      value !== undefined ? `${value}` : "",
+      unit || ""
+    ];
+  }));
 }
 
 const attributeHeaders = ["id", "Name", "Formula"];
