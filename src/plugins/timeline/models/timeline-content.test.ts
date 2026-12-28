@@ -511,9 +511,20 @@ describe("event views", () => {
       expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Earthquake"]);
       expect(content.selectedEventIndex).toBe(1);
 
+      content.selectEvent(1);
       content.deleteSelectedEvent([]);
       expect(content.events).toHaveLength(1);
       expect(content.selectedEventIndex).toBe(0);
+    });
+
+    it("deletes nothing until the selected event is in view", () => {
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      // Selecting Noise zoomed to it; the event now selected, an hour later, is out of view.
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.deleteSelectedEvent([])).toBeUndefined();
+      content.selectEvent(1);
+      expect(content.canDeleteSelectedEvent([])).toBe(true);
     });
 
     it("skips a type switched off in the pane when choosing what to select next", () => {

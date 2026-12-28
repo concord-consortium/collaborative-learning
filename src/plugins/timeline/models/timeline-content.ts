@@ -269,10 +269,13 @@ export const TimelineContentModel = TileContentModel
   }))
   .views(self => ({
     // The trashcan deletes only an event this pane draws; while one is being created, it cancels that.
+    // Only an event the student can see: after a delete the selection moves to the next event, which
+    // may be out of view until it is selected again or panned to.
     canDeleteSelectedEvent(hiddenEventTypes: string[]) {
       if (self.isCreatingEvent) return false;
       const event = self.selectedEvent;
-      return !!event && !hiddenEventTypes.includes(event.eventType);
+      return !!event && !hiddenEventTypes.includes(event.eventType) &&
+        self.visibleEvents.some(e => e.index === event.index);
     },
     /** The shown event whose window holds `time`; where windows overlap, the last drawn, which is on top. */
     eventAt(time: DateTime, hiddenEventTypes: string[]): TimelineEvent | undefined {

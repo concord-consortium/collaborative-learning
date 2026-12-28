@@ -591,7 +591,7 @@ Common toolbar framework.
   Disabled while the tile has no data.
 - `delete`: Delete the selected event after a confirmation, or cancel an event being created. A
   deleted event stays in the events table with its `deletedAt` set, and the document's Undo brings it
-  back. Disabled when no event is selected, or the selected event's type is switched off.
+  back. Disabled when no event is selected, the selected event is out of view, or its type is switched off.
 
 Defaults:
 

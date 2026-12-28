@@ -51,9 +51,11 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
 
     toolbarButton("delete").click();
     cy.get(".custom-modal button").contains("Delete Event").click();
-    // A delete leaves the view where it was, so the event's label simply goes.
+    // A delete leaves the view where it was, so the event's label simply goes. The next event is
+    // selected but out of view, so nothing can be deleted until it is brought into view.
     labels().should("not.exist");
-    toolbarButton("delete").should("have.focus");
+    toolbarButton("delete").should("have.focus").and("have.attr", "aria-disabled", "true");
+    tile().find(".event-delete-button").should("not.exist");
 
     // The canvas handles cmd-z (see canvas.tsx); press it with focus inside the tile. Undo comes
     // before View All, which is itself an undoable change.

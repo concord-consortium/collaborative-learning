@@ -222,7 +222,7 @@ const DeleteButton = observer(function DeleteButton({ name }: IToolbarButtonComp
       title="Delete"
       onClick={handleClick}
       disabled={!content?.pendingEvent && !content?.canDeleteSelectedEvent(hiddenEventTypes.types)}
-      disabledMessage="No event selected"
+      disabledMessage="No event selected in view"
       extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
     >
       <DeleteIcon/>
