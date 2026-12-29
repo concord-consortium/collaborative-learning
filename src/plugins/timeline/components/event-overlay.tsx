@@ -9,6 +9,39 @@ import { useHiddenEventTypes } from "./hidden-event-types-context";
 
 import "./event-overlay.scss";
 
+// The least of a covered label that still shows, so a student can tell there is more than one.
+const kLabelFanStepPx = 5;
+
+/**
+ * Where to draw labels whose natural centers are `centers` (pixels), in the same order: each at least
+ * `kLabelFanStepPx` right of the one before it on screen, each pushed run centered on the labels' own
+ * spread, and none closer to the run before it than the step.
+ */
+export function fanLabelCenters(centers: number[]): number[] {
+  const order = centers.map((_, i) => i).sort((a, b) => centers[a] - centers[b]);
+  const placed = order.map(i => centers[i]);
+  let clusterStart = 0;
+  let prevClusterEnd = -Infinity;
+  const closeCluster = (end: number) => {
+    const room = placed[clusterStart] - (prevClusterEnd + kLabelFanStepPx);
+    const shift = Math.min((placed[end] - centers[order[end]]) / 2, room);
+    for (let k = clusterStart; k <= end; k++) placed[k] -= shift;
+    prevClusterEnd = placed[end];
+  };
+  for (let k = 1; k < placed.length; k++) {
+    if (placed[k] >= placed[k - 1] + kLabelFanStepPx) {
+      closeCluster(k - 1);
+      clusterStart = k;
+    } else {
+      placed[k] = placed[k - 1] + kLabelFanStepPx;
+    }
+  }
+  if (placed.length) closeCluster(placed.length - 1);
+  const result: number[] = [];
+  order.forEach((i, k) => { result[i] = placed[k]; });
+  return result;
+}
+
 export const EventOverlay = observer(function EventOverlay() {
   const content = useTimelineContent();
   const readOnly = useReadOnlyContext();

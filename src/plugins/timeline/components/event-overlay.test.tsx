@@ -18,7 +18,7 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { TimelineContentModel } from "../models/timeline-content";
-import { EventOverlay } from "./event-overlay";
+import { EventOverlay, fanLabelCenters } from "./event-overlay";
 import { HiddenEventTypesContext } from "./hidden-event-types-context";
 
 // The timeline tile needs to be registered so TileModel.create
@@ -121,5 +121,27 @@ describe("EventOverlay", () => {
     const buttons = container.querySelectorAll(".event-label-button");
     expect(buttons).toHaveLength(2);
     buttons.forEach(button => expect(button).not.toHaveAttribute("tabindex"));
+  });
+});
+
+describe("fanLabelCenters", () => {
+  it("leaves labels 5px or more apart where they are", () => {
+    expect(fanLabelCenters([10, 50, 100])).toEqual([10, 50, 100]);
+  });
+
+  it("spreads labels on one spot 5px apart, centered on it", () => {
+    expect(fanLabelCenters([100, 100, 100])).toEqual([95, 100, 105]);
+  });
+
+  it("spreads by position, returning centers in the order given", () => {
+    expect(fanLabelCenters([102, 100])).toEqual([103.5, 98.5]);
+  });
+
+  it("centers each cluster on its own", () => {
+    expect(fanLabelCenters([0, 0, 20, 20])).toEqual([-2.5, 2.5, 17.5, 22.5]);
+  });
+
+  it("doesn't slide a cluster closer than 5px to the one before", () => {
+    expect(fanLabelCenters([0, 5, 5])).toEqual([0, 5, 10]);
   });
 });
