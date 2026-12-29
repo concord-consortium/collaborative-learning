@@ -6,7 +6,7 @@ import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useDeleteSelectedEvent } from "../hooks/use-delete-selected-event";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { getEventColorClass, TimelineEvent } from "../timeline-types";
-import { kEventCreationCancelled } from "./describe-view";
+import { describeEventSelected } from "./describe-view";
 import { focusFirstContentControl } from "./timeline-content-controls";
 import { EventShape } from "./event-shape";
 import { useHiddenEventTypes } from "./hidden-event-types-context";
@@ -59,13 +59,14 @@ export const EventOverlay = observer(function EventOverlay() {
         };
         const labelStyle = { left: `${pos.leftPct + pos.widthPct / 2}%` };
         const onLabelClick = () => {
-          if (content.isCreatingEvent) announce(kEventCreationCancelled);
+          const wasCreating = content.isCreatingEvent;
           content.selectEvent(event.index);
+          announce(describeEventSelected(content, wasCreating));
         };
         const isSelected = event.caseId === content.pickedEvent?.caseId;
 
         return (
-          <React.Fragment key={event.index}>
+          <React.Fragment key={event.caseId}>
             <div className={classNames("event-overlay", colorClass, { selected: isSelected })} style={overlayStyle} />
             {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
                 Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
@@ -74,7 +75,7 @@ export const EventOverlay = observer(function EventOverlay() {
               style={labelStyle}
               onClick={onLabelClick}
               aria-current={isSelected || undefined}
-              // A read-only copy shares this model, so it mustn't drop the editable pane's unsaved event.
+              // A read-only copy shares this model, so it must not drop the editable pane's unsaved event.
               disabled={readOnly && content.isCreatingEvent}
               tabIndex={readOnly ? undefined : -1}
             >
@@ -93,7 +94,7 @@ export const EventOverlay = observer(function EventOverlay() {
           style={{ left: `${selectedPos.leftPct + selectedPos.widthPct}%` }}
           onClick={confirmDelete}
           aria-label={`Delete ${content.selectedEventLabel}`}
-          title="Delete Event"
+          title={`Delete ${content.selectedEventLabel}`}
         >
           <DeleteEventIcon />
         </button>

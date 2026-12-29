@@ -3,7 +3,7 @@ import { addAttributeToDataSet, IDataSet } from "../../models/data/data-set";
 // The table shows an attribute's name as its column header, so this is the heading the student
 // reads: "Event Number", as the story asks, not a camelCase key.
 export const kEventNumberAttrName = "Event Number";
-// Set on a deleted event's row. Its rows stay: a deleted model event is a student's judgment that the
+// Set on a deleted event's row. The row stays: a deleted model event is a student's judgment that the
 // model was wrong.
 export const kDeletedAtAttrName = "deletedAt";
 
@@ -14,10 +14,11 @@ export const kDeletedAtAttrName = "deletedAt";
 // on purpose, such as `Feb 1, 2026`.
 const kDrawnEventCondition = `isDate(windowStart) and isDate(windowEnd) and eventType != ""`;
 const kEventNumberFormula = `rank(windowStart, ${kDrawnEventCondition})`;
-// Nor does the Timeline draw a deleted event. A formula can't name a column that isn't there, and a
-// table has `deletedAt` only from its first delete, so the condition grows with the column.
+// Nor does the Timeline draw a deleted event. A formula can't name a column that isn't there, so the
+// condition grows with the column. `isMissing` because a row added after the column has no value in it,
+// not "", and because the formula library can't follow a rename through a formula holding a bare `=`.
 const kEventNumberSkippingDeletedFormula =
-  `rank(windowStart, ${kDrawnEventCondition} and ${kDeletedAtAttrName} = "")`;
+  `rank(windowStart, ${kDrawnEventCondition} and isMissing(${kDeletedAtAttrName}))`;
 
 /**
  * Gives `dataSet` an "Event Number" column, first, holding each event's place in time order.

@@ -3,7 +3,7 @@ import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../
 import { evaluateFormulas } from "../../models/formula/formula-test-harness";
 import { SharedDataSet } from "../../models/shared/shared-data-set";
 import { addEventNumberColumn, kEventNumberAttrName } from "./event-number-column";
-import { deleteEvent } from "./events-table";
+import { addStudentEvent, deleteEvent } from "./events-table";
 
 interface TestEvent { windowStart: string; windowEnd?: string; eventType?: string }
 
@@ -137,6 +137,24 @@ describe("the Event Number column", () => {
     addAttributeToDataSet(dataSet, { name: "deletedAt" });
     deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
     expect(numbers(dataSet)).toEqual(["", "1"]);
+  });
+
+  // A row added once the column exists has no deletedAt value at all, not an empty one.
+  it("numbers an event added after a delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(3) }]);
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    addStudentEvent(dataSet, {
+      windowStartMs: Date.parse(at(2)), windowEndMs: Date.parse(at(2, 30)), eventType: "Noise", createdAtMs: 0
+    });
+    expect(numbers(dataSet)).toEqual(["", "2", "1"]);
+  });
+
+  it("follows a column renamed after a delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(3) }, { windowStart: at(1) }, { windowStart: at(2) }]);
+    deleteEvent(dataSet, dataSet.cases[2].__id__, Date.UTC(2026, 11, 24));
+    dataSet.setAttributeName(dataSet.attrFromName("windowStart")!.id, "start");
+    expect(dataSet.attrFromName(kEventNumberAttrName)!.formula.display).toContain("rank(start,");
+    expect(numbers(dataSet)).toEqual(["2", "1", ""]);
   });
 
   it("leaves a formula someone has changed alone when the first event is deleted", () => {

@@ -13,7 +13,7 @@ import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { hasSelectionModifier } from "../../../utilities/event-utils";
 import { useTimelineContent } from "../hooks/use-timeline-content";
-import { kEventCreationCancelled } from "./describe-view";
+import { describeEventSelected } from "./describe-view";
 import { HiddenEventTypesContext, usePaneHiddenEventTypes } from "./hidden-event-types-context";
 import { Timeline } from "./timeline";
 import { getContentControls } from "./timeline-content-controls";
@@ -67,12 +67,13 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;
     // Moving to another event drops an unsaved one, as Escape does.
-    if (content.isCreatingEvent) announce(kEventCreationCancelled);
+    const wasCreating = content.isCreatingEvent;
     if (direction === "prev") {
       content.selectPrevEvent(hiddenEventTypes.types);
     } else {
       content.selectNextEvent(hiddenEventTypes.types);
     }
+    announce(describeEventSelected(content, wasCreating));
     const staysEnabled = direction === "prev"
       ? content.canSelectPrev(hiddenEventTypes.types) : content.canSelectNext(hiddenEventTypes.types);
     if (hadFocus && !staysEnabled) refocusContentRef.current = true;
@@ -128,7 +129,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
       </div>
       <div className="timeline-container" ref={timelineContainerRef}>
         <div className="event-row">
-          {/* A read-only copy shares this model, so it mustn't drop the editable pane's unsaved event. */}
+          {/* A read-only copy shares this model, so it must not drop the editable pane's unsaved event. */}
           <button
             className="timeline-button prev-button"
             disabled={!content.canSelectPrev(hiddenEventTypes.types) || (readOnly && content.isCreatingEvent)}

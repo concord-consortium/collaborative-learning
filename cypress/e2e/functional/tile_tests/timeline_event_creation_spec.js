@@ -146,7 +146,7 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     tile().find(".event-label-button").should("have.length", 3);
   });
 
-  it("leaves an unsaved event on View All, or on Next, back in zoom mode", () => {
+  it("cancels an unsaved event on View All, or on Next, back in zoom mode", () => {
     armAndOpenAtCenter();
     cy.get(".tile-toolbar .toolbar-button.view-all").filter(":visible").click();
     tile().find(".pending-event-window").should("not.exist");

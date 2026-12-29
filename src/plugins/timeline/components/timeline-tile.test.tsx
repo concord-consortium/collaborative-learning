@@ -17,6 +17,7 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { ITileApi, TileModelContext } from "../../../components/tiles/tile-api";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { createClueTileStrategy } from "../../../hooks/create-clue-tile-strategy";
+import { kAnnounceDelayMs } from "../../../hooks/use-live-announcer";
 import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { specStores } from "../../../models/stores/spec-stores";
@@ -160,7 +161,7 @@ describe("TimelineComponent", () => {
     });
   });
 
-  it("displays the selected event label", () => {
+  it("counts the events between Prev and Next while none is selected", () => {
     renderWithStores();
     expect(screen.getByText("0 events")).toBeInTheDocument();
   });
@@ -300,7 +301,7 @@ describe("TimelineComponent", () => {
       expect(elements?.contentElement).toContainElement(screen.getByRole("slider"));
     });
 
-    it("counts every event, shown or not, between Prev and Next", () => {
+    it("counts every event between Prev and Next", () => {
       provideData({ eventCount: 3 });
       (model.content as TimelineContentModelType).selectEvent(1);
       renderInTile();
@@ -488,6 +489,8 @@ describe("TimelineComponent", () => {
     function renderTwoPanes() {
       const paneContent = TimelineContentModel.create();
       const paneModel = TileModel.create({ content: paneContent });
+      // Only a selected tile keeps an event being created.
+      stores.ui.setSelectedTileId(paneModel.id);
       render(
         <ModalProvider>
           <Provider stores={stores}>
@@ -538,6 +541,29 @@ describe("TimelineComponent", () => {
       fireEvent.click(inPane("my-work").getByRole("button", { name: "Next" }));
 
       expect(paneContent.selectedEventIndex).toBe(2);
+    });
+
+    it("disables Prev and Next in the reader's pane while the editable pane creates an event", () => {
+      const { paneContent, inPane } = renderTwoPanes();
+      act(() => paneContent.selectEvent(1));
+      act(() => paneContent.startCreatingEvent());
+      expect(inPane("my-work").getByRole("button", { name: "Prev" })).toBeDisabled();
+      expect(inPane("my-work").getByRole("button", { name: "Next" })).toBeDisabled();
+      expect(inPane("workspace").getByRole("button", { name: "Next" })).toBeEnabled();
+    });
+
+    it("announces the event Next selects, after cancelling the one being created", () => {
+      jest.useFakeTimers();
+      try {
+        const { paneContent, inPane } = renderTwoPanes();
+        act(() => paneContent.selectEvent(0));
+        act(() => paneContent.startCreatingEvent());
+        fireEvent.click(inPane("workspace").getByRole("button", { name: "Next" }));
+        act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
+        expect(screen.getByTestId("workspace")).toHaveTextContent("Event creation cancelled. Event 2 selected.");
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

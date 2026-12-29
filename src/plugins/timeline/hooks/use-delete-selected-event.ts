@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import { useCautionAlert } from "../../../components/utilities/use-caution-alert";
 import { TileModelContext } from "../../../components/tiles/tile-api";
 import { LogEventName } from "../../../lib/logger-types";
@@ -15,9 +15,13 @@ export function useDeleteSelectedEvent(announce: (message: string) => void, onDe
   const hiddenEventTypes = useHiddenEventTypes();
   const tile = useContext(TileModelContext);
 
+  // The event the dialog was opened on, which is the one the student is confirming.
+  const [target, setTarget] = useState<{ caseId: string, label: string }>();
+
   const deleteSelectedEvent = () => {
-    const label = content.selectedEventLabel;
-    const event = content.deleteSelectedEvent(hiddenEventTypes.types);
+    if (!target) return;
+    const { caseId, label } = target;
+    const event = content.deleteSelectedEvent(hiddenEventTypes.types, caseId);
     if (!event) return;
     announce(`${label} deleted.`);
     onDeleted?.();
@@ -38,9 +42,14 @@ export function useDeleteSelectedEvent(announce: (message: string) => void, onDe
 
   const [showConfirm] = useCautionAlert({
     title: "Delete Event",
-    content: "You are about to delete an Event. Are you sure?",
+    content: `You are about to delete ${target?.label ?? "an Event"}. Are you sure?`,
     confirmLabel: "Delete Event",
     onConfirm: deleteSelectedEvent
   });
-  return showConfirm;
+  return () => {
+    const picked = content.pickedEvent;
+    if (!picked) return;
+    setTarget({ caseId: picked.caseId, label: content.selectedEventLabel });
+    showConfirm();
+  };
 }

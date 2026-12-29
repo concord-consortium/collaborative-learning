@@ -14,6 +14,7 @@ import Modal from "react-modal";
 import { ModalProvider } from "react-modal-hook";
 import { ReadOnlyContext } from "../../../components/document/read-only-context";
 import { TileModelContext } from "../../../components/tiles/tile-api";
+import { kAnnounceDelayMs } from "../../../hooks/use-live-announcer";
 import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { TileModel } from "../../../models/tiles/tile-model";
@@ -75,13 +76,13 @@ describe("EventOverlay", () => {
     const model = TileModel.create({ content });
     const result = render(
       <ModalProvider>
-      <ReadOnlyContext.Provider value={readOnly}>
-        <TileModelContext.Provider value={model}>
-          <HiddenEventTypesContext.Provider value={{ types: hiddenTypes, toggle: jest.fn() }}>
-            <EventOverlay />
-          </HiddenEventTypesContext.Provider>
-        </TileModelContext.Provider>
-      </ReadOnlyContext.Provider>
+        <ReadOnlyContext.Provider value={readOnly}>
+          <TileModelContext.Provider value={model}>
+            <HiddenEventTypesContext.Provider value={{ types: hiddenTypes, toggle: jest.fn() }}>
+              <EventOverlay />
+            </HiddenEventTypesContext.Provider>
+          </TileModelContext.Provider>
+        </ReadOnlyContext.Provider>
       </ModalProvider>
     );
     return { ...result, content };
@@ -114,7 +115,7 @@ describe("EventOverlay", () => {
     container.querySelectorAll(".event-label-button").forEach(button => expect(button).toBeDisabled());
   });
 
-  it("leaves an event being created when an event label is clicked", () => {
+  it("cancels an event being created when an event label is clicked", () => {
     const { container, content } = renderOverlay(false, [], true);
     fireEvent.click(container.querySelectorAll(".event-label-button")[1]);
     expect(content.isCreatingEvent).toBe(false);
@@ -133,6 +134,18 @@ describe("EventOverlay", () => {
     const buttons = container.querySelectorAll(".event-label-button");
     expect(buttons).toHaveLength(2);
     buttons.forEach(button => expect(button).not.toHaveAttribute("tabindex"));
+  });
+
+  it("marks the selected event's band and number", () => {
+    const { container, content } = renderOverlay();
+    expect(container.querySelector(".selected")).toBeNull();
+    act(() => content.selectEvent(1));
+    expect(container.querySelector(".event-overlay.orange-event")).toHaveClass("selected");
+    const label = container.querySelector(".event-label-button.orange-event");
+    expect(label).toHaveClass("selected");
+    expect(label).toHaveAttribute("aria-current", "true");
+    act(() => content.zoom(2));
+    expect(container.querySelector(".selected")).toBeNull();
   });
 
   describe("the selected event's delete button", () => {
@@ -163,18 +176,6 @@ describe("EventOverlay", () => {
       expectAtRightEdgeOf(container, ".event-overlay.orange-event");
     });
 
-    it("marks the selected event's band and number", () => {
-      const { container, content } = renderOverlay();
-      expect(container.querySelector(".selected")).toBeNull();
-      act(() => content.selectEvent(1));
-      expect(container.querySelector(".event-overlay.orange-event")).toHaveClass("selected");
-      const label = container.querySelector(".event-label-button.orange-event");
-      expect(label).toHaveClass("selected");
-      expect(label).toHaveAttribute("aria-current", "true");
-      act(() => content.zoom(2));
-      expect(container.querySelector(".selected")).toBeNull();
-    });
-
     it("isn't there read-only, while an event is being created, or when its type is switched off", () => {
       const readOnly = renderOverlay(true);
       act(() => readOnly.content.selectEvent(0));
@@ -198,10 +199,12 @@ describe("EventOverlay", () => {
       // react-modal finishes opening in a requestAnimationFrame, which jsdom backs with a timer.
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
       expect(screen.getByRole("dialog", { name: "Delete Event" }))
-        .toHaveTextContent("You are about to delete an Event. Are you sure?");
+        .toHaveTextContent("You are about to delete Event 1. Are you sure?");
       fireEvent.click(screen.getByRole("button", { name: "Delete Event" }));
       expect(content.events).toHaveLength(1);
       expect(deleteButtons(container)).toHaveLength(0);
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, kAnnounceDelayMs + 10)); });
+      expect(container.querySelector("[aria-live='polite']")).toHaveTextContent("Event 1 deleted.");
     });
   });
 });

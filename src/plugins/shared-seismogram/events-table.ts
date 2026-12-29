@@ -68,7 +68,7 @@ export function deleteEvent(dataSet: IDataSet, caseId: string, atMs: number) {
   if (!dataSet.attrFromName(kDeletedAtAttrName)) {
     addAttributeToDataSet(dataSet, { name: kDeletedAtAttrName });
   }
-  // Also when a linked Table added the column before any delete.
+  // Outside the `if`: a linked Table can have added the column before any delete.
   skipDeletedEventsInNumbering(dataSet);
   dataSet.setCaseValues([{ __id__: caseId, [kDeletedAtAttrName]: new Date(atMs).toISOString() }]);
 }

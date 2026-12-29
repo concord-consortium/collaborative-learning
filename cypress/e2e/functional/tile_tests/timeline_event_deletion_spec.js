@@ -44,7 +44,7 @@ context("Timeline event deletion", { browser: { family: "chromium" } }, () => {
     labels().eq(1).click();
     labels().should("have.length", 1).and("have.text", "2");
     toolbarButton("delete").click();
-    cy.get(".custom-modal").should("contain.text", "You are about to delete an Event. Are you sure?");
+    cy.get(".custom-modal").should("contain.text", "You are about to delete Event 2. Are you sure?");
     cy.get(".custom-modal button").contains("Cancel").click();
     labels().should("have.length", 1).and("have.text", "2");
     toolbarButton("delete").should("have.focus");

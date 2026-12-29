@@ -307,7 +307,7 @@ describe("Timeline toolbar — Add Event button", () => {
   });
 });
 
-describe("Timeline toolbar — Delete button", () => {
+describe("Timeline toolbar — Delete and View All buttons", () => {
   const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
   const dataEnd = DateTime.fromISO("2026-02-02T00:00:00.000Z");
 
@@ -395,7 +395,7 @@ describe("Timeline toolbar — Delete button", () => {
     expect(content.pickedEvent).toBeUndefined();
   });
 
-  it("View All drops an event being created, and says so", () => {
+  it("View All cancels an event being created, and says so", () => {
     jest.useFakeTimers();
     try {
       const { content } = withEvents(false);
@@ -416,7 +416,7 @@ describe("Timeline toolbar — Delete button", () => {
     const { content } = withEvents();
     renderToolbarButton(content, "delete");
     const dialog = await openDialog();
-    expect(dialog).toHaveTextContent("You are about to delete an Event. Are you sure?");
+    expect(dialog).toHaveTextContent("You are about to delete Event 1. Are you sure?");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(content.events).toHaveLength(2);
   });

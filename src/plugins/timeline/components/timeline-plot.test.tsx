@@ -143,6 +143,36 @@ describe("TimelinePlot", () => {
       expect(content.selectedEventIndex).toBe(0);
       click(plot, 450);
       expect(content.selectedEventIndex).toBe(1);
+      // Framed with a quarter of its 3 hours on each side, not zoomed in on the click.
+      expect(content.viewRangeSeconds).toBeCloseTo(4.5 * 3600);
+    });
+
+    it("zooms out on a shift-click, even on a band", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 450, true);
+      expect(content.pickedEvent).toBeUndefined();
+      expect(content.viewRangeSeconds).toBeCloseTo(48 * 3600);
+    });
+
+    // A band draws rightward from its start, so the slop is only past its end.
+    it("doesn't reach a brief event from a click just before it", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).plus({ hours: 15 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 15, seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 623.5);
+      expect(content.pickedEvent).toBeUndefined();
+    });
+
+    it("doesn't reach an event that ends just before the view", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).minus({ hours: 1 }).toISO()!,
+          windowEnd: day(1).minus({ seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 0.5);
+      expect(content.pickedEvent).toBeUndefined();
     });
 
     it("selects a brief event anywhere on the 2px its band is drawn", () => {
@@ -164,7 +194,7 @@ describe("TimelinePlot", () => {
       expect(content.selectedEventIndex).toBe(1);
     });
 
-    it("zooms as before off the band", () => {
+    it("zooms on a click off any band", () => {
       const { content, plot } = renderPlot(day(1), day(2));
       click(plot, 800);
       expect(content.selectedEventIndex).toBe(0);
