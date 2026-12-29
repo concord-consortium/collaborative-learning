@@ -122,6 +122,41 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     cy.get(".canvas-area .table-tool").should("contain.text", "Traffic").and("contain.text", "student");
   });
 
+  it("keeps a view under 6 minutes, opening a window a quarter of it", () => {
+    // Each Zoom In halves the view: eight take one day to under 6 minutes, around noon.
+    for (let i = 0; i < 8; i++) {
+      cy.get(".tile-toolbar .toolbar-button.zoom-in").filter(":visible").click();
+    }
+    tile().find(".range-duration").should("have.text", "5 minutes, 37.5 seconds");
+    armAndOpenAtCenter();
+    tile().find(".range-duration").should("have.text", "5 minutes, 37.5 seconds");
+    plot().then($plot => {
+      const plotWidth = $plot[0].getBoundingClientRect().width;
+      tile().find(".pending-event-window").should($win => {
+        expect($win[0].getBoundingClientRect().width).to.be.closeTo(plotWidth / 4, 2);
+      });
+    });
+  });
+
+  it("fans the labels of events on one spot, so each shows", () => {
+    // Event 1 runs 02:00 to 03:30; a new event opened at its middle shares its center.
+    addEventButton().click();
+    plot().should("have.class", "placing").then($plot => {
+      const { width, height } = $plot[0].getBoundingClientRect();
+      cy.wrap($plot).realClick({ x: Math.round(width * 2.75 / 24), y: Math.round(height / 2) });
+    });
+    tile().find("[data-testid=pending-event-type-header]").click();
+    tile().find("[data-testid=list-item-traffic]").click();
+    tile().find(".save-event-button").click();
+    cy.get(".tile-toolbar .toolbar-button.view-all").filter(":visible").click();
+    tile().find(".range-duration").should("have.text", "1 day");
+    tile().find(".event-label-button").should("have.length", 4).should($buttons => {
+      const lefts = [...$buttons].map(b => b.getBoundingClientRect().left).sort((a, b) => a - b);
+      // Fanned, not spread: at least 5px of the covered label shows, but the two still overlap.
+      expect(lefts[1] - lefts[0]).to.be.within(5, 20);
+    });
+  });
+
   it("ends the tile just under the Event Key, without scrolling", () => {
     tile().find(".timeline-key").then($key => {
       tile().should($tile => {
