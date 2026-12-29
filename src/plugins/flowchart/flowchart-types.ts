@@ -37,9 +37,8 @@ export const kFlowchartShapeInfo: Record<FlowchartShape, IFlowchartShapeInfo> = 
   diamond: { name: "Diamond", minSize: { width: 120, height: 80 } }
 };
 
-// The view's zoom limits and the toolbar's zoom step, as Sketch's and Dataflow's. The minimum is
-// well below React Flow's default of 0.5, which leaves out shapes spread more than twice the
-// canvas's width apart when fitting the view.
+// The same zoom limits and step as Sketch's. The minimum is well below React Flow's default of 0.5,
+// which leaves out shapes spread more than twice the canvas's width apart when fitting the view.
 export const kFlowchartMinZoom = 0.1;
 export const kFlowchartMaxZoom = 2;
 export const kFlowchartZoomStep = 0.1;

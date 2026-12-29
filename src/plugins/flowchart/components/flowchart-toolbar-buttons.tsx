@@ -103,7 +103,7 @@ export const DeleteButton = observer(function DeleteButton({ name }: IToolbarBut
   );
 });
 
-// Steps land on tenths, as Sketch's and Dataflow's do.
+// Steps land on tenths, as Sketch's do.
 const toTenth = (zoom: number) => Math.round(zoom * 10) / 10;
 const useZoom = () => useStore(state => state.transform[2]);
 
