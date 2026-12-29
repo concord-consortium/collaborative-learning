@@ -1087,6 +1087,37 @@ describe("creating an event", () => {
     });
   });
 
+  it("keeps a view of 6 minutes or less, with a window a quarter of it", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.zoomToSeconds(120, click);
+    const { viewStartMs } = content;
+    content.startCreatingEvent();
+    content.beginPendingEvent(click);
+    finishAnimation();
+    expect(content.viewRangeSeconds).toBe(120);
+    expect(content.viewStartMs).toBe(viewStartMs);
+    expect(content.pendingEvent).toEqual({ startMs: click.toMillis() - 15_000, endMs: click.toMillis() + 15_000 });
+  });
+
+  it("never opens a window shorter than a second, even at the edge of the data", () => {
+    content.zoomToSeconds(2, dataStart);
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataStart);
+    expect(content.pendingEvent).toEqual({ startMs: dataStart.toMillis(), endMs: dataStart.toMillis() + 1000 });
+  });
+
+  it("cancel after a start that kept the view leaves the view where it was", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.zoomToSeconds(120, click);
+    const { viewStartMs } = content;
+    content.startCreatingEvent();
+    content.beginPendingEvent(click);
+    content.cancelEventCreation();
+    finishAnimation();
+    expect(content.viewStartMs).toBe(viewStartMs);
+    expect(content.viewRangeSeconds).toBe(120);
+  });
+
   it("keeps the window inside the data near its edge", () => {
     content.startCreatingEvent();
     content.beginPendingEvent(dataStart.plus({ seconds: 10 }));

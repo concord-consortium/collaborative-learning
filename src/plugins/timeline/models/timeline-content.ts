@@ -524,16 +524,36 @@ export const TimelineContentModel = TileContentModel
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
     },
+    // A view already this close keeps its detail: the window takes the share of it that 90 seconds
+    // takes of 6 minutes, instead of the view zooming out to 6 minutes.
     beginPendingEvent(center: DateTime) {
-      if (!self.dataStartTime || !self.dataEndTime) return;
-      self.viewBeforePending = self.settledViewRange();
-      const range = self.zoomedRange(kNewEventViewSeconds, center);
-      if (range) self.animateViewRange(range.start, range.end);
-      const halfMs = kNewEventWindowSeconds * 500;
-      self.pendingEvent = {
-        startMs: Math.max(center.toMillis() - halfMs, self.dataStartTime.toMillis()),
-        endMs: Math.min(center.toMillis() + halfMs, self.dataEndTime.toMillis())
-      };
+      const { dataStartTime, dataEndTime } = self;
+      if (!dataStartTime || !dataEndTime) return;
+      const settled = self.settledViewRange();
+      self.viewBeforePending = settled;
+      const settledSeconds = settled.startISO && settled.endISO
+        ? DateTime.fromISO(settled.endISO).diff(DateTime.fromISO(settled.startISO), "seconds").seconds
+        : undefined;
+      let windowSeconds = kNewEventWindowSeconds;
+      if (settledSeconds !== undefined && settledSeconds <= kNewEventViewSeconds) {
+        windowSeconds = Math.max(settledSeconds * kNewEventWindowSeconds / kNewEventViewSeconds,
+          kMinEventWindowSeconds);
+      } else {
+        const range = self.zoomedRange(kNewEventViewSeconds, center);
+        if (range) self.animateViewRange(range.start, range.end);
+      }
+      const dataStartMs = dataStartTime.toMillis();
+      const dataEndMs = dataEndTime.toMillis();
+      const halfMs = windowSeconds * 500;
+      let startMs = Math.max(center.toMillis() - halfMs, dataStartMs);
+      let endMs = Math.min(center.toMillis() + halfMs, dataEndMs);
+      // Cut short by an edge of the data, it grows on the other side to the minimum.
+      const minMs = kMinEventWindowSeconds * 1000;
+      if (endMs - startMs < minMs) {
+        if (startMs === dataStartMs) endMs = Math.min(startMs + minMs, dataEndMs);
+        else startMs = Math.max(endMs - minMs, dataStartMs);
+      }
+      self.pendingEvent = { startMs, endMs };
     },
     startCreatingEvent() {
       self.stopPlacingMarker();
