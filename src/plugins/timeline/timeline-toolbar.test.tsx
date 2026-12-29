@@ -286,6 +286,17 @@ describe("Timeline toolbar — Add Event button", () => {
     expect((startMs + endMs) / 2).toBe(content.viewPctToTime(50)!.toMillis());
   });
 
+  it("starts from the keyboard in the middle of where a moving view is going", () => {
+    const content = renderButton();
+    const to = { start: dataStart.plus({ hours: 2 }), end: dataStart.plus({ hours: 4 }) };
+    act(() => content.animateViewRange(to.start, to.end));
+
+    fireEvent.click(button(), { detail: 0 });
+
+    const { startMs, endMs } = content.pendingEvent!;
+    expect((startMs + endMs) / 2).toBe(dataStart.plus({ hours: 3 }).toMillis());
+  });
+
   it("turns marker placement off when armed", () => {
     const content = renderButton();
     content.startPlacingMarker();

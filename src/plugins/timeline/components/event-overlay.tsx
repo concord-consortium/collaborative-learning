@@ -12,20 +12,27 @@ import "./event-overlay.scss";
 
 // The least of a covered label that still shows, so a student can tell there is more than one.
 const kLabelFanStepPx = 5;
+// The furthest right a label is pushed. A long recording can put a hundred events on one spot, so a
+// crowd shows its first five labels and stacks the rest; centered, none moves more than half this.
+const kLabelFanMaxPushPx = 4 * kLabelFanStepPx;
 
 /**
  * Where to draw labels whose natural centers are `centers` (pixels), in the same order: each at least
- * `kLabelFanStepPx` right of the one before it on screen, each pushed run centered on the labels' own
- * spread, and none closer to the run before it than the step.
+ * `kLabelFanStepPx` right of the one before it on screen, up to `kLabelFanMaxPushPx`; each pushed
+ * run centered on the labels' own spread, no closer to the run before it than the step, and inside
+ * `[0, width]` unless its events are not.
  */
-export function fanLabelCenters(centers: number[]): number[] {
+export function fanLabelCenters(centers: number[], width: number): number[] {
   const order = centers.map((_, i) => i).sort((a, b) => centers[a] - centers[b]);
   const placed = order.map(i => centers[i]);
   let clusterStart = 0;
   let prevClusterEnd = -Infinity;
   const closeCluster = (end: number) => {
-    const room = placed[clusterStart] - (prevClusterEnd + kLabelFanStepPx);
-    const shift = Math.min((placed[end] - centers[order[end]]) / 2, room);
+    const first = centers[order[clusterStart]];
+    const last = centers[order[end]];
+    let shift = Math.min((placed[end] - last) / 2,
+      placed[clusterStart] - (prevClusterEnd + kLabelFanStepPx), placed[clusterStart] - Math.min(0, first));
+    shift = Math.max(shift, placed[end] - Math.max(width, last));
     for (let k = clusterStart; k <= end; k++) placed[k] -= shift;
     prevClusterEnd = placed[end];
   };
@@ -34,7 +41,7 @@ export function fanLabelCenters(centers: number[]): number[] {
       closeCluster(k - 1);
       clusterStart = k;
     } else {
-      placed[k] = placed[k - 1] + kLabelFanStepPx;
+      placed[k] = Math.min(placed[k - 1] + kLabelFanStepPx, centers[order[k]] + kLabelFanMaxPushPx);
     }
   }
   if (placed.length) closeCluster(placed.length - 1);
@@ -75,43 +82,48 @@ export const EventOverlay = observer(function EventOverlay() {
   });
   // Until the overlay has a width, labels stay at their events' centers.
   const naturalPx = placedEvents.map(p => p.centerPct * (width ?? 0) / 100);
-  const offsetsPx = width ? fanLabelCenters(naturalPx).map((px, i) => px - naturalPx[i]) : [];
+  const fannedPx = width ? fanLabelCenters(naturalPx, width) : naturalPx;
+  // The label further right is on top, so each covered one keeps the sliver on its left. Equal
+  // positions keep event order.
+  const stackOrder: number[] = [];
+  naturalPx.map((_, i) => i).sort((a, b) => fannedPx[a] - fannedPx[b] || a - b)
+    .forEach((i, rank) => { stackOrder[i] = rank + 1; });
 
   return (
     <>
-      <div ref={measureRef} className="event-overlay-measure" />
-      {placedEvents.map(({ event, pos, centerPct }, i) => {
-        const colorWord = colorWords.get(event.eventType);
-        const colorClass = getEventColorClass(colorWord ?? "");
-        const overlayStyle = {
-          left: `${pos.leftPct}%`,
-          width: `${pos.widthPct}%`,
-        };
-        const labelStyle = { left: labelLeft(centerPct, offsetsPx[i] ?? 0) };
-        const onLabelClick = () => content.selectEvent(event.index);
-
-        return (
-          <React.Fragment key={event.index}>
-            <div className={classNames("event-overlay", colorClass)} style={overlayStyle} />
-            {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
-                Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
-            <button
-              className={classNames("event-label-button", colorClass)}
-              style={labelStyle}
-              onClick={onLabelClick}
-              // Off while an event is being created, as Prev and Next are: selecting an event moves the
-              // view away from the one being made.
-              disabled={content.isCreatingEvent}
-              tabIndex={readOnly ? undefined : -1}
-            >
-              {event.index + 1}
-            </button>
-            <div className="event-label-shape" style={labelStyle}>
-              <EventShape colorWord={colorWord} />
-            </div>
-          </React.Fragment>
-        );
-      })}
+      {placedEvents.map(({ event, pos }) => (
+        <div key={event.caseId}
+          className={classNames("event-overlay", getEventColorClass(colorWords.get(event.eventType) ?? ""))}
+          style={{ left: `${pos.leftPct}%`, width: `${pos.widthPct}%` }} />
+      ))}
+      {/* Its own stacking context, so the labels' order among themselves can't lift them over the
+          marker or the event being created. */}
+      <div ref={measureRef} className="event-labels">
+        {placedEvents.map(({ event, centerPct }, i) => {
+          const colorWord = colorWords.get(event.eventType);
+          const labelStyle = { left: labelLeft(centerPct, fannedPx[i] - naturalPx[i]), zIndex: stackOrder[i] };
+          return (
+            <React.Fragment key={event.caseId}>
+              {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
+                  Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
+              <button
+                className={classNames("event-label-button", getEventColorClass(colorWord ?? ""))}
+                style={labelStyle}
+                onClick={() => content.selectEvent(event.index)}
+                // Off while an event is being created, as Prev and Next are: selecting an event moves the
+                // view away from the one being made.
+                disabled={content.isCreatingEvent}
+                tabIndex={readOnly ? undefined : -1}
+              >
+                {event.index + 1}
+              </button>
+              <div className="event-label-shape" style={labelStyle}>
+                <EventShape colorWord={colorWord} />
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
     </>
   );
 });

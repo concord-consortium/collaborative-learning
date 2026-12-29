@@ -535,9 +535,15 @@ export const TimelineContentModel = TileContentModel
         ? DateTime.fromISO(settled.endISO).diff(DateTime.fromISO(settled.startISO), "seconds").seconds
         : undefined;
       let windowSeconds = kNewEventWindowSeconds;
+      let centerMs = center.toMillis();
       if (settledSeconds !== undefined && settledSeconds <= kNewEventViewSeconds) {
         windowSeconds = Math.max(settledSeconds * kNewEventWindowSeconds / kNewEventViewSeconds,
           kMinEventWindowSeconds);
+        // The view stays put, so a click near its side moves the window in until it is all on screen.
+        const halfWindowMs = windowSeconds * 500;
+        const viewStartMs = DateTime.fromISO(settled.startISO!).toMillis();
+        const viewEndMs = DateTime.fromISO(settled.endISO!).toMillis();
+        centerMs = Math.min(Math.max(centerMs, viewStartMs + halfWindowMs), viewEndMs - halfWindowMs);
       } else {
         const range = self.zoomedRange(kNewEventViewSeconds, center);
         if (range) self.animateViewRange(range.start, range.end);
@@ -545,8 +551,8 @@ export const TimelineContentModel = TileContentModel
       const dataStartMs = dataStartTime.toMillis();
       const dataEndMs = dataEndTime.toMillis();
       const halfMs = windowSeconds * 500;
-      let startMs = Math.max(center.toMillis() - halfMs, dataStartMs);
-      let endMs = Math.min(center.toMillis() + halfMs, dataEndMs);
+      let startMs = Math.max(centerMs - halfMs, dataStartMs);
+      let endMs = Math.min(centerMs + halfMs, dataEndMs);
       // Cut short by an edge of the data, it grows on the other side to the minimum.
       const minMs = kMinEventWindowSeconds * 1000;
       if (endMs - startMs < minMs) {

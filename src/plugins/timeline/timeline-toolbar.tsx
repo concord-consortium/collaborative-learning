@@ -160,6 +160,8 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
   // Starting an event is a pointer gesture, so from the keyboard open one at the middle of the view
   // and hand focus to its type picker, as Add Time Marker does with its stem.
   const startFromKeyboard = () => {
+    // From where a running animation is going, not the frame it is on.
+    content?.settleViewAnimation();
     const time = content?.viewPctToTime(50);
     if (!time) return;
     content.startCreatingEvent();

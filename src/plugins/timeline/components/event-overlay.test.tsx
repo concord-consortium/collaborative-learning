@@ -109,6 +109,10 @@ describe("EventOverlay", () => {
     expect(lefts(".event-label-button").sort())
       .toEqual(["62.5%", "calc(31.25% + 2.5px)", "calc(31.25% - 2.5px)"].sort());
     expect(lefts(".event-label-shape")).toEqual(lefts(".event-label-button"));
+    // The right one of the pair is on top, so the left one keeps its sliver.
+    const zOf = (left: string) => Number(Array.from(container.querySelectorAll<HTMLElement>(".event-label-button"))
+      .find(el => el.style.left === left)!.style.zIndex);
+    expect(zOf("calc(31.25% + 2.5px)")).toBeGreaterThan(zOf("calc(31.25% - 2.5px)"));
   });
 
   it("labels each event with its number and its type's shape, centered on the event", () => {
@@ -145,23 +149,38 @@ describe("EventOverlay", () => {
 });
 
 describe("fanLabelCenters", () => {
+  const fan = (centers: number[]) => fanLabelCenters(centers, 1000);
+
   it("leaves labels 5px or more apart where they are", () => {
-    expect(fanLabelCenters([10, 50, 100])).toEqual([10, 50, 100]);
+    expect(fan([10, 50, 100])).toEqual([10, 50, 100]);
   });
 
   it("spreads labels on one spot 5px apart, centered on it", () => {
-    expect(fanLabelCenters([100, 100, 100])).toEqual([95, 100, 105]);
+    expect(fan([100, 100, 100])).toEqual([95, 100, 105]);
   });
 
   it("spreads by position, returning centers in the order given", () => {
-    expect(fanLabelCenters([102, 100])).toEqual([103.5, 98.5]);
+    expect(fan([102, 100])).toEqual([103.5, 98.5]);
   });
 
   it("centers each cluster on its own", () => {
-    expect(fanLabelCenters([0, 0, 20, 20])).toEqual([-2.5, 2.5, 17.5, 22.5]);
+    expect(fan([50, 50, 70, 70])).toEqual([47.5, 52.5, 67.5, 72.5]);
   });
 
   it("doesn't slide a cluster closer than 5px to the one before", () => {
-    expect(fanLabelCenters([0, 5, 5])).toEqual([0, 5, 10]);
+    expect(fan([50, 55, 55])).toEqual([50, 55, 60]);
+  });
+
+  // However many events share a spot, as they can across a long recording.
+  it("shows five labels of a crowd and stacks the rest, none more than 10px from its spot", () => {
+    const placed = fan(Array(100).fill(500));
+    expect(new Set(placed).size).toBe(5);
+    expect(Math.min(...placed)).toBe(490);
+    expect(Math.max(...placed)).toBe(510);
+  });
+
+  it("keeps a cluster at either side of the plot inside it", () => {
+    expect(fan([0, 0, 0])).toEqual([0, 5, 10]);
+    expect(fan([1000, 1000, 1000])).toEqual([990, 995, 1000]);
   });
 });

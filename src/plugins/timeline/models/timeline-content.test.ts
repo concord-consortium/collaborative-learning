@@ -1099,6 +1099,15 @@ describe("creating an event", () => {
     expect(content.pendingEvent).toEqual({ startMs: click.toMillis() - 15_000, endMs: click.toMillis() + 15_000 });
   });
 
+  it("moves the window in from the side of a view it keeps, so all of it is on screen", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.zoomToSeconds(120, click);
+    const { viewStartMs } = content;
+    content.startCreatingEvent();
+    content.beginPendingEvent(DateTime.fromMillis(viewStartMs! + 1000));
+    expect(content.pendingEvent).toEqual({ startMs: viewStartMs, endMs: viewStartMs! + 30_000 });
+  });
+
   it("never opens a window shorter than half a second, even at the edge of the data", () => {
     content.zoomToSeconds(2, dataStart);
     content.startCreatingEvent();
