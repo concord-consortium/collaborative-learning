@@ -226,8 +226,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       ariaLabel: !readOnly && !wireTool
         ? wireAriaLabel(shapeName(wire.fromNode), shapeName(wire.toNode), wire.text)
         : undefined,
-      hovered: isHovered(wire.id),
-      onLabelHover: (hovering: boolean) => setHoveredId(hovering ? wire.id : undefined)
+      hovered: isHovered(wire.id)
     },
     selected: !readOnly && content.isSelected(wire.id),
     // Only a selected wire's ends can be dragged.
@@ -487,7 +486,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
             onNodesChange={readOnly ? undefined : handleNodesChange}
             onEdgesChange={readOnly ? undefined : applySelectChanges}
             onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
-            onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => startLabelEdit(node.id)}
+            // A double-click on a point is the end of placing a loop, which puts the wire tool away.
+            onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => {
+              if (!pointEnd(e.target as Element)) startLabelEdit(node.id);
+            }}
             onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
             onNodeMouseEnter={(e, node) => setHoveredId(node.id)}
             onNodeMouseLeave={() => setHoveredId(undefined)}

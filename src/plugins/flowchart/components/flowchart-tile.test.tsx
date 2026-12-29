@@ -259,6 +259,25 @@ describe("FlowchartToolComponent", () => {
       expect(hoverBands(container)).toHaveLength(0);
     });
 
+    it("keeps a wire's band when the pointer moves from its label onto the wire", () => {
+      mockLayout();
+      const wireId = addLabeledWire();
+      const { container } = renderTile();
+      const label = container.querySelector(".flowchart-wire-label")!;
+      enter(label);
+      const path = wireElt(container, wireId).querySelector(".react-flow__edge-path")!;
+      act(() => { fireEvent.mouseOut(label, { relatedTarget: path }); });
+      expect(hoverBands(container)).toHaveLength(1);
+    });
+
+    it("doesn't ring a shape while a label is being edited", () => {
+      const { container, shape } = renderTile();
+      act(() => { fireEvent.doubleClick(shape(rectId)); });
+      expect(container.querySelector(".flowchart-label-editor")).toBeInTheDocument();
+      enter(shape(diamondId));
+      expect(hoverBoxes(container)).toHaveLength(0);
+    });
+
     it("doesn't band a selected wire", () => {
       mockLayout();
       const wireId = addLabeledWire();
@@ -1102,6 +1121,16 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.click(point(container, rectId, "top")); });
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
         .toEqual([[rectId, "top", rectId, "top"]]);
+    });
+
+    it("selects a loop placed by double-clicking a point, without editing the shape's label", () => {
+      const { container } = renderTile();
+      useTool("none");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.doubleClick(point(container, rectId, "top")); });
+      expect(container.querySelector(".flowchart-label-editor")).not.toBeInTheDocument();
+      expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
     });
 
     it("cancels a half-placed wire on a click anywhere else on the canvas, or on picking another tool", () => {

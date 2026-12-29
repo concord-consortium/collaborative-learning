@@ -12,8 +12,6 @@ export interface IFlowchartWireData {
   editor?: IFlowchartLabelEditor;
   ariaLabel?: string;
   hovered?: boolean;
-  // The label sits in a portal outside the wire's SVG, so it reports the pointer itself.
-  onLabelHover?: (hovering: boolean) => void;
 }
 
 /** What a screen reader calls a wire: the shapes it connects, named as they are, and its label. */
@@ -90,7 +88,7 @@ function FlowchartWire({
   const [path, labelX, labelY] = isLoop
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const { text = "", editor, ariaLabel, hovered, onLabelHover } = data ?? {};
+  const { text = "", editor, ariaLabel, hovered } = data ?? {};
   // A wire Tab reaches is a toggle button to a screen reader, pressed while it's selected, as a shape is.
   const a11yProps = ariaLabel
     ? { tabIndex: 0, role: "button", "aria-label": ariaLabel, "aria-pressed": !!selected }
@@ -119,10 +117,9 @@ function FlowchartWire({
           style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
       </g>
       {(text || editor) &&
-        // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
+        // Clicks and hovers on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
           <div className={kWireLabelClass} data-wireid={id}
-              onMouseEnter={() => onLabelHover?.(true)} onMouseLeave={() => onLabelHover?.(false)}
               style={{
                 transform: `translate(${labelAlign}) translate(${labelX}px, ${labelY}px)`,
                 fontFamily: defaultFontStack,
