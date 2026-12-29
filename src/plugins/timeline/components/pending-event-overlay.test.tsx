@@ -222,7 +222,7 @@ describe("PendingEventOverlay", () => {
       const { content } = renderOverlay();
       pressOnHandle("Event end", "Home");
       const { startMs, endMs } = content.pendingEvent!;
-      expect(endMs - startMs).toBe(1000);
+      expect(endMs - startMs).toBe(500);
     });
 
     // The tile treats ArrowUp from inside it as a way out, so the handle has to keep its keys.
@@ -362,7 +362,7 @@ describe("PendingEventOverlay", () => {
     stubOverlayRect(container);
     dragTo("Event start", 375, 950);
     const { startMs, endMs } = content.pendingEvent!;
-    expect(endMs - startMs).toBe(1000);
+    expect(endMs - startMs).toBe(500);
   });
 
   it("leaves no drag behind when the event goes away mid-drag", () => {

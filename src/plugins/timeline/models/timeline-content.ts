@@ -17,7 +17,7 @@ export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 360;
 export const kViewAnimationMs = 600;
 export const kNewEventWindowSeconds = 90;
-export const kMinEventWindowSeconds = 1;
+export const kMinEventWindowSeconds = 0.5;
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();

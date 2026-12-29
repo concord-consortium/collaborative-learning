@@ -1099,11 +1099,11 @@ describe("creating an event", () => {
     expect(content.pendingEvent).toEqual({ startMs: click.toMillis() - 15_000, endMs: click.toMillis() + 15_000 });
   });
 
-  it("never opens a window shorter than a second, even at the edge of the data", () => {
+  it("never opens a window shorter than half a second, even at the edge of the data", () => {
     content.zoomToSeconds(2, dataStart);
     content.startCreatingEvent();
     content.beginPendingEvent(dataStart);
-    expect(content.pendingEvent).toEqual({ startMs: dataStart.toMillis(), endMs: dataStart.toMillis() + 1000 });
+    expect(content.pendingEvent).toEqual({ startMs: dataStart.toMillis(), endMs: dataStart.toMillis() + 500 });
   });
 
   it("cancel after a start that kept the view leaves the view where it was", () => {
@@ -1124,12 +1124,12 @@ describe("creating an event", () => {
     expect(content.pendingEvent!.startMs).toBe(dataStart.toMillis());
   });
 
-  it("refuses a window shorter than a second or out of order", () => {
+  it("refuses a window shorter than half a second or out of order", () => {
     content.startCreatingEvent();
     content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z"));
     const before = { ...content.pendingEvent };
     const s = content.pendingEvent!.startMs;
-    content.setPendingEventWindow(s, s + 500);
+    content.setPendingEventWindow(s, s + 400);
     content.setPendingEventWindow(s + 10_000, s);
     expect(content.pendingEvent).toEqual(before);
   });
