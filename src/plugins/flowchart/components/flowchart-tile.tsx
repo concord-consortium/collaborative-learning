@@ -62,7 +62,7 @@ function pointEnd(elt: Element): IWireEnd | undefined {
   return node && isFlowchartPoint(point) ? { node, point } : undefined;
 }
 
-/** Hands the tile React Flow's cancelConnection, which only a child of <ReactFlow> can reach. */
+/** Hands the tile React Flow's cancelConnection, which only a component inside the provider can reach. */
 const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(() => void) | undefined> }) => {
   const store = useStoreApi();
   useEffect(() => { cancelRef.current = () => store.getState().cancelConnection(); }, [cancelRef, store]);
