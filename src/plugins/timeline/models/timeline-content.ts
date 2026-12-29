@@ -94,9 +94,10 @@ export const TimelineContentModel = TileContentModel
       startISO?: string, endISO?: string, savedStartISO?: string, savedEndISO?: string
     } | undefined,
     viewPreviewDepth: 0,
-    // The number a deleted event had, for Prev and Next to go on from until the view moves. The view
-    // left around it overlaps its neighbors, so starting from the view could step backward.
-    stepFromIndex: undefined as number | undefined,
+    // A deleted event, for Prev and Next to go on from until the view moves. The view left around it
+    // overlaps its neighbors, so starting from the view could step backward. Not its number, which
+    // a row removed in a linked Table would shift: its row stays, flagged, so its place can be found.
+    stepFrom: undefined as { caseId: string, startMs: number } | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -197,6 +198,15 @@ export const TimelineContentModel = TileContentModel
     get pickedEvent(): TimelineEvent | undefined {
       const caseId = self.selectedCaseId;
       return caseId ? self.events.find(e => e.caseId === caseId) : undefined;
+    },
+    /** Whether `event` comes after `stepFrom` in event order: by start, then by row, as `events` sorts. */
+    isAfterStepFrom(event: TimelineEvent) {
+      const from = self.stepFrom;
+      if (!from) return false;
+      const startMs = event.windowStart.toMillis();
+      if (startMs !== from.startMs) return startMs > from.startMs;
+      const rows = self.sharedDataSet?.dataSet.caseIDMap ?? {};
+      return (rows[event.caseId] ?? 0) > (rows[from.caseId] ?? -1);
     }
   }))
   .views(self => ({
@@ -243,8 +253,7 @@ export const TimelineContentModel = TileContentModel
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.find(e => e.index > picked.index);
-      const from = self.stepFromIndex;
-      if (from !== undefined) return shown.find(e => e.index >= from);
+      if (self.stepFrom) return shown.find(e => self.isAfterStepFrom(e));
       const { viewStartTime: start, viewEndTime: end } = self;
       if (!start || !end) return shown[0];
       return shown.find(e => e.windowStart < end && e.windowEnd > start) ?? shown.find(e => e.windowStart >= end);
@@ -253,8 +262,7 @@ export const TimelineContentModel = TileContentModel
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.filter(e => e.index < picked.index).pop();
-      const from = self.stepFromIndex;
-      if (from !== undefined) return shown.filter(e => e.index < from).pop();
+      if (self.stepFrom) return shown.filter(e => !self.isAfterStepFrom(e)).pop();
       const { viewStartTime: start, viewEndTime: end } = self;
       if (!start || !end) return shown[shown.length - 1];
       return shown.filter(e => e.windowStart < end && e.windowEnd > start).pop() ??
@@ -375,7 +383,7 @@ export const TimelineContentModel = TileContentModel
     },
     setViewRange(start: DateTime, end: DateTime) {
       if (!isValidDateTime(start) || !isValidDateTime(end) || start >= end) return;
-      self.stepFromIndex = undefined;
+      self.stepFrom = undefined;
       const startISO = start.toISO() ?? undefined;
       const endISO = end.toISO() ?? undefined;
       if (self.viewPreview) {
@@ -696,7 +704,7 @@ export const TimelineContentModel = TileContentModel
       // A formula a student gave the deletedAt column recomputes the flag away.
       if (!isEventDeleted(dataSet, event.caseId)) return undefined;
       self.selectedCaseId = undefined;
-      self.stepFromIndex = event.index;
+      self.stepFrom = { caseId: event.caseId, startMs: event.windowStart.toMillis() };
       return event;
     }
   }));

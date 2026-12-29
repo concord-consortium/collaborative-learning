@@ -529,6 +529,14 @@ describe("event views", () => {
       expect(content.pickedEvent?.eventType).toBe("Traffic");
     });
 
+    it("goes on from a deleted event's place even when a linked table then removes an earlier row", () => {
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      mockSharedDataSet!.dataSet.removeCases([content.events[0].caseId]);
+      expect(content.nextEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+      expect(content.prevEventToSelect([])).toBeUndefined();
+    });
+
     it("starts Prev and Next from the view once it moves after a delete", () => {
       content.selectEvent(0);
       content.deleteSelectedEvent([]);
