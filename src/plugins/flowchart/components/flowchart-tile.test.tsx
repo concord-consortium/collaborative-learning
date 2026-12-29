@@ -436,7 +436,23 @@ describe("FlowchartToolComponent", () => {
       expect(keyDown(point(diamondId, "left"), " ").defaultPrevented).toBe(true);
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
         .toEqual([[rectId, "right", diamondId, "left", "end"]]);
-      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "false");
+      expect(content.wireTool).toBeUndefined();
+    });
+
+    it("gives focus to a wire placed from the keyboard, so Enter edits its label", () => {
+      mockLayout();
+      content.setWireTool("end");
+      const { container, node } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      act(() => point(rectId, "right").focus());
+      keyDown(point(rectId, "right"), "Enter");
+      act(() => point(diamondId, "left").focus());
+      keyDown(point(diamondId, "left"), "Enter");
+      const wireId = content.wireList[0].id;
+      expect(container.querySelector(`.flowchart-wire[data-wireid="${wireId}"]`)).toHaveFocus();
+      keyDown(document.activeElement!, "Enter");
+      expect(container.querySelector("[aria-label='Wire label']")).toBeInTheDocument();
     });
 
     it("Escape on a point cancels a started wire, then puts the tool away and gives focus to the point's shape", () => {
@@ -462,6 +478,7 @@ describe("FlowchartToolComponent", () => {
       keyDown(point(rectId, "right"), "Enter");
       keyDown(point(diamondId, "left"), "Enter");
       await waitFor(() => expect(liveRegion).toHaveTextContent("Connected Rectangle (empty) to Diamond (empty)"));
+      act(() => content.setWireTool("end"));
       keyDown(point(rectId, "top"), "Enter");
       keyDown(point(rectId, "top"), "Escape");
       await waitFor(() => expect(liveRegion).toHaveTextContent("Cancelled wire"));

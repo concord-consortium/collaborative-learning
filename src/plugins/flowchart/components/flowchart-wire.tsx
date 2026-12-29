@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef } from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
-import { kWireClass, kWireLabelClass } from "./flowchart-dom";
+import { getCanvas, kPointClass, kWireClass, kWireLabelClass } from "./flowchart-dom";
 import {
   focusNeighbor, IFlowchartLabelEditor, kFlowchartShapeStyle, kHoverColor, kSelectionColor, LabelEditor
 } from "./flowchart-nodes";
@@ -75,6 +75,16 @@ function FlowchartWire({
     return () => {
       if (wire?.contains(document.activeElement)) focusNeighbor(wire);
     };
+  }, []);
+  // A new wire is selected, so it takes focus from the point that finished it. That way Enter edits its
+  // label. This runs before the point's shape would take focus (see ShapeNode), as wires render first.
+  const selectedOnMount = useRef(selected);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (selectedOnMount.current && focused?.classList.contains(kPointClass)
+        && getCanvas(focused) === getCanvas(wireRef.current)) {
+      wireRef.current?.focus();
+    }
   }, []);
   const isLoop = source === target && sourceHandleId === targetHandleId;
   const [path, labelX, labelY] = isLoop
