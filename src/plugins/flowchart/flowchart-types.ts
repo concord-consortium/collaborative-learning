@@ -37,6 +37,13 @@ export const kFlowchartShapeInfo: Record<FlowchartShape, IFlowchartShapeInfo> = 
   diamond: { name: "Diamond", minSize: { width: 120, height: 80 } }
 };
 
+// The view's zoom limits and the toolbar's zoom step, as Sketch's and Dataflow's. The minimum is
+// well below React Flow's default of 0.5, which leaves out shapes spread more than twice the
+// canvas's width apart when fitting the view.
+export const kFlowchartMinZoom = 0.1;
+export const kFlowchartMaxZoom = 2;
+export const kFlowchartZoomStep = 0.1;
+
 // Where new shapes go (see nextNodePosition in flowchart-content.ts).
 export const kFlowchartNewNodeOrigin = { x: 40, y: 40 };
 export const kFlowchartNewNodeOffset = 20;

@@ -317,7 +317,10 @@
         ]
       },
       "flowchart": {
-        "tools": ["select", "rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "delete"]
+        "tools": [
+          "select", "rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "|",
+          "zoom-in", "zoom-out", "fit-all", "|", "delete"
+        ]
       },
       "timeline": {
         "tools": [

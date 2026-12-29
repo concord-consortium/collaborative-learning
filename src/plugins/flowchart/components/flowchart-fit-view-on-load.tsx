@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { FitViewOptions, getRectOfNodes, useNodesInitialized, useReactFlow, useStore } from "reactflow";
 
 // Fitting the view never zooms in past full size, so a small flowchart isn't blown up. Used here
-// and by the tile's fit-view button.
+// and by the toolbar's Fit all button.
 export const kFlowchartFitViewOptions: FitViewOptions = { maxZoom: 1 };
 
 /**

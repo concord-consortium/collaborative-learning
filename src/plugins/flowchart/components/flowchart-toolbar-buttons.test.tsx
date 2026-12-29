@@ -1,13 +1,18 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import React from "react";
+import { ReactFlow, ReactFlowProvider } from "reactflow";
 import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button-manager";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
+import { kFlowchartMaxZoom, kFlowchartMinZoom, kFlowchartNewNodeOrigin } from "../flowchart-types";
 import {
-  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, PlainWireButton, RectangleButton,
-  SelectButton
+  BothArrowsWireButton, DeleteButton, DiamondButton, EndArrowWireButton, FitAllButton, PlainWireButton,
+  RectangleButton, SelectButton, ZoomInButton, ZoomOutButton
 } from "./flowchart-toolbar-buttons";
+import { mockReactFlowLayout, stubReactFlowMeasuring } from "../../../test/react-flow-layout";
 import "../flowchart-registration";
+
+stubReactFlowMeasuring();
 
 // These tiles aren't in a document, so the real logger would warn about each one.
 jest.mock("../flowchart-logging", () => ({ logFlowchartEvent: jest.fn() }));
@@ -21,13 +26,15 @@ describe("Flowchart toolbar buttons", () => {
 
   const renderButtons = () => render(
     <FlowchartContentModelContext.Provider value={content}>
-      <SelectButton name="select" />
-      <RectangleButton name="rectangle" />
-      <DiamondButton name="diamond" />
-      <PlainWireButton name="wire" />
-      <EndArrowWireButton name="wire-end-arrow" />
-      <BothArrowsWireButton name="wire-both-arrows" />
-      <DeleteButton name="delete" />
+      <ReactFlowProvider>
+        <SelectButton name="select" />
+        <RectangleButton name="rectangle" />
+        <DiamondButton name="diamond" />
+        <PlainWireButton name="wire" />
+        <EndArrowWireButton name="wire-end-arrow" />
+        <BothArrowsWireButton name="wire-both-arrows" />
+        <DeleteButton name="delete" />
+      </ReactFlowProvider>
     </FlowchartContentModelContext.Provider>
   );
 
@@ -35,7 +42,8 @@ describe("Flowchart toolbar buttons", () => {
     container.querySelector(`button.${name}`) as HTMLButtonElement;
 
   it("are registered for the flowchart toolbar", () => {
-    const names = ["select", "rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows", "delete"];
+    const names = ["select", "rectangle", "diamond", "wire", "wire-end-arrow", "wire-both-arrows",
+      "zoom-in", "zoom-out", "fit-all", "delete"];
     names.forEach(name => {
       expect(getToolbarButtonInfo("flowchart", name)).toBeDefined();
     });
@@ -120,5 +128,81 @@ describe("Flowchart toolbar buttons", () => {
     const { container } = renderButtons();
     act(() => { fireEvent.click(button(container, "rectangle")); });
     expect(content.wireTool).toBeUndefined();
+  });
+
+  describe("zoom", () => {
+    beforeEach(() => mockReactFlowLayout());
+    afterEach(() => jest.restoreAllMocks());
+
+    // The buttons share React Flow's store with a flowchart of the content's shapes, as in the tile.
+    const renderZoom = () => render(
+      <FlowchartContentModelContext.Provider value={content}>
+        <ReactFlowProvider>
+          <ReactFlow minZoom={kFlowchartMinZoom} maxZoom={kFlowchartMaxZoom} edges={[]}
+            nodes={content.nodeList.map(n => ({ id: n.id, position: { x: n.x, y: n.y }, data: {} }))} />
+          <ZoomInButton name="zoom-in" />
+          <ZoomOutButton name="zoom-out" />
+          <FitAllButton name="fit-all" />
+          <RectangleButton name="rectangle" />
+        </ReactFlowProvider>
+      </FlowchartContentModelContext.Provider>
+    );
+    const zoomOf = (container: HTMLElement) => Number(
+      (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform.match(/scale\(([\d.]+)\)/)![1]);
+    // React Flow zooms through a d3 transition, which lands a frame later even with no duration.
+    const clickTimes = async (el: HTMLElement, times: number) => {
+      for (let i = 0; i < times; i++) {
+        act(() => { fireEvent.click(el); });
+        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+      }
+    };
+
+    it("zooms in and out by a tenth, stopping at the limits", async () => {
+      const { container } = renderZoom();
+      await clickTimes(button(container, "zoom-in"), 1);
+      expect(zoomOf(container)).toBe(1.1);
+      await clickTimes(button(container, "zoom-in"), 12);
+      expect(zoomOf(container)).toBe(2);
+      expect(button(container, "zoom-in")).toHaveAttribute("aria-disabled", "true");
+      await clickTimes(button(container, "zoom-out"), 25);
+      expect(zoomOf(container)).toBe(0.1);
+      expect(button(container, "zoom-out")).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("disables Fit all until there is a shape", () => {
+      const { container } = renderZoom();
+      expect(button(container, "fit-all")).toHaveAttribute("aria-disabled", "true");
+      act(() => { content.addNode("rectangle"); });
+      expect(button(container, "fit-all")).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("fits the shapes without zooming in past full size", () => {
+      content.addNode("rectangle", { x: 10, y: 20 });
+      const { container } = renderZoom();
+      act(() => { fireEvent.click(button(container, "fit-all")); });
+      expect(zoomOf(container)).toBe(1);
+    });
+
+    it("fits shapes spread far apart, zooming out past React Flow's default limit", () => {
+      content.addNode("rectangle", { x: 10, y: 20 });
+      content.addNode("rectangle", { x: 1500, y: 20 });
+      const { container } = renderZoom();
+      act(() => { fireEvent.click(button(container, "fit-all")); });
+      expect(zoomOf(container)).toBeLessThan(0.5);
+    });
+
+    it("adds a shape down from the top left of the view, after the view has moved", () => {
+      content.addNode("rectangle", { x: 1000, y: 800 });
+      const { container } = renderZoom();
+      act(() => { fireEvent.click(button(container, "fit-all")); });
+      const [tx, ty, zoom] = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform
+        .match(/-?[\d.]+/g)!.map(Number);
+      act(() => { fireEvent.click(button(container, "rectangle")); });
+      const added = content.nodeList[1];
+      expect({ x: added.x, y: added.y }).toEqual({
+        x: Math.round(-tx / zoom) + kFlowchartNewNodeOrigin.x, y: Math.round(-ty / zoom) + kFlowchartNewNodeOrigin.y
+      });
+      expect(added.x).toBeGreaterThan(500);
+    });
   });
 });
