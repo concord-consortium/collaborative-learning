@@ -15,7 +15,7 @@ import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { layoutLabel, normalizeLabel } from "../flowchart-label";
-import { isFlowchartPoint, IWireEnd } from "../flowchart-types";
+import { FlowchartArrows, isFlowchartPoint, IWireEnd } from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import {
@@ -122,6 +122,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     setLabelEdit(next);
   }, []);
 
+  // The shape or wire under the pointer. Only shown in Select mode, on something not selected, and
+  // never while a label is edited.
+  const [hoveredId, setHoveredId] = useState<string>();
+
   const getLabeled = useCallback((id: string) => content.getNode(id) ?? content.getWire(id), [content]);
 
   const startLabelEdit = useCallback((id: string) => {
@@ -174,6 +178,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
 
   const editor = { onChange: changeLabelEdit, onSave: saveLabelEdit, onCancel: cancelLabelEdit };
 
+  const canHover = !readOnly && !wireTool && !labelEdit;
+  const isHovered = (id: string) => canHover && hoveredId === id && !content.isSelected(id);
+
   const shownWireStart = wireDragStart ?? wireStart;
   const nodes: Node<IFlowchartNodeData>[] = content.nodeList.map(node => {
     const editing = labelEdit && node === edited;
@@ -189,7 +196,8 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
         editor: editing ? editor : undefined,
         wireStart: shownWireStart?.node === node.id ? shownWireStart.point : undefined,
         wiring: !!wireTool,
-        focusable: !readOnly && !wireTool
+        focusable: !readOnly && !wireTool,
+        hovered: isHovered(node.id)
       },
       // Selection lives on the shared content, so a read-only copy of the same document would
       // otherwise show it too.
@@ -217,12 +225,22 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
       // Tab reaches wires where it reaches shapes.
       ariaLabel: !readOnly && !wireTool
         ? wireAriaLabel(shapeName(wire.fromNode), shapeName(wire.toNode), wire.text)
-        : undefined
+        : undefined,
+      hovered: isHovered(wire.id)
     },
     selected: !readOnly && content.isSelected(wire.id),
     // Only a selected wire's ends can be dragged.
     updatable: !wireTool && content.isSelected(wire.id)
   }));
+
+  // As in Sketch, adding something selects it and goes back to Select. A wire whose shape has been
+  // removed meanwhile is hidden (see getWire), so it isn't selected.
+  const finishWire = useCallback((from: IWireEnd, to: IWireEnd, arrows: FlowchartArrows) => {
+    const wire = content.addWire(from, to, arrows);
+    if (content.getWire(wire.id)) content.setSelectedIds([wire.id]);
+    content.setWireTool(undefined);
+    announce(`Connected ${shapeName(from.node)} to ${shapeName(to.node)}`);
+  }, [announce, content, shapeName]);
 
   // While a wire tool is in use, clicking a point starts a wire and clicking a second point, or the
   // same one for a loop, finishes it.
@@ -232,11 +250,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (!wireStart) {
       setWireStart(end);
     } else {
-      content.addWire(wireStart, end, wireTool);
+      finishWire(wireStart, end, wireTool);
       setWireStart(null);
-      announce(`Connected ${shapeName(wireStart.node)} to ${shapeName(end.node)}`);
     }
-  }, [announce, content, shapeName, wireStart, wireTool]);
+  }, [content, finishWire, wireStart, wireTool]);
 
   // Clicking anywhere but a point cancels a started wire. Clicks rather than presses, since a tap on
   // a touch screen sends both a touch and a mouse press.
@@ -270,10 +287,9 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
     if (!wireTool || !drag || drag.cancelled || !target || !isFlowchartPoint(targetHandle)) return;
     // Undo or another user may have removed the shape during the drag.
     if (!content.getNode(drag.from.node)) return;
-    content.addWire(drag.from, { node: target, point: targetHandle }, wireTool);
+    finishWire(drag.from, { node: target, point: targetHandle }, wireTool);
     drag.connected = true;
-    announce(`Connected ${shapeName(drag.from.node)} to ${shapeName(target)}`);
-  }, [announce, content, shapeName, wireTool]);
+  }, [content, finishWire, wireTool]);
 
   const handleConnectEnd = useCallback((e: MouseEvent | TouchEvent) => {
     const drag = wireDragRef.current;
@@ -470,8 +486,15 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
             onNodesChange={readOnly ? undefined : handleNodesChange}
             onEdgesChange={readOnly ? undefined : applySelectChanges}
             onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
-            onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => startLabelEdit(node.id)}
+            // A double-click on a point is the end of placing a loop, which puts the wire tool away.
+            onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => {
+              if (!pointEnd(e.target as Element)) startLabelEdit(node.id);
+            }}
             onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
+            onNodeMouseEnter={(e, node) => setHoveredId(node.id)}
+            onNodeMouseLeave={() => setHoveredId(undefined)}
+            onEdgeMouseEnter={(e, wire) => setHoveredId(wire.id)}
+            onEdgeMouseLeave={() => setHoveredId(undefined)}
             onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
             onEdgeUpdateStart={() => setMovingWireEnd(true)}
             onEdgeUpdateEnd={() => setMovingWireEnd(false)}
