@@ -5,8 +5,9 @@
  * tell a rectangle colored from its icon from one colored from the pale button color, nor a
  * narrow event that degenerates to a line from one that renders as a bordered blob.
  *
- * The fixture holds ten events over one day across seven types. Events 2 and 5 are minutes long,
- * narrower than the rectangle's 2px of border, which is what makes them the degenerate case.
+ * The fixture holds ten events over one day across seven types: the five labels that have colors,
+ * Unknown, and Landslide, which is not a label. Events 2 and 5 are minutes long, narrower than the
+ * rectangle's 2px of border, which is what makes them the degenerate case.
  *
  * The tile sits in the curriculum Problem panel, which is read-only, so these exercise a reader's
  * filtering. That a reader's choices stay in their own pane is checked in Jest, where one model
@@ -26,7 +27,7 @@ function beforeTest() {
   cy.get(".timeline-tile", { timeout: 30000 }).should("exist");
   // The Key renders once the shared models resolve. Waiting for it here keeps the no-scrolling
   // check below from measuring a tile that has not finished growing.
-  cy.get(".timeline-key .event-type-entry", { timeout: 30000 }).should("have.length", 6);
+  cy.get(".timeline-key .event-type-entry", { timeout: 30000 }).should("have.length", 7);
 }
 
 context("Timeline event marks and Event Key", () => {
@@ -38,16 +39,15 @@ context("Timeline event marks and Event Key", () => {
     cy.get(".event-label-button").first().should("have.text", "1");
     cy.get(".event-label-button").last().should("have.text", "10");
 
-    cy.log("each of the six color words is used, and a seventh type falls back to the default");
-    ["blue", "orange", "red", "yellow", "magenta", "purple", "default"].forEach(word => {
+    cy.log("each label draws in its own color, and Unknown and Landslide in the default gray");
+    ["blue", "orange", "red", "yellow", "magenta", "default"].forEach(word => {
       cy.get(`.event-overlay.${word}-event`).should("exist");
     });
+    cy.get(".event-overlay.default-event").should("have.length", 2);
 
-    // eventTypeColorWords hands out six color words, so a seventh type draws with the default
-    // gray "?" but gets no Event Key entry.
-    cy.log("the key lists the types that have a color");
-    cy.get(".timeline-key .event-type-entry").should("have.length", 6);
-    cy.get(".timeline-key").should("contain.text", "Avalanche").and("contain.text", "Landslide");
+    cy.log("the key lists every type, gray ones included, so each can be switched off");
+    cy.get(".timeline-key .event-type-entry").should("have.length", 7);
+    cy.get(".timeline-key").should("contain.text", "Unknown").and("contain.text", "Landslide");
   });
 
   it("colors a rectangle from its icon color, not the pale button color", () => {
@@ -86,14 +86,14 @@ context("Timeline event marks and Event Key", () => {
     cy.get(".event-overlay.blue-event").should("have.length", 2);
     cy.get(".full-timeline-event.blue-event").should("have.length", 2);
 
-    cy.log("unchecking Avalanche removes its marks from the graph and the Full Timeline");
-    keyCheckbox("Avalanche").uncheck();
+    cy.log("unchecking Earthquake removes its marks from the graph and the Full Timeline");
+    keyCheckbox("Earthquake").uncheck();
     cy.get(".event-overlay.blue-event").should("not.exist");
     cy.get(".full-timeline-event.blue-event").should("not.exist");
     cy.get(".event-overlay.orange-event").should("exist");
 
     cy.log("checking it again brings them back");
-    keyCheckbox("Avalanche").check();
+    keyCheckbox("Earthquake").check();
     cy.get(".event-overlay.blue-event").should("have.length", 2);
     cy.get(".full-timeline-event.blue-event").should("have.length", 2);
   });
@@ -101,9 +101,9 @@ context("Timeline event marks and Event Key", () => {
   it("keeps each event's number when a type is switched off", () => {
     beforeTest();
 
-    // Event 1 is an Avalanche. With Avalanches hidden the first button is event 2, and it must
+    // Event 1 is an Earthquake. With Earthquakes hidden the first button is event 2, and it must
     // still read 2.
-    keyCheckbox("Avalanche").uncheck();
+    keyCheckbox("Earthquake").uncheck();
     cy.get(".event-overlay.red-event").should("exist");
     cy.get(".event-label-button").first().should("have.text", "2");
     cy.get(".event-label-button").should("have.length", 8);
@@ -117,15 +117,16 @@ context("Timeline event marks and Event Key", () => {
     cy.get(".next-button").click();
     cy.get(".event-label").should("have.text", "Event 2");
 
-    cy.log("with Earthquakes off, Next from event 1 skips event 2 and lands on 3");
+    cy.log("with Noise off, Next from event 1 skips event 2 and lands on 3");
     cy.get(".prev-button").click();
-    keyCheckbox("Earthquake").uncheck();
+    keyCheckbox("Noise").uncheck();
     cy.get(".event-label").should("have.text", "Event 1");
     cy.get(".next-button").click();
     cy.get(".event-label").should("have.text", "Event 3");
   });
 
-  it("fits the tile without scrolling at its default height", () => {
+  // A read-only tile can't size its own row, so the fixture gives it room for the Key's two rows.
+  it("fits the tile without scrolling at the height the fixture gives it", () => {
     beforeTest();
 
     cy.get(".timeline-tile").then($el => {

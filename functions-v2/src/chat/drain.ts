@@ -11,9 +11,11 @@ import {
   Query, QueryDocumentSnapshot, Timestamp, getFirestore,
 } from "firebase-admin/firestore";
 
-import {TurnResult, TutorProvider} from "./provider";
+import {EarlyReply, TurnResult, TutorProvider} from "./provider";
+import {SafetyLevel, safetyRank} from "../../../shared/chat-tutor-safety";
 import {createTurnPersistence} from "./turn-persistence";
-import {pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure, reopenClosedSession} from "./delivery-recovery";
+import {earlyReplyRefOf, isEarlyReply, pendingDeliveryReceipt, prepareRecovery, recordDeliveryFailure,
+  reopenClosedSession} from "./delivery-recovery";
 import {FlDeliveryError, FlSessionClosedError, RecordedDeliveryError} from "./fl-delivery-error";
 import {canStartConversation, hasChatOwner, kChatOwnerFields, sameChatOwner} from "../../../shared/chat-ownership";
 
@@ -139,7 +141,37 @@ async function processUnit(ctx: DrainContext, doc: MsgSnap): Promise<UnitResult>
     throw new ChatOwnershipError("CHAT_OWNER_MISMATCH");
   }
   const persistence = createTurnPersistence(doc.ref, data, pendingDeliveryReceipt(parentRef, doc));
-  const turnResult = await provider.processTurn(parent, data, persistence);
+  // An early reply lands where the final one will (earlyReplyRefOf) and is marked early until the turn commits.
+  let earlyReplyRef: DocumentReference | undefined;
+  const showEarly = async (reply: EarlyReply) => {
+    if (earlyReplyRef) return;
+    const ref = earlyReplyRef = earlyReplyRefOf(ctx.messagesCol, doc.id);
+    const early = buildAssistantDoc({...reply, parentUpdate: {}}, ownerFields);
+    if (reply.requestId) {
+      early.providerRequestId = reply.requestId;
+      early.sourceMessageId = doc.id;
+    }
+    // A retry may release the same reply again: the one already shown keeps its createdAt and any raised level.
+    await ref.firestore.runTransaction(async (tx) => {
+      const shown = await tx.get(ref);
+      if (!shown.exists) {
+        tx.set(ref, {...early, early: true});
+      } else if (isEarlyReply(shown) && safetyRank(reply.safetyLevel) > safetyRank(shown.get("safetyLevel"))) {
+        tx.update(ref, {safetyLevel: reply.safetyLevel});
+      }
+    });
+  };
+  // Raise-only, and only while the reply is still early: the turn's commit carries its final level itself.
+  const raiseEarly = async (level: SafetyLevel) => {
+    const ref = earlyReplyRef;
+    if (!ref) return;
+    await ref.firestore.runTransaction(async (tx) => {
+      const shown = await tx.get(ref);
+      if (!isEarlyReply(shown) || safetyRank(level) <= safetyRank(shown.get("safetyLevel"))) return;
+      tx.update(ref, {safetyLevel: level});
+    });
+  };
+  const turnResult = await provider.processTurn(parent, data, {reserve: persistence.reserve, showEarly, raiseEarly});
   const {parentUpdate} = turnResult;
   assertProviderOwnsFields(parentUpdate);
 
@@ -247,7 +279,22 @@ export async function processAndDrain(ctx: DrainContext): Promise<void> {
       if ((await noticeRef.get()).exists) {
         writeBatch.set(noticeRef, {resolved: true, resolution: "recovered"}, {merge: true});
       }
-      writeBatch.set(messagesCol.doc(), assistant);
+      // An early reply, shown by this attempt or by one that failed and was retried, is replaced in place. It
+      // keeps its createdAt, so it stays above any question asked after it, and, when it came from the same
+      // request, any level raised on it that this attempt's stream did not repeat.
+      const earlyReplyRef = earlyReplyRefOf(messagesCol, next.id);
+      // Only a dispatched request can be released early, and dispatch always follows a reservation.
+      const early = pendingRequestRef ? await earlyReplyRef.get() : undefined;
+      if (isEarlyReply(early)) {
+        const shownLevel = early!.get("safetyLevel");
+        const sameRequest = !!assistant.providerRequestId &&
+          early!.get("providerRequestId") === assistant.providerRequestId;
+        writeBatch.set(earlyReplyRef, {...assistant, createdAt: early!.get("createdAt"),
+          ...(sameRequest && safetyRank(shownLevel) > safetyRank(assistant.safetyLevel) ?
+            {safetyLevel: shownLevel} : {})});
+      } else {
+        writeBatch.set(messagesCol.doc(), assistant);
+      }
       writeBatch.set(parentRef, {
         ...parentUpdate,
         lastProcessedCreatedAt: next.get("createdAt"),

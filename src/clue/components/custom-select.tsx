@@ -39,13 +39,16 @@ interface IProps {
    *  label's id through `aria-labelledby` instead, alongside the header's own id, concatenates the
    *  two: the field's purpose AND its current value. */
   ariaLabelledBy?: string;
+  /** Shows exactly the item marked `selected`, or nothing, instead of defaulting to the first item.
+   *  The caller must mark the chosen item `selected`. */
+  allowNoSelection?: boolean;
 }
 
 export const CustomSelect: React.FC<IProps> = (props) => {
   const {
     className, isDisabled, items, showItemChecks, showItemIcons,
     title, titlePrefix, titleIcon, titleVisuallyHidden,
-    dataTest, dataTestId, ariaLabelledBy,
+    dataTest, dataTestId, ariaLabelledBy, allowNoSelection,
   } = props;
 
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -54,16 +57,15 @@ export const CustomSelect: React.FC<IProps> = (props) => {
   // references this id alongside the caller's label id) - its text content is the chosen value.
   const headerId = useId();
 
-  const [selected, setSelected] = useState(() =>
+  const [localSelected, setSelected] = useState(() =>
     items.find(item => item.selected)?.text || items.find(item => !item.isAction)?.text || ""
   );
+  const selected = allowNoSelection ? (items.find(item => item.selected)?.text ?? "") : localSelected;
 
   // Sync selected state when items change externally
   useEffect(() => {
     const newSelected = items.find(i => i.selected);
-    if (newSelected) {
-      setSelected(newSelected.text);
-    }
+    if (newSelected) setSelected(newSelected.text);
   }, [items]);
 
   const handleSelect = useCallback((_element: HTMLElement, index: number) => {
@@ -84,18 +86,24 @@ export const CustomSelect: React.FC<IProps> = (props) => {
     label: title || titlePrefix,
   });
 
-  // useDropdown's own onKeyDown closes the whole list on Escape but never calls
-  // stopPropagation(). When the list lives inside a React Aria Popover (e.g. the WaveRunner date
-  // picker's month/station/model lists), the unstopped Escape keeps bubbling and also dismisses
-  // the popover, discarding whatever the student was in the middle of picking. Run the hook's
-  // handler first so its own behavior (closing this list, returning focus) is unaffected, then
-  // stop Escape from propagating any further; every other key passes through untouched.
-  const handleListKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-    dropdown?.listProps?.onKeyDown?.(e);
-    if (e.key === "Escape") {
+  // Escape closes an open list and goes no further. It is caught on window, ahead of the
+  // document-level listener of a tile's focus trap, which would deselect the tile, and of a React
+  // Aria Popover holding the list (the WaveRunner date picker), which would close the popover.
+  const isOpen = !!dropdown?.isOpen;
+  const close = dropdown?.close;
+  useEffect(() => {
+    if (!isOpen || !close) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const focused = document.activeElement;
+      if (!triggerRef.current?.contains(focused) && !listRef.current?.contains(focused)) return;
+      e.preventDefault();
       e.stopPropagation();
-    }
-  }, [dropdown]);
+      close();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [isOpen, close]);
 
   const getDataTest = (suffix?: string) => {
     return `${dataTest || "custom-select"}${suffix ? "-" + suffix : ""}`;
@@ -144,7 +152,8 @@ export const CustomSelect: React.FC<IProps> = (props) => {
           data-test={getDataTest("list")}
           data-testid={getDataTestIdValue("list")}
           {...(dropdown?.listProps ?? {})}
-          onKeyDown={handleListKeyDown}
+          // useDropdown names the list from `label`, which a caller may leave out once a value is chosen.
+          {...(ariaLabelledBy ? { "aria-labelledby": ariaLabelledBy } : {})}
         >
           {items.map((item, i) => {
             const itemDisabledClass = item.disabled ? "disabled" : "enabled";

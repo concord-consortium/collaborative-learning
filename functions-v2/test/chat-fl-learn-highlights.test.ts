@@ -3,6 +3,7 @@ import {kLearnCluePacketContract, parseLearnCluePacket} from "../../shared/fl-pa
 import auditRelease from "./learn-audit-release.json";
 import {flLearnChat, prepareLearnIntent} from "../src/chat/fl-learn-client";
 import {createFlProvider} from "../src/chat/fl-provider";
+import {FlChatArgs} from "../src/chat/fl-client";
 const target = {baseUrl: "https://learn.example.test", assignmentId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
   mode: auditRelease.mode, compositionHash: auditRelease.compositionHash};
 const context = {schema_version: "clue.context_packet.v2", envelope: {trace: {request_id: "trace-t1"},
@@ -172,6 +173,28 @@ test("provider forwards verified Learn highlights into the durable turn result",
   readDocument: async () => undefined, resolveUserId: () => args.userId, newTraceId: () => "trace", chat,
   learnNewSessions: async () => true});
   expect((await provider.processTurn({}, {text: args.prompt})).highlights).toEqual(highlights);
+});
+test("provider passes a Learn reply released early, and any raise, to the drain", async () => {
+  const highlights = [{tileId: "tile", objectId: "node", label: "Servo", documentId: "doc", basisRevision: "r1"}];
+  const chat = jest.fn(async (_config: unknown, request: FlChatArgs) => {
+    await request.onRelease!({text: "Reply", highlights, safetyLevel: "watch"});
+    await request.onRaise!("critical");
+    return {conversation: "Reply", display: "", learnHighlights: highlights, complete: true, displayComplete: true,
+      sessionId: "learn-session"};
+  });
+  const provider = createFlProvider({config: {baseUrl: "https://legacy.example.test", solutionId: "concordclue",
+    apiKey: "legacy", learnApiKey: "learn", learn: target}, catalogCommit: "a".repeat(40),
+  protection: {classes: ["protected_threshold_value"], patternRefs: ["protected:brain-1"]},
+  readDocument: async () => undefined, resolveUserId: () => args.userId, newTraceId: () => "trace", chat,
+  learnNewSessions: async () => true});
+  const showEarly = jest.fn(async () => undefined);
+  const raiseEarly = jest.fn(async () => undefined);
+  await provider.processTurn({}, {text: args.prompt},
+    {reserve: async (prepare) => prepare(), showEarly, raiseEarly});
+  const requestId = chat.mock.calls[0][1].context.envelope.trace.request_id;
+  expect(requestId).toEqual(expect.any(String));
+  expect(showEarly.mock.calls).toEqual([[{assistantText: "Reply", highlights, safetyLevel: "watch", requestId}]]);
+  expect(raiseEarly.mock.calls).toEqual([["critical"]]);
 });
 test("a packet over 34000 bytes is refused even when its text is within the character cap", () => {
   const m = model(); m.learner_message.text = "€".repeat(12000);

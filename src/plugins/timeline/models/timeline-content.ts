@@ -1,18 +1,66 @@
-import { getSnapshot, types, Instance } from "mobx-state-tree";
+import { getSnapshot, isAlive, types, Instance } from "mobx-state-tree";
 import { DateTime, Duration } from "luxon";
 import stringify from "json-stringify-pretty-compact";
 import { ITileContentModel, TileContentModel } from "../../../models/tiles/tile-content";
 import { ITileExportOptions } from "../../../models/tiles/tile-content-info";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
+import { getTileIdFromContent } from "../../../models/tiles/tile-model";
+import { prefersReducedMotion } from "../../../utilities/dom-utils";
 import { isValidDateTime } from "../../../utilities/luxon-utils";
 import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-data-set";
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
-import { TimelineEvent, kEventColorWords, kTimelineTileType } from "../timeline-types";
+import { IDataSet } from "../../../models/data/data-set";
+import { TimelineEvent, eventColorWord, kTimelineTileType } from "../timeline-types";
+import { addStudentEvent, createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
 
 export const kMinViewRangeSeconds = 2;
+export const kNewEventViewSeconds = 360;
+export const kViewAnimationMs = 600;
+export const kNewEventWindowSeconds = 90;
+export const kMinEventWindowSeconds = 1;
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
+}
+
+interface IPendingEvent {
+  startMs: number;
+  endMs: number;
+  eventType?: string;
+}
+
+interface IPanOrigin {
+  viewStartMs?: number;
+  pending?: IPendingEvent;
+}
+
+function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
+  if (!ds) return [];
+  const windowStartAttr = ds.attrFromName("windowStart");
+  const windowEndAttr = ds.attrFromName("windowEnd");
+  const eventTypeAttr = ds.attrFromName("eventType");
+  if (!windowStartAttr || !windowEndAttr || !eventTypeAttr) {
+    console.warn("Timeline: SharedDataSet missing required attribute(s)",
+      { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
+    return [];
+  }
+  const events: TimelineEvent[] = [];
+  for (const c of ds.cases) {
+    const windowStart = DateTime.fromISO(ds.getStrValue(c.__id__, windowStartAttr.id));
+    const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
+    const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
+    if (windowStart.isValid && windowEnd.isValid && eventType) {
+      const caseId = c.__id__;
+      events.push({ caseId, index: 0, windowStart, windowEnd, eventType, source: getEventSource(ds, caseId) });
+    }
+  }
+  return events;
+}
+
+function typesInCaseOrder(ds: IDataSet | undefined): string[] {
+  const attr = ds?.attrFromName("eventType");
+  if (!ds || !attr) return [];
+  return ds.cases.map(c => ds.getStrValue(c.__id__, attr.id));
 }
 
 export const TimelineContentModel = TileContentModel
@@ -28,6 +76,10 @@ export const TimelineContentModel = TileContentModel
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
     isPlacingMarker: false,
+    isCreatingEvent: false,
+    // The event being created, before Save Event; and the view to go back to if it is cancelled.
+    pendingEvent: undefined as IPendingEvent | undefined,
+    viewBeforePending: undefined as { startISO?: string, endISO?: string } | undefined,
     // The view shown while a preview is active, and the saved view it started from; see
     // `beginViewPreview`.
     viewPreview: undefined as {
@@ -46,9 +98,9 @@ export const TimelineContentModel = TileContentModel
       const smm = getSharedModelManager(self);
       return smm?.getTileSharedModelsByType(self, SharedSeismogram)[0] as SharedSeismogramType | undefined;
     },
-    get sharedDataSet() {
+    get sharedDataSets() {
       const smm = getSharedModelManager(self);
-      return smm?.getTileSharedModelsByType(self, SharedDataSet)[0] as SharedDataSetType | undefined;
+      return (smm?.getTileSharedModelsByType(self, SharedDataSet) ?? []) as SharedDataSetType[];
     },
     get viewStartTime() {
       const iso = self.viewPreview ? self.viewPreview.startISO : self.viewStartTimeISO;
@@ -70,6 +122,10 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .views(self => ({
+    /** The events: the model's, from the Wave Runner, and the students' own. */
+    get sharedDataSet(): SharedDataSetType | undefined {
+      return self.sharedDataSets[0];
+    },
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
     },
@@ -92,57 +148,30 @@ export const TimelineContentModel = TileContentModel
     get viewRangeMs() {
       if (!self.viewStartTime || !self.viewEndTime) return undefined;
       return self.viewEndTime.diff(self.viewStartTime).milliseconds;
-    },
-    get events(): TimelineEvent[] {
+    }
+  }))
+  .views(self => ({
+    /** The model's name, from its first event: a student's events are labeled "student". */
+    get modelLabel(): string {
       const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return [];
-      const windowStartAttr = ds.attrFromName("windowStart");
-      const windowEndAttr = ds.attrFromName("windowEnd");
-      const eventTypeAttr = ds.attrFromName("eventType");
-      if (!windowStartAttr || !windowEndAttr || !eventTypeAttr) {
-        console.warn("Timeline: SharedDataSet missing required attribute(s)",
-          { windowStart: !!windowStartAttr, windowEnd: !!windowEndAttr, eventType: !!eventTypeAttr });
-        return [];
-      }
-
-      const events: TimelineEvent[] = [];
-      for (const c of ds.cases) {
-        const startStr = ds.getStrValue(c.__id__, windowStartAttr.id);
-        const endStr = ds.getStrValue(c.__id__, windowEndAttr.id);
-        const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
-        const windowStart = DateTime.fromISO(startStr);
-        const windowEnd = DateTime.fromISO(endStr);
-        if (windowStart.isValid && windowEnd.isValid && eventType) {
-          events.push({ index: 0, windowStart, windowEnd, eventType });
-        }
-      }
+      const attr = ds?.attrFromName("modelLabel");
+      const modelCase = ds?.cases.find(c => getEventSource(ds, c.__id__) === "model");
+      return (attr && modelCase && ds?.getStrValue(modelCase.__id__, attr.id)) || "";
+    },
+    // A student event never hides a model event, even where they overlap: both are shown.
+    get events(): TimelineEvent[] {
+      const events = readEvents(self.sharedDataSet?.dataSet);
       events.sort((a, b) => a.windowStart.toMillis() - b.windowStart.toMillis());
       events.forEach((e, i) => e.index = i);
       return events;
     },
-    get modelLabel(): string {
-      const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return "";
-      const attr = ds.attrFromName("modelLabel");
-      if (!attr || ds.cases.length === 0) return "";
-      return ds.getStrValue(ds.cases[0].__id__, attr.id) ?? "";
-    },
+    get presentEventTypes(): string[] {
+      return typesInCaseOrder(self.sharedDataSet?.dataSet);
+    }
+  }))
+  .views(self => ({
     get eventTypeColorWords(): Map<string, string> {
-      const ds = self.sharedDataSet?.dataSet;
-      if (!ds) return new Map();
-      const eventTypeAttr = ds.attrFromName("eventType");
-      if (!eventTypeAttr) return new Map();
-
-      const colorMap = new Map<string, string>();
-      let colorIndex = 0;
-      for (const c of ds.cases) {
-        const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
-        if (eventType && !colorMap.has(eventType) && colorIndex < kEventColorWords.length) {
-          colorMap.set(eventType, kEventColorWords[colorIndex]);
-          colorIndex++;
-        }
-      }
-      return colorMap;
+      return new Map(self.presentEventTypes.filter(Boolean).map(type => [type, eventColorWord(type)]));
     }
   }))
   .views(self => ({
@@ -194,10 +223,13 @@ export const TimelineContentModel = TileContentModel
     // Prev and Next walk the shown events, so a switched-off type is stepped over rather than
     // being zoomed to by `focusEvent` and left invisible. Numbering is untouched: an event keeps
     // its index in the full list however many types are off.
+    // Off while an event is being created: selecting another event moves the view away from it.
     canSelectPrev(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index < self.selectedEventIndex);
     },
     canSelectNext(hiddenEventTypes: string[]) {
+      if (self.isCreatingEvent) return false;
       return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
@@ -243,6 +275,24 @@ export const TimelineContentModel = TileContentModel
   .views(self => ({
     get canFitToData() {
       return self.canZoomOut;
+    },
+    /** The view showing `seconds` of data centered on `center`, shifted as needed to stay within the data. */
+    zoomedRange(seconds: number, center: DateTime): { start: DateTime, end: DateTime } | undefined {
+      if (!self.dataStartTime || !self.dataEndTime || self.dataRangeSeconds == null) return undefined;
+      // Clamp to [kMinViewRangeSeconds, self.dataRangeSeconds], with the data range winning when
+      // the data is shorter than the minimum
+      const newRange = Math.min(Math.max(seconds, kMinViewRangeSeconds), self.dataRangeSeconds);
+      let start = center.minus({ seconds: newRange / 2 });
+      let end = center.plus({ seconds: newRange / 2 });
+      if (start < self.dataStartTime) {
+        start = self.dataStartTime;
+        end = start.plus({ seconds: newRange });
+      }
+      if (end > self.dataEndTime) {
+        end = self.dataEndTime;
+        start = end.minus({ seconds: newRange });
+      }
+      return { start, end };
     }
   }))
   .actions(self => ({
@@ -259,9 +309,6 @@ export const TimelineContentModel = TileContentModel
     },
     clearMarkerTime() {
       self.markerTimeISO = undefined;
-    },
-    startPlacingMarker() {
-      self.isPlacingMarker = true;
     },
     stopPlacingMarker() {
       self.isPlacingMarker = false;
@@ -311,53 +358,133 @@ export const TimelineContentModel = TileContentModel
       if (preview.endISO !== self.viewEndTimeISO) self.viewEndTimeISO = preview.endISO;
     }
   }))
+  .actions(self => {
+    let frame: number | undefined;
+    let target: { start: DateTime, end: DateTime } | undefined;
+    return {
+      /**
+       * Move the view to [start, end] over kViewAnimationMs. The range changes geometrically, eased,
+       * about the one time that holds its place in the view, so a jump from days to minutes reads as
+       * one zoom rather than a snap at the end. It runs as a view preview,
+       * so it is saved and undone as one change; a second call takes over the running one's preview.
+       */
+      animateViewRange(start: DateTime, end: DateTime) {
+        const { viewStartMs: fromStart, viewRangeMs: fromRange } = self;
+        const toStart = start.toMillis();
+        const toRange = end.toMillis() - toStart;
+        if (fromStart === undefined || !fromRange || !(toRange > 0)) return;
+        const running = frame !== undefined;
+        if (running) cancelAnimationFrame(frame!);
+        frame = undefined;
+        target = undefined;
+        if (prefersReducedMotion()) {
+          self.setViewRange(start, end);
+          if (running) self.endViewPreview();
+          return;
+        }
+        if (!running) self.beginViewPreview();
+        target = { start, end };
+        const ratio = toRange / fromRange;
+        // Solving start(t) = anchor - (anchor - fromStart) * range(t) / fromRange at t = 1. With no
+        // change of scale there is no such time, and the view simply pans.
+        const anchor = Math.abs(Math.log(ratio)) < 1e-9
+          ? undefined
+          : (toStart * fromRange - fromStart * toRange) / (fromRange - toRange);
+        const began = performance.now();
+        const step = () => {
+          if (!isAlive(self)) return;
+          const t = Math.min(1, (performance.now() - began) / kViewAnimationMs);
+          if (t < 1) {
+            const eased = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+            const range = fromRange * ratio ** eased;
+            const startMs = anchor === undefined
+              ? fromStart + (toStart - fromStart) * eased
+              : anchor - (anchor - fromStart) * range / fromRange;
+            self.setViewRange(DateTime.fromMillis(startMs), DateTime.fromMillis(startMs + range));
+            frame = requestAnimationFrame(step);
+          } else {
+            frame = undefined;
+            target = undefined;
+            self.setViewRange(start, end);
+            self.endViewPreview();
+          }
+        };
+        frame = requestAnimationFrame(step);
+      },
+      /** Jump a running animation to its end, so that manual navigation starts from there. */
+      settleViewAnimation() {
+        if (frame === undefined || !target) return;
+        cancelAnimationFrame(frame);
+        const { start, end } = target;
+        frame = undefined;
+        target = undefined;
+        self.setViewRange(start, end);
+        self.endViewPreview();
+      },
+      /** Where the view is headed: the end of a running animation, or the saved view. */
+      settledViewRange(): { startISO?: string, endISO?: string } {
+        if (target) return { startISO: target.start.toISO() ?? undefined, endISO: target.end.toISO() ?? undefined };
+        return { startISO: self.viewStartTimeISO, endISO: self.viewEndTimeISO };
+      }
+    };
+  })
   .actions(self => ({
     fitToData() {
+      self.settleViewAnimation();
       if (self.dataStartTime && self.dataEndTime) {
         self.setViewRange(self.dataStartTime, self.dataEndTime);
       }
     },
-    /**
-     * Scale the view range by `factor`, centered on `center` (default: the center of the view).
-     * The view is shifted as needed to stay within the data.
-     */
-    zoom(factor: number, center?: DateTime) {
-      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
-      if (!self.dataStartTime || !self.dataEndTime || self.dataRangeSeconds == null) return;
-
-      // Clamp to [kMinViewRangeSeconds, self.dataRangeSeconds], with the data range winning when
-      // the data is shorter than the minimum
-      const newRange = Math.min(Math.max(self.viewRangeSeconds * factor, kMinViewRangeSeconds), self.dataRangeSeconds);
-      center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
-      let newStart = center.minus({ seconds: newRange / 2 });
-      let newEnd = center.plus({ seconds: newRange / 2 });
-
-      // Shift if bumping into edges
-      if (newStart < self.dataStartTime) {
-        newStart = self.dataStartTime;
-        newEnd = newStart.plus({ seconds: newRange });
-      }
-      if (newEnd > self.dataEndTime) {
-        newEnd = self.dataEndTime;
-        newStart = newEnd.minus({ seconds: newRange });
-      }
-
-      self.setViewRange(newStart, newEnd);
+    zoomToSeconds(seconds: number, center: DateTime) {
+      self.settleViewAnimation();
+      const range = self.zoomedRange(seconds, center);
+      if (range) self.setViewRange(range.start, range.end);
     },
-    /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
-    panBy(seconds: number) {
-      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
-      if (!self.dataStartTime || !self.dataEndTime) return;
-
-      const range = self.viewRangeSeconds;
-      let newStart = self.viewStartTime.plus({ seconds });
-      const latestStart = self.dataEndTime.minus({ seconds: range });
-      if (newStart > latestStart) newStart = latestStart;
-      if (newStart < self.dataStartTime) newStart = self.dataStartTime;
-
-      self.setViewRange(newStart, newStart.plus({ seconds: range }));
+    setPendingEventWindow(startMs: number, endMs: number) {
+      if (!self.pendingEvent || !self.dataStartTime || !self.dataEndTime) return;
+      const start = Math.max(startMs, self.dataStartTime.toMillis());
+      const end = Math.min(endMs, self.dataEndTime.toMillis());
+      if (end - start < kMinEventWindowSeconds * 1000) return;
+      self.pendingEvent = { ...self.pendingEvent, startMs: start, endMs: end };
+    },
+    setPendingEventType(eventType: string) {
+      if (self.pendingEvent) self.pendingEvent = { ...self.pendingEvent, eventType };
+    },
+    cancelEventCreation() {
+      const saved = self.viewBeforePending;
+      if (saved?.startISO && saved.endISO) {
+        self.animateViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
+      }
+      self.pendingEvent = undefined;
+      self.viewBeforePending = undefined;
+      self.isCreatingEvent = false;
+    },
+    /**
+     * A pan takes a pending event's window along at the same place in the view, so a student can
+     * slide it over the data to find where the event begins and ends. A scrub passes the view and
+     * window as it began, so that scrubbing back to where it started restores a window that an edge
+     * of the data had stopped.
+     */
+    panView(start: DateTime, end: DateTime, from?: IPanOrigin) {
+      self.settleViewAnimation();
+      const fromViewStartMs = from?.viewStartMs ?? self.viewStartMs;
+      const pending = from?.pending ?? self.pendingEvent;
+      const shiftMs = fromViewStartMs === undefined ? 0 : start.toMillis() - fromViewStartMs;
+      self.setViewRange(start, end);
+      if (!self.pendingEvent || !pending || !self.dataStartTime || !self.dataEndTime) return;
+      const widthMs = pending.endMs - pending.startMs;
+      const startMs = Math.max(self.dataStartTime.toMillis(),
+        Math.min(pending.startMs + shiftMs, self.dataEndTime.toMillis() - widthMs));
+      if (startMs === self.pendingEvent.startMs) return;
+      self.pendingEvent = { ...self.pendingEvent, startMs, endMs: startMs + widthMs };
+    },
+    /** The view and pending window to measure a scrub's pan from. */
+    panOrigin(): IPanOrigin {
+      self.settleViewAnimation();
+      return { viewStartMs: self.viewStartMs, pending: self.pendingEvent && { ...self.pendingEvent } };
     },
     focusEvent() {
+      self.settleViewAnimation();
       const event = self.selectedEvent;
       if (!event) return;
       // Adjust view to show the event with 25% padding
@@ -376,11 +503,46 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
-    panLeft() {
-      if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
+    /** Shift the view by `seconds` (negative is left), stopping at the edges of the data. */
+    panBy(seconds: number) {
+      self.settleViewAnimation();
+      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      if (!self.dataStartTime || !self.dataEndTime) return;
+
+      const range = self.viewRangeSeconds;
+      let newStart = self.viewStartTime.plus({ seconds });
+      const latestStart = self.dataEndTime.minus({ seconds: range });
+      if (newStart > latestStart) newStart = latestStart;
+      if (newStart < self.dataStartTime) newStart = self.dataStartTime;
+
+      self.panView(newStart, newStart.plus({ seconds: range }));
     },
-    panRight() {
-      if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
+    /** Scale the view range by `factor`, centered on `center` (default: the center of the view). */
+    zoom(factor: number, center?: DateTime) {
+      self.settleViewAnimation();
+      if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
+      self.zoomToSeconds(self.viewRangeSeconds * factor, center);
+    },
+    beginPendingEvent(center: DateTime) {
+      if (!self.dataStartTime || !self.dataEndTime) return;
+      self.viewBeforePending = self.settledViewRange();
+      const range = self.zoomedRange(kNewEventViewSeconds, center);
+      if (range) self.animateViewRange(range.start, range.end);
+      const halfMs = kNewEventWindowSeconds * 500;
+      self.pendingEvent = {
+        startMs: Math.max(center.toMillis() - halfMs, self.dataStartTime.toMillis()),
+        endMs: Math.min(center.toMillis() + halfMs, self.dataEndTime.toMillis())
+      };
+    },
+    startCreatingEvent() {
+      self.stopPlacingMarker();
+      self.isCreatingEvent = true;
+    },
+    // A click on the plot can only mean one of marker placement or event creation.
+    startPlacingMarker() {
+      if (self.isCreatingEvent) self.cancelEventCreation();
+      self.isPlacingMarker = true;
     },
     selectEvent(index: number) {
       const events = self.events;
@@ -390,6 +552,14 @@ export const TimelineContentModel = TileContentModel
     }
   }))
   .actions(self => ({
+    panLeft() {
+      self.settleViewAnimation();
+      if (self.viewRangeSeconds != null) self.panBy(-self.viewRangeSeconds / 4);
+    },
+    panRight() {
+      self.settleViewAnimation();
+      if (self.viewRangeSeconds != null) self.panBy(self.viewRangeSeconds / 4);
+    },
     toggleEventType(eventType: string) {
       if (self.hiddenEventTypes.includes(eventType)) {
         // Every match, not the first: a hand-edited document could hold the type twice.
@@ -399,13 +569,46 @@ export const TimelineContentModel = TileContentModel
       }
     },
     selectNextEvent(hiddenEventTypes: string[]) {
+      if (!self.canSelectNext(hiddenEventTypes)) return;
       const next = self.shownEvents(hiddenEventTypes).find(e => e.index > self.selectedEventIndex);
       if (next) self.selectEvent(next.index);
     },
     selectPrevEvent(hiddenEventTypes: string[]) {
+      if (!self.canSelectPrev(hiddenEventTypes)) return;
       const shownBefore = self.shownEvents(hiddenEventTypes).filter(e => e.index < self.selectedEventIndex);
       const prev = shownBefore[shownBefore.length - 1];
       if (prev) self.selectEvent(prev.index);
+    },
+    /** A Timeline made before the Wave Runner has run has no table until a student saves an event. */
+    getOrCreateEventsDataSet(): SharedDataSetType | undefined {
+      if (self.sharedDataSet) return self.sharedDataSet;
+      const smm = getSharedModelManager(self);
+      if (!smm?.isReady) return undefined;
+      const sharedDataSet = SharedDataSet.create({
+        providerId: getTileIdFromContent(self), dataSet: createEventsDataSet()
+      });
+      smm.addTileSharedModel(self, sharedDataSet);
+      return sharedDataSet as SharedDataSetType;
+    }
+  }))
+  .actions(self => ({
+    /** Whether the event was saved: it needs a type, and a table with the columns the Timeline reads. */
+    saveStudentEvent(): boolean {
+      const pending = self.pendingEvent;
+      if (!pending?.eventType) return false;
+      const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
+      if (!dataSet) return false;
+      const caseId = addStudentEvent(dataSet, {
+        windowStartMs: pending.startMs, windowEndMs: pending.endMs, eventType: pending.eventType,
+        createdAtMs: Date.now()
+      });
+      if (!caseId) return false;
+      const saved = self.events.find(e => e.caseId === caseId);
+      if (saved) self.selectedEventIndex = saved.index;
+      self.pendingEvent = undefined;
+      self.viewBeforePending = undefined;
+      self.isCreatingEvent = false;
+      return true;
     }
   }));
 

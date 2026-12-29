@@ -151,8 +151,9 @@ test("retained assignment credentials recover exact pending requests after defau
 });
 
 test("oversized context declares workspace and observation omission while retaining current task", () => {
+  // The text tile alone is over the 24576-byte public cap.
   const big = {...context, workspace_state: {document_id: "d", revision: "r", tiles: [
-    {tile_id: "t", type: "Text", content: {text: "x".repeat(24000)}}]},
+    {tile_id: "t", type: "Text", content: {text: "x".repeat(25000)}}]},
   run_state: {values: [{node_id: "n", value: 1}]}} as ContextPacket;
   const bound = learnContext(big);
   expect(bound.workspace_state?.tiles).toEqual([]);

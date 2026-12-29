@@ -7,3 +7,7 @@ export type SafetyLevel = typeof kSafetyLevels[number];
 export function isSafetyLevel(value: unknown): value is SafetyLevel {
   return (kSafetyLevels as readonly unknown[]).includes(value);
 }
+// A level's place in kSafetyLevels, lowest first ("unknown" is below "clear"); -1 for anything that is not a level.
+export function safetyRank(value: unknown): number {
+  return (kSafetyLevels as readonly unknown[]).indexOf(value);
+}

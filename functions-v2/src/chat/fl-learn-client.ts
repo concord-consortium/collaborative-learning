@@ -1,10 +1,13 @@
 import {createHash} from "node:crypto";
 import * as logger from "firebase-functions/logger";
 import {learnContext, learnSetup} from "../../../shared/fl-packet/learn-context";
-import {parseQuestStream} from "../../../shared/fl-packet/learn-response";
+import {isSafetyReceipt, parseQuestStream} from "../../../shared/fl-packet/learn-response";
 import {assertSupportedLearnRelease, kCLUELearnFamily, kLearnCluePacketContract, parseLearnCluePacket}
   from "../../../shared/fl-packet/learn-highlight-response";
 import {CollectedStream} from "../../../shared/fl-packet/sse";
+import {ContextPacket} from "../../../shared/fl-packet/packet";
+import {TutorHighlight} from "../../../shared/chat-tutor-highlight";
+import {isSafetyLevel, SafetyLevel, safetyRank} from "../../../shared/chat-tutor-safety";
 import {kLearnNetworkBudgetMs, kMisusePauseCodes, kPolicyBlockedCode} from "../../../shared/chat-delivery";
 import type {FlChatArgs} from "./fl-client";
 import {FlDeliveryError, FlSessionClosedError} from "./fl-delivery-error";
@@ -94,6 +97,96 @@ async function smallBody(response: Response): Promise<string | undefined> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** A CLUE reply Learn sent before the rest of its turn, read by the same reader as the final reply. */
+export interface LearnEarlyReply {
+  text: string;
+  highlights: TutorHighlight[];
+  safetyLevel?: SafetyLevel;
+}
+
+// Watches a turn's stream as it arrives. When Learn sends a CLUE reply early, it sends the reply's content, then
+// display_complete, then safety_status, as soon as it has checked the reply; quest_receipt and done follow seconds
+// later. Once all three have arrived, the reply is read with the same reader as the final one and shown once. A
+// later safety_update raises the shown reply's level when it arrives (onRaise), never lowers it.
+// An event out of place, malformed or refused shows nothing early and leaves the turn to the complete stream, so
+// this never fails a turn. Event types it does not know are skipped, as the complete stream's reader skips them.
+function releaseWatcher(onRelease: (reply: LearnEarlyReply) => Promise<void>, sent: ContextPacket, session: string,
+  onRaise?: (level: SafetyLevel) => Promise<void>) {
+  const decoder = new TextDecoder("utf-8", {fatal: true});
+  let buffer = ""; let display = ""; let complete = false; let finished = false; let shown: SafetyLevel | undefined;
+  let identified = false;
+  const notify = async (step: () => Promise<void>) => {
+    try {
+      await step();
+    } catch (error) {
+      logger.warn("Learn early reply not updated", {requestId: sent.envelope.trace.request_id, error: String(error)});
+    }
+  };
+  return async (chunk: Uint8Array) => {
+    if (finished) return;
+    try {
+      buffer = (buffer + decoder.decode(chunk, {stream: true})).replace(/\r\n/g, "\n");
+    } catch {
+      finished = true; return;
+    }
+    for (let end = buffer.indexOf("\n\n"); end >= 0; end = buffer.indexOf("\n\n")) {
+      const frame = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+      const data = frame.split("\n").filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart()).join("\n");
+      if (!data) continue;
+      let event: {type?: unknown; part?: unknown; text?: unknown; level?: unknown; [key: string]: unknown};
+      try {
+        event = JSON.parse(data);
+      } catch {
+        finished = true; return;
+      }
+      // The stream must name this turn's session first, as the complete stream's reader requires.
+      if (event.type === "metadata" || !identified) {
+        if (identified || event.type !== "metadata" || typeof event.request_id !== "string" || !event.request_id ||
+            event.sessionId !== session) {
+          finished = true; return;
+        }
+        identified = true; continue;
+      }
+      if (shown !== undefined) {
+        // After the early reply: only a raise of its level, until the turn ends.
+        if (event.type === "error" || event.type === "done") {
+          finished = true; return;
+        }
+        if (event.type === "safety_update" && isSafetyReceipt(event) && isSafetyLevel(event.level) &&
+            safetyRank(event.level) > safetyRank(shown)) {
+          const raised: SafetyLevel = shown = event.level;
+          if (onRaise) await notify(() => onRaise(raised));
+        }
+        continue;
+      }
+      if (event.type === "content") {
+        // The complete stream adds content after display_complete to the reply, so it would differ from this one.
+        if (complete || event.part !== "display" || typeof event.text !== "string") {
+          finished = true; return;
+        }
+        display += event.text;
+      } else if (event.type === "display_complete") {
+        complete = true;
+      } else if (event.type === "safety_status" || event.type === "error" || event.type === "done") {
+        // The receipt is checked as the complete stream checks it, so a reply is never shown on one it would refuse.
+        if (event.type !== "safety_status" || !complete || !isSafetyReceipt(event) || !isSafetyLevel(event.level)) {
+          finished = true; return;
+        }
+        let reply: LearnEarlyReply;
+        try {
+          const presentation = parseLearnCluePacket(display, sent);
+          reply = {text: presentation.text, highlights: presentation.highlights, safetyLevel: event.level};
+        } catch {
+          finished = true; return;
+        }
+        shown = event.level;
+        await notify(() => onRelease(reply));
+      }
+    }
+  };
+}
+
 export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: LearnIntent,
   fetchImpl: typeof fetch = fetch, deadlineAt?: number): Promise<CollectedStream> {
   const pinned = isPinned(intent.target) ? intent.target : undefined;
@@ -125,7 +218,8 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
       return false;
     }
   };
-  const send = async (path: string, body: string, key: string, timing: {status?: number; headersMs?: number}) => {
+  const send = async (path: string, body: string, key: string, timing: {status?: number; headersMs?: number},
+    watch?: (chunk: Uint8Array) => Promise<void>) => {
     const started = Date.now();
     let response: Response;
     try {
@@ -177,6 +271,7 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
           await reader.cancel(); throw new Error("Response cap");
         }
         chunks.push(value);
+        if (watch) await watch(value);
       }
       const bytes = new Uint8Array(length);
       let offset = 0;
@@ -193,13 +288,13 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
     }
   };
   // One line per Learn request, so a slow turn can be split between Learn and the rest of the invocation.
-  const post = async (path: string, body: string, key: string) => {
+  const post = async (path: string, body: string, key: string, watch?: (chunk: Uint8Array) => Promise<void>) => {
     const started = Date.now();
     const timing: {status?: number; headersMs?: number} = {};
     let outcome = "ok";
     let bytes: number | undefined;
     try {
-      const response = await send(path, body, key, timing);
+      const response = await send(path, body, key, timing, watch);
       bytes = response.text.length;
       return response;
     } catch (error) {
@@ -241,7 +336,10 @@ export async function flLearnChat(apiKey: string, args: FlChatArgs, intent: Lear
   // The only value unavailable at reservation time is the id returned by the idempotent setup operation.
   const body = intent.setup ?
     JSON.stringify({...JSON.parse(intent.turn.body), session_id: sessionId}) : intent.turn.body;
-  const response = await post(intent.turn.path, body, intent.turn.key);
+  // Only a turn shows a reply early; a closeout has nothing to show.
+  const watch = args.onRelease && !intent.turn.path.endsWith("/end") ?
+    releaseWatcher(args.onRelease, JSON.parse(intent.turn.body).context, sessionId, args.onRaise) : undefined;
+  const response = await post(intent.turn.path, body, intent.turn.key, watch);
   try {
     if (response.type !== "text/event-stream") throw new Error("Expected SSE");
     const ending = intent.turn.path.endsWith("/end");

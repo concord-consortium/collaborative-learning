@@ -326,6 +326,7 @@
           ["data-set-view", "BarGraph"],
           "|",
           "add-marker",
+          "add-event",
           "|",
           "zoom-in",
           "zoom-out",
