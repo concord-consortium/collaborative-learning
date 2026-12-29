@@ -135,13 +135,13 @@ export const FlowchartContentModel = TileContentModel
   }))
   .views(self => ({
     /**
-     * The first spot down the diagonal that no shape is sitting on exactly, so shapes added one
-     * after another don't stack. When every spot is taken, it cycles through them by shape count.
+     * The first spot down a diagonal from `origin` that no shape is sitting on exactly, so shapes added
+     * one after another don't stack. When every spot is taken, it cycles through them by shape count.
      */
-    get nextNodePosition() {
+    nextNodePosition(origin = { x: 0, y: 0 }) {
       const spot = (step: number) => ({
-        x: kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
-        y: kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
+        x: origin.x + kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
+        y: origin.y + kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
       });
       const isTaken = ({ x, y }: { x: number, y: number }) =>
         self.nodeList.some(node => node.x === x && node.y === y);
@@ -162,9 +162,9 @@ export const FlowchartContentModel = TileContentModel
   // The actions the tile's UI calls log what they changed (see flowchart-logging). Undo, redo and
   // remote changes apply patches rather than calling them, so they aren't logged here.
   .actions(self => ({
-    /** Adds a shape at `position`, or at `nextNodePosition`. */
+    /** Adds a shape at `position`, or at `nextNodePosition()`. */
     addNode(shape: FlowchartShape, position?: { x: number, y: number }) {
-      const { x, y } = position ?? self.nextNodePosition;
+      const { x, y } = position ?? self.nextNodePosition();
       const node = self.nodes.put({ id: uniqueId(), shape, x, y });
       logFlowchartEvent(self, "addNode", { id: node.id, shape, x, y });
       return node;

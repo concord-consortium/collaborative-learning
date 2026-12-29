@@ -52,6 +52,14 @@ describe("FlowchartContent", () => {
     });
     const position = (node: { x: number, y: number }) => ({ x: node.x, y: node.y });
 
+    it("cascades from the origin it is given, such as the top left of the view", () => {
+      const content = FlowchartContentModel.create();
+      const origin = { x: 500, y: 300 };
+      expect(content.nextNodePosition(origin)).toEqual({ x: 500 + spot(0).x, y: 300 + spot(0).y });
+      content.addNode("rectangle", content.nextNodePosition(origin));
+      expect(content.nextNodePosition(origin)).toEqual({ x: 500 + spot(1).x, y: 300 + spot(1).y });
+    });
+
     it("puts each new shape at the next spot down the diagonal, so they don't stack", () => {
       const content = FlowchartContentModel.create();
       expect(position(content.addNode("rectangle"))).toEqual(spot(0));
