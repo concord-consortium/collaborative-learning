@@ -455,11 +455,14 @@ In addition, if shared variables are configured in unit, it supports additional 
 Common toolbar framework. Default buttons:
 
 - `select`: mode for selecting and moving shapes and wires; on by default and after anything is added
-- `rectangle`: adds a rectangle
-- `diamond`: adds a diamond
+- `rectangle`: adds a rectangle, down from the top left of the part of the flowchart in view
+- `diamond`: adds a diamond, the same way
 - `wire`: mode for connecting shapes with wires that have no arrowheads
 - `wire-end-arrow`: mode for connecting shapes with wires that have an arrowhead at the end
 - `wire-both-arrows`: mode for connecting shapes with wires that have arrowheads at both ends
+- `zoom-in`: zooms in one step. Disabled at maximum zoom.
+- `zoom-out`: zooms out one step. Disabled at minimum zoom.
+- `fit-all`: fits every shape in view, never zooming past full size. Disabled with no shapes.
 - `delete`: deletes the selected shapes and wires
 
 #### Geometry (Coordinate Grid)
