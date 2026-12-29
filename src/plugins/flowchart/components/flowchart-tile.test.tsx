@@ -1444,5 +1444,28 @@ describe("FlowchartToolComponent", () => {
       act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
       expect(viewOf(container)).toEqual([0, 0, 1]);
     });
+
+    describe("in a read-only copy", () => {
+      it("fits every shape without zooming in past full size, and draws no zoom controls", () => {
+        const { container } = renderTile({ readOnly: true });
+        const [, , zoom] = viewOf(container);
+        expect(zoom).toBe(1);
+        expect(container.querySelector(".react-flow__controls")).toBeNull();
+      });
+
+      it("fits the view again when a shape moves out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        const [, , zoom] = viewOf(container);
+        expect(zoom).toBeLessThan(1);
+      });
+
+      it("fits the view again when a shape is added out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.addNode("rectangle", { x: 1500, y: 900 }); });
+        const [, , zoom] = viewOf(container);
+        expect(zoom).toBeLessThan(1);
+      });
+    });
   });
 });

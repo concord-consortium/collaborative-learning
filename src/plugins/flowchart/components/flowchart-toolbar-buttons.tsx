@@ -4,7 +4,7 @@ import { useReactFlow, useStore } from "reactflow";
 import { TileToolbarButton } from "../../../components/toolbar/tile-toolbar-button";
 import { IToolbarButtonComponentProps } from "../../../components/toolbar/toolbar-button-manager";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
+import { kFlowchartFitViewOptions } from "./flowchart-fit-view";
 import { kFlowchartShapeStyle } from "./flowchart-nodes";
 import {
   FlowchartArrows, FlowchartShape, kFlowchartMaxZoom, kFlowchartMinZoom, kFlowchartZoomStep

@@ -24,7 +24,7 @@ import {
   getShapeId, getTabbableWire, getTabStops, getWireId, isInLabelEditor, isInShape, kCanvasClass, kPointClass,
   kShapeClass, kWireClass
 } from "./flowchart-dom";
-import { FlowchartFitViewOnLoad } from "./flowchart-fit-view-on-load";
+import { FlowchartFitViewAlways, FlowchartFitViewOnLoad } from "./flowchart-fit-view";
 import {
   IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle, shapeAriaLabel
 } from "./flowchart-nodes";
@@ -33,7 +33,7 @@ import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
 // Each viewer starts at the top left at full size (see FlowchartFitViewOnLoad for when it doesn't),
-// and can zoom or fit the view from the toolbar.
+// and can zoom or fit the view from the toolbar. A read-only copy always fits every shape.
 const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
@@ -540,7 +540,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               panActivationKeyCode={null}
               zoomActivationKeyCode={null}
             >
-              {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
+              {readOnly ? <FlowchartFitViewAlways /> : hadShapesOnLoad && <FlowchartFitViewOnLoad />}
               <CancelConnection cancelRef={cancelConnectionRef} />
             </ReactFlow>
             {!readOnly &&

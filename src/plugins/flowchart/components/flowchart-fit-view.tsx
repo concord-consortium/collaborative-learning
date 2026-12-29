@@ -40,3 +40,24 @@ export const FlowchartFitViewOnLoad = () => {
 
   return null;
 };
+
+/**
+ * Keeps every shape in view in a read-only flowchart, which has no zoom controls, as a read-only
+ * sketch does. Fits again whenever the shapes or the canvas change, such as when the author adds
+ * or moves a shape. Render it as a child of <ReactFlow>.
+ */
+export const FlowchartFitViewAlways = () => {
+  const { fitView } = useReactFlow();
+  const shapesMeasured = useNodesInitialized();
+  // A new map whenever a shape is added, moved, resized or removed.
+  const shapes = useStore(state => state.nodeInternals);
+  const canvasWidth = useStore(state => state.width);
+  const canvasHeight = useStore(state => state.height);
+
+  useEffect(() => {
+    if (!shapesMeasured || !canvasWidth || !canvasHeight) return;
+    fitView(kFlowchartFitViewOptions);
+  }, [canvasHeight, canvasWidth, fitView, shapes, shapesMeasured]);
+
+  return null;
+};
