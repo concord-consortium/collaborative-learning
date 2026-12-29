@@ -25,6 +25,10 @@ import { HiddenEventTypesContext } from "./hidden-event-types-context";
 // knows it is a supported tile type
 import "../timeline-registration";
 
+// jsdom has no layout, so the overlay's width comes from here.
+let mockWidth: number | undefined;
+jest.mock("react-resize-detector", () => ({ useResizeDetector: () => ({ width: mockWidth }) }));
+
 jest.mock("../../../models/tiles/tile-environment", () => ({
   ...jest.requireActual("../../../models/tiles/tile-environment"),
   getSharedModelManager: jest.fn()
@@ -37,8 +41,10 @@ describe("EventOverlay", () => {
   const dataEnd = DateTime.fromISO("2026-02-05T00:00:00.000Z");
   const day = (n: number) => dataStart.plus({ hours: n * 24 });
 
+  let dataSet: ReturnType<typeof DataSet.create>;
+
   beforeEach(() => {
-    const dataSet = DataSet.create();
+    dataSet = DataSet.create();
     addAttributeToDataSet(dataSet, { name: "windowStart" });
     addAttributeToDataSet(dataSet, { name: "windowEnd" });
     addAttributeToDataSet(dataSet, { name: "eventType" });
@@ -64,6 +70,7 @@ describe("EventOverlay", () => {
 
   afterEach(() => {
     mockedGetSharedModelManager.mockReset();
+    mockWidth = undefined;
   });
 
   function renderOverlay(readOnly = false, hiddenTypes: string[] = [], creating = false) {
@@ -89,6 +96,19 @@ describe("EventOverlay", () => {
     const buttons = container.querySelectorAll(".event-label-button");
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toHaveTextContent("2");
+  });
+
+  it("fans labels that would be drawn on one spot, keeping their shapes under them", () => {
+    mockWidth = 1000;
+    addCasesToDataSet(dataSet, [
+      { windowStart: day(1).toISO()!, windowEnd: day(1.5).toISO()!, eventType: "Noise" }
+    ]);
+    const { container } = renderOverlay();
+    const lefts = (selector: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>(selector)).map(el => el.style.left);
+    expect(lefts(".event-label-button").sort())
+      .toEqual(["62.5%", "calc(31.25% + 2.5px)", "calc(31.25% - 2.5px)"].sort());
+    expect(lefts(".event-label-shape")).toEqual(lefts(".event-label-button"));
   });
 
   it("labels each event with its number and its type's shape, centered on the event", () => {

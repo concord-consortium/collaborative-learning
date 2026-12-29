@@ -18,6 +18,15 @@
   }
 }
 
+// Spans the graph's width with no height, so the overlay can measure where its labels fall.
+.event-overlay-measure {
+  left: 0;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  top: 0;
+}
+
 .event-label-shape {
   pointer-events: none;
   position: absolute;
