@@ -113,6 +113,11 @@
       }
     }
 
+    // Chrome gives a focused SVG element a focus ring even after a click.
+    .flowchart-wire:focus:not(:focus-visible) {
+      outline: none;
+    }
+
     // The background breaks the wire under its label. React Flow turns off pointer events for
     // labels; they're turned back on so a click on a label selects its wire.
     .flowchart-wire-label {
