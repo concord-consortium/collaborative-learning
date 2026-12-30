@@ -544,7 +544,37 @@ describe("event views", () => {
       expect(content.prevEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
     });
 
-    it("deletes nothing if the selection moved to another event after the student confirmed", () => {
+    describe("when the deleted event Prev and Next go on from doesn't stay deleted", () => {
+      const sameStart = { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z" };
+      let deletedId: string;
+      beforeEach(() => {
+        mockSharedDataSet = createEventsDataSet([
+          { ...sameStart, eventType: "Earthquake" },
+          { ...sameStart, eventType: "Noise" },
+          { ...sameStart, eventType: "Traffic" }
+        ]);
+        content.selectEvent(1);
+        deletedId = content.deleteSelectedEvent([])!.caseId;
+        expect(content.nextEventToSelect([])?.eventType).toBe("Traffic");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Earthquake");
+      });
+
+      it("starts from the view once a linked table removes its row", () => {
+        mockSharedDataSet!.dataSet.removeCases([deletedId]);
+        expect(content.nextEventToSelect([])?.eventType).toBe("Earthquake");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Traffic");
+      });
+
+      // Undo restores the view by patches, not through setViewRange.
+      it("starts from the view once the delete is undone", () => {
+        mockSharedDataSet!.dataSet.setCaseValues([{ __id__: deletedId, deletedAt: "" }]);
+        expect(content.events).toHaveLength(3);
+        expect(content.nextEventToSelect([])?.eventType).toBe("Earthquake");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Traffic");
+      });
+    });
+
+    it("deletes nothing if the selection moves to another event before the student confirms", () => {
       content.selectEvent(0);
       const confirmed = content.pickedEvent!.caseId;
       content.selectEvent(1);

@@ -97,6 +97,7 @@ export const TimelineContentModel = TileContentModel
     // A deleted event, for Prev and Next to go on from until the view moves. The view left around it
     // overlaps its neighbors, so starting from the view could step backward. Not its number, which
     // a row removed in a linked Table would shift: its row stays, flagged, so its place can be found.
+    // Read through `stepFromEvent`, which drops it once that row is gone or no longer deleted.
     stepFrom: undefined as { caseId: string, startMs: number } | undefined,
   }))
   .views(self => ({
@@ -199,14 +200,22 @@ export const TimelineContentModel = TileContentModel
       const caseId = self.selectedCaseId;
       return caseId ? self.events.find(e => e.caseId === caseId) : undefined;
     },
-    /** Whether `event` comes after `stepFrom` in event order: by start, then by row, as `events` sorts. */
-    isAfterStepFrom(event: TimelineEvent) {
+    // Undoing the delete, or removing its row in a linked Table, leaves `stepFrom` set with the view unmoved.
+    get stepFromEvent() {
+      const dataSet = self.sharedDataSet?.dataSet;
       const from = self.stepFrom;
+      return from && dataSet && isEventDeleted(dataSet, from.caseId) ? from : undefined;
+    }
+  }))
+  .views(self => ({
+    /** Whether `event` comes after `stepFromEvent` in event order: by start, then by row, as `events` sorts. */
+    isAfterStepFrom(event: TimelineEvent) {
+      const from = self.stepFromEvent;
       if (!from) return false;
       const startMs = event.windowStart.toMillis();
       if (startMs !== from.startMs) return startMs > from.startMs;
       const rows = self.sharedDataSet?.dataSet.caseIDMap ?? {};
-      return (rows[event.caseId] ?? 0) > (rows[from.caseId] ?? -1);
+      return rows[event.caseId] > rows[from.caseId];
     }
   }))
   .views(self => ({
@@ -253,7 +262,7 @@ export const TimelineContentModel = TileContentModel
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.find(e => e.index > picked.index);
-      if (self.stepFrom) return shown.find(e => self.isAfterStepFrom(e));
+      if (self.stepFromEvent) return shown.find(e => self.isAfterStepFrom(e));
       const { viewStartTime: start, viewEndTime: end } = self;
       if (!start || !end) return shown[0];
       return shown.find(e => e.windowStart < end && e.windowEnd > start) ?? shown.find(e => e.windowStart >= end);
@@ -262,7 +271,7 @@ export const TimelineContentModel = TileContentModel
       const shown = self.shownEvents(hiddenEventTypes);
       const picked = self.pickedEvent;
       if (picked) return shown.filter(e => e.index < picked.index).pop();
-      if (self.stepFrom) return shown.filter(e => !self.isAfterStepFrom(e)).pop();
+      if (self.stepFromEvent) return shown.filter(e => !self.isAfterStepFrom(e)).pop();
       const { viewStartTime: start, viewEndTime: end } = self;
       if (!start || !end) return shown[shown.length - 1];
       return shown.filter(e => e.windowStart < end && e.windowEnd > start).pop() ??
