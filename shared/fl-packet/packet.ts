@@ -5,7 +5,8 @@
 // single projection can own:
 //
 //   - Order. "The tile above the program" is a thing a student says, so the tiles go out in
-//     reading order. normalize() already walks rowOrder, so the packet inherits it for free.
+//     reading order. normalize() already walks rowOrder, so the packet inherits it for free; the
+//     tiles inside a Question tile are walked here, right after their question.
 //   - Limits. The schema caps tiles at 100, shared models at 20 and run values at 100. Going over
 //     does not make a big packet, it makes an invalid one.
 //   - Omission. Anything dropped that the student would recognize as their own work — by a
@@ -24,6 +25,7 @@
 // spike exists to take, and the caller is better placed to decide what to do about it.
 
 import { normalize } from "../ai-summarizer/ai-summarizer";
+import { questionTileRows } from "../ai-summarizer/ai-tile-summarizer";
 import { DocumentContentSnapshotType } from "../ai-summarizer/ai-summarizer-types";
 import { utf8ByteLength } from "../utf8-byte-length";
 import {
@@ -102,9 +104,22 @@ function droppedCases(sharedModels: ProjectedSharedModel[]): number {
   return dropped;
 }
 
-export function buildContextPacket(
-  opts: BuildContextPacketOptions
-): BuildContextPacketResult {
+/** How many of the tiles inside Question tiles to carry. Each step leaves out more; see buildContextPacket. */
+type EmbeddedTiles = "all" | "programs" | "none";
+
+/**
+ * The tiles inside Question tiles are carried as long as the packet stays within the cap. Past it, the
+ * programs in them are kept and the rest is left out, then those too, so a document that fits without
+ * them is never refused because of them. What is left out is declared.
+ */
+export function buildContextPacket(opts: BuildContextPacketOptions): BuildContextPacketResult {
+  const all = assemblePacket(opts, "all");
+  if (!all.overLimit) return all;
+  const programs = assemblePacket(opts, "programs");
+  return programs.overLimit ? assemblePacket(opts, "none") : programs;
+}
+
+function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles): BuildContextPacketResult {
   const { normalizedModel } = normalize(opts.content);
   const projection = projectSharedModels(
     normalizedModel, opts.content?.sharedModelMap,
@@ -128,32 +143,49 @@ export function buildContextPacket(
   // of a tile the cap later drops would stay behind as evidence that resolves to nothing — the
   // same dangling reference shared_model_ids is filtered above to prevent.
   const allTiles: Array<{ tile: PacketTile; runValues: RunValue[] }> = [];
+  const added = new Set<string>();
+  let embeddedOut = 0;
+  const addTile = (model: any, isEmbedded = false) => {
+    const content = model?.content;
+    // A tile id names one tile, so a second row pointing at the same tile adds nothing.
+    if (!content || added.has(model.id)) return;
+    let tile: PacketTile | undefined;
+    let tileRunValues: RunValue[] = [];
+    if (content.type === "Dataflow") {
+      tile = projectDataflowTile(content, model.id, model.title);
+      tileRunValues = dataflowRunValues(content);
+    } else {
+      // projectTile returns undefined for tiles that do not belong in the packet at all.
+      tile = projectTile(content, model.id, model.title);
+    }
+    if (!tile) return;
+    added.add(model.id);
+    if (isEmbedded && (embedded === "none" || (embedded === "programs" && content.type !== "Dataflow"))) {
+      embeddedOut++;
+      return;
+    }
+    const modelIds = (projection.tileModelIds[model.id] ?? []).filter(id => carried.has(id));
+    if (modelIds.length) tile.shared_model_ids = modelIds;
+    allTiles.push({ tile, runValues: tileRunValues });
+  };
   for (const section of normalizedModel.sections) {
     for (const row of section.rows) {
       for (const { model } of row.tiles) {
-        const content = model?.content;
-        if (!content) continue;
-        let tile: PacketTile | undefined;
-        let tileRunValues: RunValue[] = [];
-        if (content.type === "Dataflow") {
-          tile = projectDataflowTile(content, model.id, model.title);
-          tileRunValues = dataflowRunValues(content);
-        } else {
-          // projectTile returns undefined for tiles that do not belong in the packet at all.
-          tile = projectTile(content, model.id, model.title);
-        }
-        if (!tile) continue;
-        const modelIds = (projection.tileModelIds[model.id] ?? []).filter(id => carried.has(id));
-        if (modelIds.length) tile.shared_model_ids = modelIds;
-        allTiles.push({ tile, runValues: tileRunValues });
+        addTile(model);
+        // The program or the answers a student works on inside a Question tile follow the question
+        // they belong to. Questions cannot nest.
+        questionTileRows(model?.content, opts.content?.tileMap).flat()
+          .filter(inner => inner.content?.type !== "Question")
+          .forEach(inner => addTile(inner, true));
       }
     }
   }
 
   const kept = allTiles.slice(0, kMaxTiles);
   const tiles = kept.map(k => k.tile);
-  if (allTiles.length > kept.length) {
-    omitted.push({ kind: "tiles", count: allTiles.length - kept.length });
+  const tilesOut = allTiles.length - kept.length + embeddedOut;
+  if (tilesOut > 0) {
+    omitted.push({ kind: "tiles", count: tilesOut });
   }
   // Only from the tiles that survived, so no value outlives the tile that gave it meaning.
   const allRunValues = kept.flatMap(k => k.runValues);
