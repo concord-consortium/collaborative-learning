@@ -9,8 +9,7 @@ import { getStationChannelPrefix } from "../../shared/seismic/station-addressing
 function fakeCache(cached: number[] = [], writtenAt = utcDay(2026, 6, 1)) {
   return {
     listStations: jest.fn(async () => [{ network: "AK", station: "K204", channel: "HNZ" }]),
-    scanCachedDays: jest.fn(async () => new Set(cached)),
-    dayWrittenAt: jest.fn(async () => writtenAt),
+    dayWrittenAt: jest.fn(async (_station: unknown, day: number) => cached.includes(day) ? writtenAt : null),
     stationRawBytes: jest.fn(async () => 1234),
     deleteDaysInRange: jest.fn(async () => {}),
   };
@@ -272,7 +271,7 @@ describe("coverage stats", () => {
   /** A cache with no OPFS stations, so the store's stations come only from deps. */
   const emptyCache = () => ({
     listStations: jest.fn(async () => []),
-    scanCachedDays: jest.fn(async () => new Set<number>()),
+    dayWrittenAt: jest.fn(async () => null),
     stationRawBytes: jest.fn(async () => 0),
     deleteDaysInRange: jest.fn(async () => {}),
   });
@@ -499,7 +498,7 @@ describe("update (event generation)", () => {
   /** A cache with no OPFS stations, so the store's stations come only from deps. */
   const emptyCache = () => ({
     listStations: jest.fn(async () => []),
-    scanCachedDays: jest.fn(async () => new Set<number>()),
+    dayWrittenAt: jest.fn(async () => null),
     stationRawBytes: jest.fn(async () => 0),
     deleteDaysInRange: jest.fn(async () => {}),
   });
@@ -728,7 +727,7 @@ describe("update (event generation)", () => {
   it("reconciles raw stats from the cache after the update", async () => {
     const ctx = await primed();
     await ctx.store.updateStation(rc01Key);
-    expect(ctx.cache.scanCachedDays).toHaveBeenCalled();
+    expect(ctx.cache.dayWrittenAt).toHaveBeenCalled();
     expect(ctx.cache.stationRawBytes).toHaveBeenCalled();
   });
 
@@ -847,7 +846,7 @@ describe("busy lockout", () => {
   /** A cache with no OPFS stations, so the store's stations come only from deps. */
   const emptyCache = () => ({
     listStations: jest.fn(async () => []),
-    scanCachedDays: jest.fn(async () => new Set<number>()),
+    dayWrittenAt: jest.fn(async () => null),
     stationRawBytes: jest.fn(async () => 0),
     deleteDaysInRange: jest.fn(async () => {}),
   });
@@ -1021,7 +1020,7 @@ describe("envelope coverage", () => {
     // A cache with no OPFS stations, so the store's stations come only from the catalog.
     const emptyCache = {
       listStations: jest.fn(async () => []),
-      scanCachedDays: jest.fn(async () => new Set<number>()),
+      dayWrittenAt: jest.fn(async () => null),
       stationRawBytes: jest.fn(async () => 0),
       deleteDaysInRange: jest.fn(async () => {}),
     };

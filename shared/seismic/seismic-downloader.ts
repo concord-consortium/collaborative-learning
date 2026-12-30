@@ -86,8 +86,8 @@ export async function downloadRange(
       }
     });
 
-    // A file written before its day settled may have gaps that EarthScope has filled in since,
-    // so that day is downloaded again.
+    // Days with a saved file: `cached` ones are used as they are; `earlierFile` ones are downloaded
+    // again, and their file is used if that fails.
     const cached = new Set<number>();
     const earlierFile = new Set<number>();
     const nowSec = Date.now() / 1000;

@@ -20,8 +20,8 @@ function makeStore(deleteDaysInRange = jest.fn(async () => {})) {
   const store = new SeismicAdminStore({
     cache: {
       listStations: async () => [opfsStation],
-      scanCachedDays: async () => new Set<number>([1, 2, 3]),
-      dayWrittenAt: async () => 30 * 86400, // long after days 1-3 ended
+      // Files for days 1-3, written long after those days ended
+      dayWrittenAt: async (_station: unknown, day: number) => day >= 1 && day <= 3 ? 30 * 86400 : null,
       stationRawBytes: async () => 1536,
       deleteDaysInRange,
     } as any,
@@ -75,7 +75,7 @@ describe("StationSection coverage rows", () => {
     const store = new SeismicAdminStore({
       cache: {
         listStations: async () => [opfsStation],
-        scanCachedDays: async () => new Set<number>(),
+        dayWrittenAt: async () => null,
         stationRawBytes: async () => 0,
         deleteDaysInRange: jest.fn(async () => {}),
       } as any,

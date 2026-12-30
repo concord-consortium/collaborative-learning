@@ -19,8 +19,7 @@ import { getUncoveredRanges, loadEvents } from "../models/stores/seismic/seismic
 import { loadFilters, saveFilters } from "./utils/admin-persistence";
 import { mergeStations, missingDayCount, getStationLabel } from "./utils/seismic-admin-utils";
 
-type AdminCache = Pick<SeismicCache,
-  "listStations" | "scanCachedDays" | "dayWrittenAt" | "stationRawBytes" | "deleteDaysInRange">;
+type AdminCache = Pick<SeismicCache, "listStations" | "dayWrittenAt" | "stationRawBytes" | "deleteDaysInRange">;
 
 export interface DownloadUpdate {
   completed: number;
@@ -473,12 +472,14 @@ export class SeismicAdminStore {
     const { firstDay, lastDay } = this;
     if (firstDay === undefined || lastDay === undefined) return;
 
-    const cachedDays = await this.cache.scanCachedDays(s, firstDay, lastDay);
     const bytes = await this.cache.stationRawBytes(s, firstDay, lastDay);
     const nowSec = Date.now() / 1000;
+    const cachedDays = new Set<number>();
     let currentDays = 0;
-    for (const day of cachedDays) {
+    for (let day = firstDay; day <= lastDay; day++) {
       const writtenAt = await this.cache.dayWrittenAt(s, day);
+      if (writtenAt === null) continue;
+      cachedDays.add(day);
       if (!dayNeedsDownload(dayRange(day).end, writtenAt, nowSec)) currentDays++;
     }
     const missingCount = missingDayCount(currentDays, firstDay, lastDay);

@@ -176,7 +176,7 @@ CloudFront keeps the proxy's replies for a year, so newer data is asked for on t
 
 The two paths share CloudFront's stored replies: a reply stored through one path can be served through the other, past the `live` path's five minutes. So the client also keeps their URLs apart. Requests on the `live` path send times with milliseconds, and requests on the `cached` path send them without.
 
-The day downloader applies the same rule to its own files: a day whose file was written before the week was up is downloaded again, and the new file replaces the old one. See "OPFS for persistent caching" in [browser-seismic-downloader.md](browser-seismic-downloader.md) for the details.
+The day downloader applies the same rule to its own files: a day whose file was written before the week was up is downloaded again once the file is an hour old, and the new file replaces the old one. See "OPFS for persistent caching" in [browser-seismic-downloader.md](browser-seismic-downloader.md) for the details.
 
 ## Missing and partial data
 
