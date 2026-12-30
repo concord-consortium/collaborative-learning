@@ -54,25 +54,47 @@ Today the tile holds a single `selectedModelUrl` and a run processes exactly one
 selectedModelUrl: types.maybe(types.string)
 ```
 
-with
+with a set of URLs. MST has no set type, so it is a map from metadata URL to `true`:
 
 ```ts
-selectedModelUrls: types.array(types.string)
+selectedModelUrls: types.map(types.literal(true))
 ```
 
-A `preProcessSnapshot` converts a saved `selectedModelUrl: "x"` to `selectedModelUrls: ["x"]` and
-drops the old key, so existing documents open with their model still selected.
+A URL is selected when it is a key of the map; deselecting deletes the key. Saved, it reads
+`"selectedModelUrls": { "https://…/compact-v2/metadata.json": true }`.
 
-**Order.** The array is stored in the order the student clicked. Wherever order matters — the run
-sequence and the closed dropdown's text — the tile uses the order of the unit's `models` list
-instead, through one view:
+A map is used rather than an array for two reasons. It cannot hold a URL twice. And each toggle is
+a patch on that URL's own key, so two students toggling different models in a group document do
+not collide on array indexes.
+
+**Order.** The map's own order is not used. Wherever order matters — the run sequence and the
+closed dropdown's text — the tile uses the order of the unit's `models` list, through one view:
 
 ```ts
-get selectedModels(): ModelListEntry[]   // config order, filtered to selected URLs
+get selectedModels(): ModelListEntry[]
 ```
 
-A selected URL that is no longer in the unit config is ignored by this view. It stays in the saved
-array, so the selection returns if the config entry does.
+It returns the unit's `models` entries whose URL is selected, in config order. A selected URL that
+is not in the unit config follows them, labeled with the model folder name from its URL (for
+example `compact-v2`). Such a model still runs, as an unlisted `selectedModelUrl` does today, and
+the dropdown lists it so the student can deselect it.
+
+### Converting saved documents
+
+This is a change to the tile's saved format, so it follows
+[tile-schema-changes.md](../../tile-schema-changes.md). Without that, playback of an older
+document's history stops at the first entry that touches `selectedModelUrl`.
+
+- The content gains a `version` property, `"2"`. Content saved before this has none and is read as
+  version `"1"`.
+- A plain function on JSON, `convertWaveRunnerTileSnapshot`, takes a version 1 tile to version 2:
+  `selectedModelUrl: "x"` becomes `selectedModelUrls: { "x": true }`, the old key is dropped, and
+  `version` is set. A version 1 tile with no model selected only gains the version. JSON at a
+  version the release does not know returns `undefined`.
+- The tile registers `schemaVersion` with that function, and a `tileSnapshotPreProcessor` that
+  calls it, so a pasted old tile converts the same way.
+- A fixture of a version 1 tile with version 1 history, and a crossing test over it, prove
+  playback works across the change.
 
 ### Model metadata
 
@@ -200,14 +222,18 @@ run stops:
 Jest only; no Cypress spec is added.
 
 - **`wave-runner-content.test.ts`**
-  - A snapshot with `selectedModelUrl` loads as a one-element `selectedModelUrls`.
-  - `toggleModel` adds and removes, and clears the events table and a paused run.
-  - `selectedModels` follows config order and ignores URLs missing from the config.
+  - `toggleModel` adds and removes a key, and clears the events table and a paused run.
+  - `selectedModels` follows config order, with URLs missing from the config after them.
   - A two-model run processes the models in config order and writes rows with each model's label.
   - Two models reporting the same event type for the same window produce two rows.
   - Pause during the first model leaves the second unstarted; a second Run completes both.
   - A failure in the second model sets `runError` naming it and writes no rows.
   - `runStatusPrefix` is empty with one model and names the current model with two.
+- **`wave-runner-conversion.test.ts`** (new)
+  - `convertWaveRunnerTileSnapshot` converts a version 1 tile with and without a selected model,
+    returns a version 2 tile unchanged, and declines an unknown version.
+  - Crossing test: a version 1 document with version 1 history loads, takes a new edit, and plays
+    back to its start and forward to its end with no playback failures.
 - **`custom-select.test.tsx`**
   - In `multiSelect` mode a click and an Enter key press toggle an item and leave the list open.
   - The header joins the selected items' text; `title` overrides it.
