@@ -122,8 +122,9 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     cy.get(".canvas-area .table-tool").should("contain.text", "Traffic").and("contain.text", "student");
   });
 
-  it("keeps a view under 6 minutes, opening a window a quarter of it", () => {
-    // Each Zoom In halves the view: eight take one day to under 6 minutes, around noon.
+  it("keeps a view of 6 minutes or less and opens a window a quarter as wide", () => {
+    // Each Zoom In halves the view, so eight of them narrow one day to 5 minutes 37.5 seconds,
+    // still centered on noon.
     for (let i = 0; i < 8; i++) {
       cy.get(".tile-toolbar .toolbar-button.zoom-in").filter(":visible").click();
     }
@@ -152,8 +153,8 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     tile().find(".range-duration").should("have.text", "1 day");
     tile().find(".event-label-button").should("have.length", 4).should($buttons => {
       const lefts = [...$buttons].map(b => b.getBoundingClientRect().left).sort((a, b) => a - b);
-      // Fanned, not spread: at least 5px of the covered label shows, but the two still overlap.
-      expect(lefts[1] - lefts[0]).to.be.within(5, 20);
+      // Fanned 5px apart, give or take the browser's rounding, so the two still overlap.
+      expect(lefts[1] - lefts[0]).to.be.within(4.5, 20);
     });
   });
 

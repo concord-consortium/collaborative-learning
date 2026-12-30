@@ -839,6 +839,20 @@ describe("event views", () => {
     expect(content.viewRangeSeconds).toBeCloseTo(5400, 0);
   });
 
+  it("selectEvent shows a very short event in the closest view, not a closer one", () => {
+    mockSharedDataSet = createEventsDataSet([
+      { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:00:00.100Z", eventType: "Earthquake" },
+    ]);
+    content.fitToData();
+    content.selectEvent(0);
+    expect(content.viewRangeSeconds).toBe(kMinViewRangeSeconds);
+    expect(content.viewStartTime!.toUTC().toISO()).toBe("2026-02-01T00:59:59.050Z");
+    // So a new event's window, started there, is all on screen.
+    content.startCreatingEvent();
+    content.beginPendingEvent(content.viewStartTime!);
+    expect(content.pendingEvent!.startMs).toBe(content.viewStartMs);
+  });
+
   it("selectNextEvent adjusts view to show selected event", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
@@ -1338,20 +1352,45 @@ describe("creating an event", () => {
     expect(content.pendingEvent).toEqual({ startMs: click.toMillis() - 15_000, endMs: click.toMillis() + 15_000 });
   });
 
-  it("moves the window in from the side of a view it keeps, so all of it is on screen", () => {
-    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
-    content.zoomToSeconds(120, click);
+  // Where a first event leaves the view, so where a second one starts.
+  it("keeps a view of exactly 6 minutes", () => {
+    const middle = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.zoomToSeconds(kNewEventViewSeconds, middle);
     const { viewStartMs } = content;
+    const click = middle.plus({ seconds: 60 });
     content.startCreatingEvent();
-    content.beginPendingEvent(DateTime.fromMillis(viewStartMs! + 1000));
-    expect(content.pendingEvent).toEqual({ startMs: viewStartMs, endMs: viewStartMs! + 30_000 });
+    content.beginPendingEvent(click);
+    finishAnimation();
+    expect(content.viewStartMs).toBe(viewStartMs);
+    expect(content.pendingEvent).toEqual({ startMs: click.toMillis() - 45_000, endMs: click.toMillis() + 45_000 });
   });
 
-  it("never opens a window shorter than half a second, even at the edge of the data", () => {
-    content.zoomToSeconds(2, dataStart);
+  it("moves the window in from either side of a view it keeps, so all of it is on screen", () => {
+    const click = DateTime.fromISO("2026-02-01T12:00:00.000Z");
+    content.zoomToSeconds(120, click);
+    const viewStartMs = content.viewStartMs!;
     content.startCreatingEvent();
-    content.beginPendingEvent(dataStart);
+    content.beginPendingEvent(DateTime.fromMillis(viewStartMs + 1000));
+    expect(content.pendingEvent).toEqual({ startMs: viewStartMs, endMs: viewStartMs + 30_000 });
+    content.beginPendingEvent(DateTime.fromMillis(viewStartMs + 119_000));
+    expect(content.pendingEvent).toEqual({ startMs: viewStartMs + 90_000, endMs: viewStartMs + 120_000 });
+  });
+
+  it("never opens a window shorter than half a second, however close the view", () => {
+    content.setViewRange(dataStart, dataStart.plus({ seconds: 1 }));
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataStart.plus({ seconds: 0.5 }));
+    expect(content.pendingEvent).toEqual({ startMs: dataStart.toMillis() + 250, endMs: dataStart.toMillis() + 750 });
+  });
+
+  it("grows a window that an edge of the data cuts short to half a second, on its other side", () => {
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataStart.minus({ seconds: 44.8 }));
     expect(content.pendingEvent).toEqual({ startMs: dataStart.toMillis(), endMs: dataStart.toMillis() + 500 });
+    content.fitToData();
+    content.startCreatingEvent();
+    content.beginPendingEvent(dataEnd.plus({ seconds: 44.8 }));
+    expect(content.pendingEvent).toEqual({ startMs: dataEnd.toMillis() - 500, endMs: dataEnd.toMillis() });
   });
 
   it("cancel after a start that kept the view leaves the view where it was", () => {
@@ -1360,8 +1399,11 @@ describe("creating an event", () => {
     const { viewStartMs } = content;
     content.startCreatingEvent();
     content.beginPendingEvent(click);
+    const { viewStartTimeISO } = content;
     content.cancelEventCreation();
-    finishAnimation();
+    // Nothing to animate, and nothing rewritten.
+    expect(jest.getTimerCount()).toBe(0);
+    expect(content.viewStartTimeISO).toBe(viewStartTimeISO);
     expect(content.viewStartMs).toBe(viewStartMs);
     expect(content.viewRangeSeconds).toBe(120);
   });

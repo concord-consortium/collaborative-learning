@@ -525,7 +525,13 @@ export const TimelineContentModel = TileContentModel
     cancelEventCreation(restoreView = true) {
       const saved = self.viewBeforePending;
       if (restoreView && saved?.startISO && saved.endISO) {
-        self.animateViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
+        const start = DateTime.fromISO(saved.startISO);
+        const end = DateTime.fromISO(saved.endISO);
+        const settled = self.settledViewRange();
+        const moved = !settled.startISO || !settled.endISO ||
+          +DateTime.fromISO(settled.startISO) !== +start || +DateTime.fromISO(settled.endISO) !== +end;
+        // A kept view that was never moved has nowhere to go back to.
+        if (moved) self.animateViewRange(start, end);
       }
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
@@ -559,8 +565,15 @@ export const TimelineContentModel = TileContentModel
       self.settleViewAnimation();
       const event = self.selectedEvent;
       if (!event) return;
-      // Adjust view to show the event with 25% padding
       const durationSeconds = event.windowEnd.diff(event.windowStart, "seconds").seconds;
+      // A very short event gets the closest view there is, not a closer one.
+      if (durationSeconds * 1.5 < kMinViewRangeSeconds) {
+        const middle = event.windowStart.plus({ seconds: durationSeconds / 2 });
+        const range = self.zoomedRange(kMinViewRangeSeconds, middle);
+        if (range) self.setViewRange(range.start, range.end);
+        return;
+      }
+      // Adjust view to show the event with 25% padding
       const paddingSeconds = durationSeconds * 0.25;
       let newStart = event.windowStart.minus({ seconds: paddingSeconds });
       let newEnd = event.windowEnd.plus({ seconds: paddingSeconds });
@@ -598,7 +611,7 @@ export const TimelineContentModel = TileContentModel
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
     },
-    // A view already this close keeps its detail: the window takes the share of it that 90 seconds
+    // A view of 6 minutes or less keeps its detail: the window takes the share of it that 90 seconds
     // takes of 6 minutes, instead of the view zooming out to 6 minutes.
     beginPendingEvent(center: DateTime) {
       const { dataStartTime, dataEndTime } = self;

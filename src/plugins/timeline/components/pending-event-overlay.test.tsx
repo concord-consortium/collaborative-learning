@@ -244,6 +244,18 @@ describe("PendingEventOverlay", () => {
     });
   });
 
+  it("reads the edges' times to the tenth of a second in a close view, so they differ", () => {
+    const { content } = renderOverlay({ pending: false });
+    act(() => {
+      content.zoomToSeconds(2, center);
+      content.startCreatingEvent();
+      content.beginPendingEvent(center);
+    });
+    const text = (name: string) => screen.getByRole("slider", { name }).getAttribute("aria-valuetext");
+    expect(text("Event start")).toContain(":59.7");
+    expect(text("Event end")).toContain(":00.2");
+  });
+
   it("writes a dragged edge to the model only when the drag ends", () => {
     const { content, container } = renderOverlay();
     const overlay = container.querySelector<HTMLElement>(".pending-event-overlay")!;
