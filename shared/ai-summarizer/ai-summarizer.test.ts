@@ -451,6 +451,26 @@ describe('ai-summarizer', () => {
           expect(result).toContain('# Question Response');
         });
 
+        it('should skip a response row entry whose tile is missing', () => {
+          const withMissing = JSON.parse(JSON.stringify(content));
+          withMissing.tileMap.tile1.content = {
+            type: 'Question',
+            rowOrder: ['qRow1', 'qRow2'],
+            rowMap: {
+              qRow1: { tiles: [{ tileId: 'prompt' }] },
+              qRow2: { tiles: [{ tileId: 'gone' }, { tileId: 'response' }] }
+            }
+          };
+          withMissing.tileMap = {
+            ...withMissing.tileMap,
+            prompt: { id: 'prompt', content: { type: 'Text', format: 'plain', text: 'Why is the sky blue?' } },
+            response: { id: 'response', content: { type: 'Text', format: 'plain', text: 'Light scatters.' } }
+          };
+          const result = documentSummarizer(withMissing, {});
+          expect(result).toContain('# Question Response');
+          expect(result).toContain("This tile's id is `response`.");
+        });
+
         it('should name the prompt tile id, so what is inside it can be cited', () => {
           // The prompt is summarized by calling tileSummary directly rather than going through
           // tilesSummary, which is the only place the id line is emitted. A drawing used as a
