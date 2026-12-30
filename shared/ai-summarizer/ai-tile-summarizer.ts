@@ -101,9 +101,6 @@ function questionBodyFromInlineTiles(
   return result;
 }
 
-// A runtime document has rows/tiles already expanded into rowOrder/rowMap/tileMap -- RowList does
-// that expansion once an authored `tiles` array is loaded into MST, so a live document never has
-// the inlined shape questionBodyFromInlineTiles handles.
 /**
  * The tiles in a Question tile's own rows, one array per row, in reading order. They are in the
  * document's tileMap but reached only through the question's rowOrder, which normalize() does not walk.
@@ -116,6 +113,9 @@ export function questionTileRows(content: any, tileMap?: TileMap): any[][] {
     .map((row: any) => (row.tiles ?? []).map((entry: any) => tileMap?.[entry.tileId]).filter(Boolean));
 }
 
+// A runtime document has rows/tiles already expanded into rowOrder/rowMap/tileMap -- RowList does
+// that expansion once an authored `tiles` array is loaded into MST, so a live document never has
+// the inlined shape questionBodyFromInlineTiles handles.
 function questionBodyFromRows({ dataSets, tile, headingLevel, tileMap, options }: TileHandlerParams): string {
   // The prompt is not stored explicitly in the question tile: it is the first tile of the first row.
   const [promptRow, ...responseRows] = questionTileRows(tile.model.content, tileMap);
