@@ -454,6 +454,7 @@ In addition, if shared variables are configured in unit, it supports additional 
 
 Common toolbar framework. Default buttons:
 
+- `select`: mode for selecting and moving shapes and wires; on by default and after anything is added
 - `rectangle`: adds a rectangle
 - `diamond`: adds a diamond
 - `wire`: mode for connecting shapes with wires that have no arrowheads

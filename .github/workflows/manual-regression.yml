@@ -51,6 +51,7 @@ on:
           - functional/tile_tests/drawing_tool_spec.js
           - functional/tile_tests/duplicate_tile_spec.js
           - functional/tile_tests/expression_tool_spec.js
+          - functional/tile_tests/flowchart_tile_spec.js
           - functional/tile_tests/geometry_tool_spec.js
           - functional/tile_tests/geometry_table_integraton_test_spec.js
           - functional/tile_tests/highlight_references_spec.js
