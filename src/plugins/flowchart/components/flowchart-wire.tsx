@@ -2,15 +2,16 @@ import React, { useLayoutEffect, useRef } from "react";
 import { BaseEdge, EdgeLabelRenderer, EdgeProps, EdgeTypes, getSmoothStepPath, Position } from "reactflow";
 import { defaultFontSize, defaultFontStack } from "../../../components/constants";
 import { kFlowchartLabelLineHeight, layoutWireLabel } from "../flowchart-label";
-import { kWireClass, kWireLabelClass } from "./flowchart-dom";
+import { getCanvas, kPointClass, kWireClass, kWireLabelClass } from "./flowchart-dom";
 import {
-  focusNeighbor, IFlowchartLabelEditor, kFlowchartShapeStyle, kSelectionColor, LabelEditor
+  focusNeighbor, IFlowchartLabelEditor, kFlowchartShapeStyle, kHoverColor, kSelectionColor, LabelEditor
 } from "./flowchart-nodes";
 
 export interface IFlowchartWireData {
   text: string;
   editor?: IFlowchartLabelEditor;
   ariaLabel?: string;
+  hovered?: boolean;
 }
 
 /** What a screen reader calls a wire: the shapes it connects, named as they are, and its label. */
@@ -73,11 +74,21 @@ function FlowchartWire({
       if (wire?.contains(document.activeElement)) focusNeighbor(wire);
     };
   }, []);
+  // A new wire is selected, so it takes focus from the point that finished it. That way Enter edits its
+  // label. This runs before the point's shape would take focus (see ShapeNode), as wires render first.
+  const selectedOnMount = useRef(selected);
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (selectedOnMount.current && focused?.classList.contains(kPointClass)
+        && getCanvas(focused) === getCanvas(wireRef.current)) {
+      wireRef.current?.focus();
+    }
+  }, []);
   const isLoop = source === target && sourceHandleId === targetHandleId;
   const [path, labelX, labelY] = isLoop
     ? loopPath(sourceX, sourceY, sourcePosition)
     : getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const { text = "", editor, ariaLabel } = data ?? {};
+  const { text = "", editor, ariaLabel, hovered } = data ?? {};
   // A wire Tab reaches is a toggle button to a screen reader, pressed while it's selected, as a shape is.
   const a11yProps = ariaLabel
     ? { tabIndex: 0, role: "button", "aria-label": ariaLabel, "aria-pressed": !!selected }
@@ -96,8 +107,9 @@ function FlowchartWire({
   return (
     <>
       <g className={kWireClass} data-wireid={id} data-source={source} ref={wireRef} {...a11yProps}>
-        {selected &&
-          <path d={path} fill="none" stroke={kSelectionColor}
+        {(selected || hovered) &&
+          <path d={path} fill="none" stroke={selected ? kSelectionColor : kHoverColor}
+            data-testid={selected ? undefined : "flowchart-wire-hover"}
             strokeWidth={kSelectionBandWidth} strokeOpacity={kSelectionBandOpacity} strokeLinecap="round"
             pointerEvents="none" />
         }
@@ -105,7 +117,7 @@ function FlowchartWire({
           style={{ stroke: kFlowchartShapeStyle.stroke, strokeWidth: kFlowchartShapeStyle.strokeWidth }} />
       </g>
       {(text || editor) &&
-        // Clicks on the label reach the wire's handlers, since React events bubble out of the portal.
+        // Clicks and hovers on the label reach the wire's handlers, since React events bubble out of the portal.
         <EdgeLabelRenderer>
           <div className={kWireLabelClass} data-wireid={id}
               style={{

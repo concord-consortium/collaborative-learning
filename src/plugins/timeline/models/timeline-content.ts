@@ -11,7 +11,9 @@ import { SharedDataSet, SharedDataSetType } from "../../../models/shared/shared-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { IDataSet } from "../../../models/data/data-set";
 import { TimelineEvent, eventColorWord, kTimelineTileType } from "../timeline-types";
-import { addStudentEvent, createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
+import {
+  addStudentEvent, createEventsDataSet, deleteEvent, getEventSource, isEventDeleted
+} from "../../shared-seismogram/events-table";
 
 export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 360;
@@ -46,6 +48,7 @@ function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
   }
   const events: TimelineEvent[] = [];
   for (const c of ds.cases) {
+    if (isEventDeleted(ds, c.__id__)) continue;
     const windowStart = DateTime.fromISO(ds.getStrValue(c.__id__, windowStartAttr.id));
     const windowEnd = DateTime.fromISO(ds.getStrValue(c.__id__, windowEndAttr.id));
     const eventType = ds.getStrValue(c.__id__, eventTypeAttr.id);
@@ -60,7 +63,7 @@ function readEvents(ds: IDataSet | undefined): TimelineEvent[] {
 function typesInCaseOrder(ds: IDataSet | undefined): string[] {
   const attr = ds?.attrFromName("eventType");
   if (!ds || !attr) return [];
-  return ds.cases.map(c => ds.getStrValue(c.__id__, attr.id));
+  return ds.cases.filter(c => !isEventDeleted(ds, c.__id__)).map(c => ds.getStrValue(c.__id__, attr.id));
 }
 
 export const TimelineContentModel = TileContentModel
@@ -72,6 +75,11 @@ export const TimelineContentModel = TileContentModel
     hiddenEventTypes: types.array(types.string),
     markerTimeISO: types.maybe(types.string),
     selectedEventIndex: types.optional(types.number, 0),
+    // `selectedEventIndex` is where the view was focused last; an event is selected only once the
+    // student picks one, and until they zoom out or delete it, or the view is fit to the data. Held
+    // by case id, so a row added or removed elsewhere can't move the selection onto another event,
+    // and saved so that Undo brings it back with the view.
+    selectedCaseId: types.maybe(types.string),
   })
   .volatile(self => ({
     hoverTime: undefined as DateTime | undefined,
@@ -86,6 +94,11 @@ export const TimelineContentModel = TileContentModel
       startISO?: string, endISO?: string, savedStartISO?: string, savedEndISO?: string
     } | undefined,
     viewPreviewDepth: 0,
+    // A deleted event, for Prev and Next to go on from until the view moves. The view left around it
+    // overlaps its neighbors, so starting from the view could step backward. Not its number, which
+    // a row removed in a linked Table would shift: its row stays, flagged, so its place can be found.
+    // Read through `stepFromEvent`, which drops it once that row is gone or no longer deleted.
+    stepFrom: undefined as { caseId: string, startMs: number } | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -182,6 +195,27 @@ export const TimelineContentModel = TileContentModel
      */
     shownEvents(hiddenEventTypes: string[]): TimelineEvent[] {
       return self.events.filter(e => !hiddenEventTypes.includes(e.eventType));
+    },
+    get pickedEvent(): TimelineEvent | undefined {
+      const caseId = self.selectedCaseId;
+      return caseId ? self.events.find(e => e.caseId === caseId) : undefined;
+    },
+    // Undoing the delete, or removing its row in a linked Table, leaves `stepFrom` set with the view unmoved.
+    get stepFromEvent() {
+      const dataSet = self.sharedDataSet?.dataSet;
+      const from = self.stepFrom;
+      return from && dataSet && isEventDeleted(dataSet, from.caseId) ? from : undefined;
+    }
+  }))
+  .views(self => ({
+    /** Whether `event` comes after `stepFromEvent` in event order: by start, then by row, as `events` sorts. */
+    isAfterStepFrom(event: TimelineEvent) {
+      const from = self.stepFromEvent;
+      if (!from) return false;
+      const startMs = event.windowStart.toMillis();
+      if (startMs !== from.startMs) return startMs > from.startMs;
+      const rows = self.sharedDataSet?.dataSet.caseIDMap ?? {};
+      return rows[event.caseId] > rows[from.caseId];
     }
   }))
   .views(self => ({
@@ -222,22 +256,40 @@ export const TimelineContentModel = TileContentModel
     },
     // Prev and Next walk the shown events, so a switched-off type is stepped over rather than
     // being zoomed to by `focusEvent` and left invisible. Numbering is untouched: an event keeps
-    // its index in the full list however many types are off.
-    // Off while an event is being created: selecting another event moves the view away from it.
-    canSelectPrev(hiddenEventTypes: string[]) {
-      if (self.isCreatingEvent) return false;
-      return self.shownEvents(hiddenEventTypes).some(e => e.index < self.selectedEventIndex);
+    // its index in the full list however many types are off. With nothing selected they start from
+    // what is on screen: the first or last event in view, else the next one in event order beyond it.
+    nextEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const shown = self.shownEvents(hiddenEventTypes);
+      const picked = self.pickedEvent;
+      if (picked) return shown.find(e => e.index > picked.index);
+      if (self.stepFromEvent) return shown.find(e => self.isAfterStepFrom(e));
+      const { viewStartTime: start, viewEndTime: end } = self;
+      if (!start || !end) return shown[0];
+      return shown.find(e => e.windowStart < end && e.windowEnd > start) ?? shown.find(e => e.windowStart >= end);
     },
-    canSelectNext(hiddenEventTypes: string[]) {
-      if (self.isCreatingEvent) return false;
-      return self.shownEvents(hiddenEventTypes).some(e => e.index > self.selectedEventIndex);
+    prevEventToSelect(hiddenEventTypes: string[]): TimelineEvent | undefined {
+      const shown = self.shownEvents(hiddenEventTypes);
+      const picked = self.pickedEvent;
+      if (picked) return shown.filter(e => e.index < picked.index).pop();
+      if (self.stepFromEvent) return shown.filter(e => !self.isAfterStepFrom(e)).pop();
+      const { viewStartTime: start, viewEndTime: end } = self;
+      if (!start || !end) return shown[shown.length - 1];
+      return shown.filter(e => e.windowStart < end && e.windowEnd > start).pop() ??
+        shown.filter(e => e.windowEnd <= start).pop();
     },
     // The label keeps the selected event's number even when its type is switched off and nothing
     // is drawn for it. Clearing the selection instead would move the view out from under a reader
     // who only meant to filter the key.
     get selectedEventLabel() {
       if (self.events.length === 0) return "Event";
-      return `Event ${self.selectedEventIndex + 1}`;
+      return `Event ${(self.pickedEvent?.index ?? self.selectedEventIndex) + 1}`;
+    },
+    // Between Prev and Next. The total counts every event, shown or not, as the numbers do.
+    get eventPositionLabel() {
+      const count = self.events.length;
+      const picked = self.pickedEvent;
+      if (!picked) return count === 1 ? "1 event" : `${count} events`;
+      return `Event ${picked.index + 1} of ${count}`;
     },
     timeToViewPct(time: DateTime): number | undefined {
       const { viewStartMs, viewRangeMs } = self;
@@ -262,6 +314,30 @@ export const TimelineContentModel = TileContentModel
       const { markerTime, dataStartTime, dataEndTime } = self;
       if (!markerTime || !dataStartTime || !dataEndTime) return false;
       return markerTime >= dataStartTime && markerTime <= dataEndTime;
+    }
+  }))
+  .views(self => ({
+    canSelectPrev(hiddenEventTypes: string[]) {
+      return !!self.prevEventToSelect(hiddenEventTypes);
+    },
+    canSelectNext(hiddenEventTypes: string[]) {
+      return !!self.nextEventToSelect(hiddenEventTypes);
+    },
+    // Only an event the student can see: a pan can take the selected event out of view.
+    canDeleteSelectedEvent(hiddenEventTypes: string[]) {
+      const event = self.pickedEvent;
+      return !self.isCreatingEvent && !!event && !hiddenEventTypes.includes(event.eventType) &&
+        self.visibleEvents.some(e => e.index === event.index);
+    },
+    /**
+     * The drawn event whose window holds `time`, or ends less than `slopMs` before it; where windows
+     * overlap, the last drawn, which is on top.
+     */
+    eventAt(time: DateTime, hiddenEventTypes: string[], slopMs = 0): TimelineEvent | undefined {
+      const ms = time.toMillis();
+      const hits = self.visibleEvents.filter(e => !hiddenEventTypes.includes(e.eventType) &&
+        e.windowStart.toMillis() <= ms && ms <= e.windowEnd.toMillis() + slopMs);
+      return hits[hits.length - 1];
     }
   }))
   .views(self => ({
@@ -316,6 +392,7 @@ export const TimelineContentModel = TileContentModel
     },
     setViewRange(start: DateTime, end: DateTime) {
       if (!isValidDateTime(start) || !isValidDateTime(end) || start >= end) return;
+      self.stepFrom = undefined;
       const startISO = start.toISO() ?? undefined;
       const endISO = end.toISO() ?? undefined;
       if (self.viewPreview) {
@@ -429,12 +506,6 @@ export const TimelineContentModel = TileContentModel
     };
   })
   .actions(self => ({
-    fitToData() {
-      self.settleViewAnimation();
-      if (self.dataStartTime && self.dataEndTime) {
-        self.setViewRange(self.dataStartTime, self.dataEndTime);
-      }
-    },
     zoomToSeconds(seconds: number, center: DateTime) {
       self.settleViewAnimation();
       const range = self.zoomedRange(seconds, center);
@@ -450,9 +521,10 @@ export const TimelineContentModel = TileContentModel
     setPendingEventType(eventType: string) {
       if (self.pendingEvent) self.pendingEvent = { ...self.pendingEvent, eventType };
     },
-    cancelEventCreation() {
+    /** `restoreView` is false when the caller is about to move the view itself. */
+    cancelEventCreation(restoreView = true) {
       const saved = self.viewBeforePending;
-      if (saved?.startISO && saved.endISO) {
+      if (restoreView && saved?.startISO && saved.endISO) {
         self.animateViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
       }
       self.pendingEvent = undefined;
@@ -521,6 +593,8 @@ export const TimelineContentModel = TileContentModel
     zoom(factor: number, center?: DateTime) {
       self.settleViewAnimation();
       if (!self.viewStartTime || self.viewRangeSeconds == null) return;
+      // Zooming out lets go of the selected event, as View All does: deleting is for an event in close-up.
+      if (factor > 1) self.selectedCaseId = undefined;
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
     },
@@ -570,10 +644,21 @@ export const TimelineContentModel = TileContentModel
       if (self.isCreatingEvent) self.cancelEventCreation();
       self.isPlacingMarker = true;
     },
+    // Leaving an unsaved event behind, as Prev, Next and the event labels do.
+    fitToData() {
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
+      self.selectedCaseId = undefined;
+      self.settleViewAnimation();
+      if (self.dataStartTime && self.dataEndTime) {
+        self.setViewRange(self.dataStartTime, self.dataEndTime);
+      }
+    },
     selectEvent(index: number) {
       const events = self.events;
       if (events.length === 0) return;
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
       self.selectedEventIndex = Math.max(0, Math.min(index, events.length - 1));
+      self.selectedCaseId = events[self.selectedEventIndex].caseId;
       self.focusEvent();
     }
   }))
@@ -594,15 +679,16 @@ export const TimelineContentModel = TileContentModel
         self.hiddenEventTypes.push(eventType);
       }
     },
+    // The target is found before an unsaved event is cancelled, from the view as drawn, as whether
+    // the button is enabled is. Moving on cancels an unsaved event even if no target is left.
     selectNextEvent(hiddenEventTypes: string[]) {
-      if (!self.canSelectNext(hiddenEventTypes)) return;
-      const next = self.shownEvents(hiddenEventTypes).find(e => e.index > self.selectedEventIndex);
+      const next = self.nextEventToSelect(hiddenEventTypes);
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
       if (next) self.selectEvent(next.index);
     },
     selectPrevEvent(hiddenEventTypes: string[]) {
-      if (!self.canSelectPrev(hiddenEventTypes)) return;
-      const shownBefore = self.shownEvents(hiddenEventTypes).filter(e => e.index < self.selectedEventIndex);
-      const prev = shownBefore[shownBefore.length - 1];
+      const prev = self.prevEventToSelect(hiddenEventTypes);
+      if (self.isCreatingEvent) self.cancelEventCreation(false);
       if (prev) self.selectEvent(prev.index);
     },
     /** A Timeline made before the Wave Runner has run has no table until a student saves an event. */
@@ -630,11 +716,31 @@ export const TimelineContentModel = TileContentModel
       });
       if (!caseId) return false;
       const saved = self.events.find(e => e.caseId === caseId);
-      if (saved) self.selectedEventIndex = saved.index;
+      if (saved) {
+        self.selectedEventIndex = saved.index;
+        self.selectedCaseId = saved.caseId;
+      }
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
       self.isCreatingEvent = false;
       return true;
+    },
+    /**
+     * The event deleted, if any. Nothing is selected after; Prev and Next go on from where it was.
+     * `caseId` is the event the student confirmed, which in a group document a teammate can have
+     * selected away from since.
+     */
+    deleteSelectedEvent(hiddenEventTypes: string[], caseId?: string): TimelineEvent | undefined {
+      const dataSet = self.sharedDataSet?.dataSet;
+      const event = self.pickedEvent;
+      if (!dataSet || !event || !self.canDeleteSelectedEvent(hiddenEventTypes)) return undefined;
+      if (caseId !== undefined && caseId !== event.caseId) return undefined;
+      deleteEvent(dataSet, event.caseId, Date.now());
+      // A formula a student gave the deletedAt column recomputes the flag away.
+      if (!isEventDeleted(dataSet, event.caseId)) return undefined;
+      self.selectedCaseId = undefined;
+      self.stepFrom = { caseId: event.caseId, startMs: event.windowStart.toMillis() };
+      return event;
     }
   }));
 

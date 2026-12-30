@@ -7,16 +7,16 @@ import * as portalAuth from "../utils/portal-auth";
 
 function makeStore() {
   const listStations = jest.fn(async () => [{ network: "AK", station: "K204", channel: "HNZ" }]);
-  const scanCachedDays = jest.fn(async () => new Set<number>());
+  const stationRawBytes = jest.fn(async () => 0);
   const store = new SeismicAdminStore({
     cache: {
       listStations,
-      scanCachedDays,
-      stationRawBytes: async () => 0,
+      dayWrittenAt: async () => null,
+      stationRawBytes,
       deleteDaysInRange: async () => {},
     } as any,
   });
-  return { store, listStations, scanCachedDays };
+  return { store, listStations, stationRawBytes };
 }
 
 function renderHeader(store: SeismicAdminStore) {
@@ -42,15 +42,15 @@ describe("AdminHeader", () => {
   });
 
   it("applies a date change immediately", async () => {
-    const { store, scanCachedDays } = makeStore();
+    const { store, stationRawBytes } = makeStore();
     await store.refresh();
-    const scansAfterRefresh = scanCachedDays.mock.calls.length;
+    const loadsAfterRefresh = stationRawBytes.mock.calls.length;
     renderHeader(store);
 
     fireEvent.change(screen.getByLabelText(/Start/), { target: { value: "2026-02-01" } });
 
     expect(store.startDate).toBe("2026-02-01");
-    await waitFor(() => expect(scanCachedDays.mock.calls.length).toBeGreaterThan(scansAfterRefresh));
+    await waitFor(() => expect(stationRawBytes.mock.calls.length).toBeGreaterThan(loadsAfterRefresh));
   });
 
   it("ignores a cleared date input", async () => {
@@ -72,7 +72,7 @@ describe("AdminHeader", () => {
       const store = new SeismicAdminStore({
         cache: {
           listStations: async () => [{ network: "AK", station: "K204", channel: "HNZ" }],
-          scanCachedDays: async () => new Set<number>(),
+          dayWrittenAt: async () => null,
           stationRawBytes: async () => 0,
           deleteDaysInRange: async () => {},
         } as any,
@@ -165,7 +165,7 @@ describe("AdminHeader", () => {
           { network: "AK", station: "K204", channel: "HNZ" },
           { network: "AK", station: "M205", channel: "HNZ" },
         ],
-        scanCachedDays: async () => new Set<number>(),
+        dayWrittenAt: async () => null,
         stationRawBytes: async () => 0,
         deleteDaysInRange: async () => {},
       } as any,

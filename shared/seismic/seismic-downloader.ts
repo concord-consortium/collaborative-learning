@@ -1,12 +1,13 @@
 import { StationData, StationQuery, TimeRange } from "./seismic-types";
 import { EarthscopeOptions } from "./earthscope-client";
-import { daysInRange, dayToISORange } from "./seismic-day";
+import { dayNeedsDownload } from "./raw-data-settle";
+import { dayRange, daysInRange, dayToISORange } from "./seismic-day";
 
 export interface DownloaderDeps {
   fetchAvailability(query: StationQuery, signal?: AbortSignal): Promise<TimeRange[]>;
   fetchRaw(query: StationQuery, signal?: AbortSignal): Promise<ArrayBuffer>;
   cache: {
-    scanCachedDays(station: StationData, startDay: number, endDay: number): Promise<Set<number>>;
+    dayWrittenAt(station: StationData, day: number): Promise<number | null>;
     writeDayChunk(station: StationData, day: number, bytes: ArrayBuffer): Promise<void>;
   };
 }
@@ -26,7 +27,7 @@ export type DownloadRunner = (
   cancel: { onCancel: (fn: () => void) => void }
 ) => void;
 
-// `bytes` is the size of the chunk just written; absent when the day was already cached.
+// `bytes` is the size of the chunk just written; absent when the day's saved file is used.
 export type DownloadEvent = { type: "dayWritten"; day: number; bytes?: number }
   | { type: "dayEmpty"; day: number }
   | { type: "dayError"; day: number; error: string }
@@ -46,7 +47,7 @@ function dayIsAvailable(day: number, ranges: TimeRange[]): boolean {
 }
 
 /**
- * Download every available, uncached day-chunk in [startSec, endSec) into the cache,
+ * Download into the cache every available day-chunk in [startSec, endSec) that needs it,
  * emitting one event per day. Does not throw for per-day failures — those become
  * `dayError` events; a fatal error (e.g. availability failure) becomes `error`.
  */
@@ -85,11 +86,16 @@ export async function downloadRange(
       }
     });
 
-    const firstDay = availableDays[0];
-    const lastDay = availableDays[availableDays.length - 1];
-    const cached = availableDays.length
-      ? await deps.cache.scanCachedDays(stationData, firstDay, lastDay)
-      : new Set<number>();
+    // Days with a saved file: `cached` ones are used as they are; `earlierFile` ones are downloaded
+    // again, and their file is used if that fails.
+    const cached = new Set<number>();
+    const earlierFile = new Set<number>();
+    const nowSec = Date.now() / 1000;
+    for (const day of availableDays) {
+      const writtenAt = await deps.cache.dayWrittenAt(stationData, day);
+      if (writtenAt === null) continue;
+      (dayNeedsDownload(dayRange(day).end, writtenAt, nowSec) ? earlierFile : cached).add(day);
+    }
 
     const total = availableDays.length;
     let completed = 0;
@@ -108,6 +114,16 @@ export async function downloadRange(
     }
     if (cached.size) emitProgress();
 
+    // An earlier file may have gaps, but it's better than no data for the day. It isn't rewritten,
+    // so the next download of this day asks for the data again.
+    const fallBackToEarlierFile = (day: number, problem: string) => {
+      console.warn(`Couldn't download day ${day} of raw seismic data again (${problem}), ` +
+        "so using the copy saved earlier");
+      completed++;
+      onEvent({ type: "dayWritten", day });
+      emitProgress();
+    };
+
     const downloadDay = async (day: number) => {
       const { startISO: dStart, endISO: dEnd } = dayToISORange(day);
       let lastErr = "";
@@ -117,9 +133,11 @@ export async function downloadRange(
           const data = await deps.fetchRaw(
             { ...stationData, startTime: dStart, endTime: dEnd }, params.signal
           );
+          if (params.signal?.aborted) return;
           // A 204/empty response means the station has no data for this day. Don't cache a
           // 0-byte chunk — it would masquerade as a present day and break models that read it.
           if (data.byteLength === 0) {
+            if (earlierFile.has(day)) return fallBackToEarlierFile(day, "the reply was empty");
             completed++;
             onEvent({ type: "dayEmpty", day });
             emitProgress();
@@ -134,6 +152,7 @@ export async function downloadRange(
           lastErr = err instanceof Error ? err.message : String(err);
         }
       }
+      if (earlierFile.has(day) && !params.signal?.aborted) return fallBackToEarlierFile(day, lastErr);
       onEvent({ type: "dayError", day, error: lastErr });
     };
 
