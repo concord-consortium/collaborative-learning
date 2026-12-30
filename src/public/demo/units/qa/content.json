@@ -82,6 +82,13 @@
       "text": {
         "tools": ["bold", "italic", "underline", "highlight", "subscript", "superscript", "heading", "list-ol", "list-ul", "link", "new-variable", "insert-variable", "edit-variable"]
       },
+      "wave-runner": {
+        "models": [
+          { "label": "Earthquake Model", "metadataUrl": "https://models-resources.concord.org/tiny-cnn-seismicML/models/v1/compact-v2/metadata.json" },
+          { "label": "Traffic Model", "metadataUrl": "https://models-resources.concord.org/tiny-cnn-seismicML/models/v1/compact-v6/metadata.json" },
+          { "label": "Traffic, Train & Aircraft Model", "metadataUrl": "https://models-resources.concord.org/tiny-cnn-seismicML/models/v1/compact-v4/metadata.json" }
+        ]
+      },
       "drawing": {
         "tools": [
           "select", "line", "vector", "rectangle", "ellipse", "stamp", "upload", "text",
