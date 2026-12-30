@@ -46,25 +46,32 @@ export function learnContext(source: ContextPacket) {
   }
   const result = {...context, clue_reference: {measurements}};
   const fits = () => Buffer.byteLength(JSON.stringify(result)) <= kMaxPacketBytes;
-  // The measurements have to fit the same public context cap. Tiles are dropped from the end, each with the
-  // run values, shared models and measurements only it gave meaning to, and the drop is declared.
+  // The measurements have to fit the same public context cap. Tiles are dropped one at a time, each with
+  // the run values, shared models and measurements only it gave meaning to, and the drop is declared.
+  // Programs are what a student asks Ada about, so they go last: other tiles from the end, then programs.
   const workspace = context.workspace_state;
-  for (let kept = (workspace?.tiles.length ?? 0) - 1; kept >= 1 && !fits(); kept--) {
-    const tiles = workspace!.tiles.slice(0, kept);
+  const all = workspace?.tiles ?? [];
+  const fromEnd = all.map((_, index) => index).reverse();
+  const dropOrder = [...fromEnd.filter(index => all[index].type !== "Dataflow"),
+    ...fromEnd.filter(index => all[index].type === "Dataflow")];
+  const out = new Set<number>();
+  for (const index of dropOrder) {
+    if (fits() || out.size >= all.length - 1) break;
+    out.add(index);
+    const tiles = all.filter((_, i) => !out.has(i));
     const tileIds = new Set(tiles.map(tile => tile.tile_id));
     const nodesOf = (from: typeof tiles) => new Set(from.flatMap(tile =>
       tile.type === "Dataflow" ? ((tile as ProjectedDataflowTile).content.nodes ?? []).map(node => node.id) : []));
     // A copied tile keeps its node ids, so a value naming a node also in a dropped tile may be the dropped one's.
-    const droppedNodes = nodesOf(workspace!.tiles.slice(kept));
+    const droppedNodes = nodesOf(all.filter((_, i) => out.has(i)));
     const nodeIds = new Set([...nodesOf(tiles)].filter(id => !droppedNodes.has(id)));
     const used = new Set(tiles.flatMap(tile => tile.shared_model_ids ?? []));
-    const attached = new Set(workspace!.tiles.flatMap(tile => tile.shared_model_ids ?? []));
+    const attached = new Set(all.flatMap(tile => tile.shared_model_ids ?? []));
     const sharedModels = workspace!.shared_models?.filter(model =>
       used.has(model.model_id) || !attached.has(model.model_id));
-    const dropped = workspace!.tiles.length - kept;
     const earlier = workspace!.omitted?.find(item => item.kind === "tiles")?.count ?? 0;
     const omitted = [...(workspace!.omitted ?? []).filter(item => item.kind !== "tiles"),
-      {kind: "tiles", count: earlier + dropped}];
+      {kind: "tiles", count: earlier + out.size}];
     const trimmed = {...workspace!, tiles, omitted};
     if (sharedModels?.length) trimmed.shared_models = sharedModels;
     else delete trimmed.shared_models;

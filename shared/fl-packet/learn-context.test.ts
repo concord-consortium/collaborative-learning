@@ -141,6 +141,18 @@ describe("learnContext", () => {
     expect(result.run_state).toBeUndefined();
   });
 
+  it("drops a text tile before a program that comes after it", () => {
+    const source = packet("degrees");
+    const notes: PacketTile = { tile_id: "tile-notes", type: "Text", content: { text: "" } };
+    source.workspace_state!.tiles.unshift(notes);
+    fillToNearCap(source, notes);
+    const result = learnContext(source);
+    expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-1"]);
+    expect(result.workspace_state?.omitted).toEqual([{ kind: "tiles", count: 1 }]);
+    expect(result.run_state?.values.map(value => value.node_id)).toEqual(["n-demo", "n-live", "n-gripper"]);
+    expect(result.clue_reference.measurements.map(m => m.node_id)).toEqual(["n-demo", "n-live"]);
+  });
+
   it("replaces an over-cap workspace with a declared omission and leaves its input alone", () => {
     const source = packet("proportion");
     source.activity_context = { task_prompt: "x".repeat(kMaxPacketBytes - 12000) } as ContextPacket["activity_context"];
