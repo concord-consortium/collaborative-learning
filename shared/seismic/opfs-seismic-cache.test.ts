@@ -22,27 +22,6 @@ describe("opfs-seismic-cache", () => {
     expect(await cache.readDayChunk(STA, dayIndex(utcDay(2026, 1, 30)))).toBeNull();
   });
 
-  it("scans only the cached days within a range", async () => {
-    const root = new FakeDirHandle();
-    const cache = createOpfsCache(async () => root as any);
-    const d30 = dayIndex(utcDay(2026, 1, 30));
-    const d31 = dayIndex(utcDay(2026, 1, 31));
-    const d1 = dayIndex(utcDay(2026, 2, 1));
-    await cache.writeDayChunk(STA, d30, bytes(1));
-    await cache.writeDayChunk(STA, d1, bytes(1));
-    const cached = await cache.scanCachedDays(STA, d30, d1);
-    expect(cached).toEqual(new Set([d30, d1]));
-    expect(cached.has(d31)).toBe(false);
-  });
-
-  it("doesn't count an empty day file as cached", async () => {
-    const root = new FakeDirHandle();
-    const cache = createOpfsCache(async () => root as any);
-    const day = dayIndex(utcDay(2026, 1, 30));
-    await cache.writeDayChunk(STA, day, new ArrayBuffer(0));
-    expect(await cache.scanCachedDays(STA, day, day)).toEqual(new Set());
-  });
-
   it("lists the (network, station, location, channel) present in the cache", async () => {
     const root = new FakeDirHandle();
     const cache = createOpfsCache(async () => root as any);

@@ -64,7 +64,7 @@ export class SeismicDownloadService {
     return new Promise<ReadyDay>(resolve => { this.waiters.push(resolve); });
   }
 
-  /** Bytes written for a day during this download. 0 if the day was already cached. */
+  /** Bytes written for a day during this download. 0 if the day's saved file was used. */
   bytesForDay(day: number): number {
     return this.bytesByDay.get(day) ?? 0;
   }

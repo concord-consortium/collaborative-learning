@@ -25,7 +25,7 @@ export interface ProcessCoverageOptions {
   /** Fires after a day's events + coverage are persisted; empty days included,
    *  errored days and failed persists excluded. */
   onDayCovered?: (day: number) => void;
-  /** Fires as each day's raw data lands in OPFS; bytes is 0 for already-cached days. */
+  /** Fires as each day's raw data lands in OPFS; bytes is 0 when a day's saved file was used. */
   onDayDownloaded?: (day: number, bytes: number) => void;
   /** Forwarded to the download service's raw-data fetches. */
   proxy?: boolean;
