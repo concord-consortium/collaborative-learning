@@ -345,8 +345,8 @@ describe("buildContextPacket carries the tiles inside a Question tile", () => {
   it("never lets the question's tiles push out a document that fits without them", () => {
     const doc = docWithQuestion();
     const bare = build(doc).bytes;
-    const program = build(aDocument()).bytes;
-    doc.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - Math.min(bare, program));
+    const programOnly = build(aDocument()).bytes;
+    doc.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - Math.min(bare, programOnly));
     const { packet, overLimit } = build(doc);
     expect(overLimit).toBe(false);
     expect(packet.workspace_state!.tiles.map(t => t.tile_id)).toEqual(["tile-q-1", "tile-tx-1"]);
