@@ -173,12 +173,13 @@ A view supplies the prefix:
 get runStatusPrefix(): string   // "Earthquake Model: " or ""
 ```
 
-It is the current model's configured label followed by `": "` when more than one model is selected
-and a model is current, and empty otherwise. A single-model run reads exactly as it does today.
+It is the current model's label followed by `": "` while a run has a current model — running,
+pausing or paused — and empty otherwise. It applies however many models are selected, so a
+single-model run is prefixed too.
 
 `StatusAndOutput` puts the prefix in front of the three run messages:
 
-| State | Text with two or more models |
+| State | Text |
 |---|---|
 | Processing | `Earthquake Model: Processing day 3 of 30...` |
 | Pausing | `Earthquake Model: Pausing after day 3 of 30...` |
@@ -228,7 +229,8 @@ Jest only; no Cypress spec is added.
   - Two models reporting the same event type for the same window produce two rows.
   - Pause during the first model leaves the second unstarted; a second Run completes both.
   - A failure in the second model sets `runError` naming it and writes no rows.
-  - `runStatusPrefix` is empty with one model and names the current model with two.
+  - `runStatusPrefix` names the current model during a run, with one model selected or several,
+    and is empty when no run is in progress or paused.
 - **`wave-runner-conversion.test.ts`** (new)
   - `convertWaveRunnerTileSnapshot` converts a version 1 tile with and without a selected model,
     returns a version 2 tile unchanged, and declines an unknown version.
@@ -242,7 +244,7 @@ Jest only; no Cypress spec is added.
 - **`data-setup.test.tsx`**
   - Clicking model items calls `toggleModel`; the placeholder shows only with no selection.
 - **`status-and-output.test.tsx`**
-  - The three run messages carry the prefix with two models and do not with one.
+  - The three run messages carry the current model's label, with one model selected and with two.
 
 ## Documentation
 
