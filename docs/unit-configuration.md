@@ -587,9 +587,15 @@ Common toolbar framework.
   of the view and moves focus to it. Disabled while the tile has no data, and while a marker
   within the loaded data exists.
 - `add-event`: Toggle event creation; the next click on the graph opens a 90-second event window
-  in a 6-minute view, with a type picker and Save Event. Escape or a second press cancels. Activated
-  from the keyboard it opens the window in the middle of the view and moves focus to the picker.
+  in a 6-minute view, with a type picker and Save Event. Escape, a second press, View All, Prev,
+  Next or an event's number cancels it unsaved. Activated from the keyboard it opens the window in
+  the middle of the view and moves focus to the picker.
   Disabled while the tile has no data.
+- `delete`: Delete the selected event after a confirmation, or cancel an event whose window is open.
+  A deleted event stays in the events table with its `deletedAt` set, and the document's Undo brings
+  it back. Disabled when no event is selected, the selected event is out of view or its type is
+  switched off, and while Add Event is on with no window opened yet. The trash can on the selected
+  event deletes it too, whether or not the toolbar includes `delete`.
 
 Defaults:
 
@@ -606,6 +612,8 @@ Defaults:
 - `|`
 - `pan-left`
 - `pan-right`
+- `|`
+- `delete`
 
 #### Wave Runner
 

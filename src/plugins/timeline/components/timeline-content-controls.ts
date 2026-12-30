@@ -1,8 +1,9 @@
 // Where the focus trap enters the tile's contents, and where focus goes when the control it was on
 // disappears: Prev, Next, the Full Timeline's scrollbar thumb and the Event Key's checkboxes, less
 // any that are disabled.
-// A placed marker's stem and delete button are tabbable too, but deliberately not listed: this is
-// where focus lands when the marker itself is deleted, so it has to name controls that outlive it.
+// A placed marker's stem and delete button, and the selected event's delete button, are tabbable too,
+// but deliberately not listed: this is where focus lands when their marker or event is deleted, so
+// it has to name controls that outlive them.
 // Trap entry therefore goes to the first of these rather than to the marker, even when the marker
 // comes first in the tile.
 const kContentControls =

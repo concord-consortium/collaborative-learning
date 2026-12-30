@@ -145,4 +145,22 @@ context("Timeline student event creation", { browser: { family: "chromium" } }, 
     tile().find(".range-duration").should("have.text", "1 day");
     tile().find(".event-label-button").should("have.length", 3);
   });
+
+  it("cancels an unsaved event on View All, or on Next, back in zoom mode", () => {
+    armAndOpenAtCenter();
+    cy.get(".tile-toolbar .toolbar-button.view-all").filter(":visible").click();
+    tile().find(".pending-event-window").should("not.exist");
+    tile().find(".range-duration").should("have.text", "1 day");
+    plot().should("have.class", "zoom-in");
+    addEventButton().should("not.have.class", "selected");
+
+    armAndOpenAtCenter();
+    // Next goes from the view as drawn, so let the zoom to the new event finish.
+    tile().find(".range-duration").should("have.text", "6 minutes");
+    tile().find(".next-button").click();
+    tile().find(".pending-event-window").should("not.exist");
+    // Nothing was selected, so Next goes to the first event after the view around noon.
+    tile().find(".event-row .event-label").should("have.text", "Event 3 of 3");
+    plot().should("have.class", "zoom-in");
+  });
 });

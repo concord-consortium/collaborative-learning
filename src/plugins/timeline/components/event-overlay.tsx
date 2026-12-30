@@ -1,11 +1,17 @@
 import classNames from "classnames";
 import { observer } from "mobx-react-lite";
-import React from "react";
+import React, { useRef } from "react";
 import { useReadOnlyContext } from "../../../components/document/read-only-context";
+import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
+import { useDeleteSelectedEvent } from "../hooks/use-delete-selected-event";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { getEventColorClass, TimelineEvent } from "../timeline-types";
+import { describeEventSelected } from "./describe-view";
+import { focusFirstContentControl } from "./timeline-content-controls";
 import { EventShape } from "./event-shape";
 import { useHiddenEventTypes } from "./hidden-event-types-context";
+
+import DeleteEventIcon from "../assets/delete-event-icon.svg";
 
 import "./event-overlay.scss";
 
@@ -16,6 +22,13 @@ export const EventOverlay = observer(function EventOverlay() {
   const visibleEvents = content.visibleEvents
                           .filter(event => !hiddenEventTypes.types.includes(event.eventType));
   const colorWords = content.eventTypeColorWords;
+  const { announcerRef, announce } = useLiveAnnouncer();
+  const deleteButtonRef = useRef<HTMLButtonElement>(null);
+  // The button goes with its event, so the dialog can't hand focus back to it.
+  const confirmDelete = useDeleteSelectedEvent(announce, () => {
+    const container = deleteButtonRef.current?.closest<HTMLElement>(".timeline-container") ?? null;
+    requestAnimationFrame(() => focusFirstContentControl(container));
+  });
 
   function getEventPosition(event: TimelineEvent) {
     const startPct = content.timeToViewPct(event.windowStart);
@@ -27,6 +40,10 @@ export const EventOverlay = observer(function EventOverlay() {
 
     return { leftPct, widthPct };
   }
+
+  const selected = !readOnly && content.canDeleteSelectedEvent(hiddenEventTypes.types)
+    ? content.pickedEvent : undefined;
+  const selectedPos = selected && getEventPosition(selected);
 
   return (
     <>
@@ -41,20 +58,25 @@ export const EventOverlay = observer(function EventOverlay() {
           width: `${pos.widthPct}%`,
         };
         const labelStyle = { left: `${pos.leftPct + pos.widthPct / 2}%` };
-        const onLabelClick = () => content.selectEvent(event.index);
+        const onLabelClick = () => {
+          const wasCreating = content.isCreatingEvent;
+          content.selectEvent(event.index);
+          announce(describeEventSelected(content, wasCreating));
+        };
+        const isSelected = event.caseId === content.pickedEvent?.caseId;
 
         return (
-          <React.Fragment key={event.index}>
-            <div className={classNames("event-overlay", colorClass)} style={overlayStyle} />
+          <React.Fragment key={event.caseId}>
+            <div className={classNames("event-overlay", colorClass, { selected: isSelected })} style={overlayStyle} />
             {/* Outside the editable tile's Tab cycle until the graph has a keyboard design; Prev and
                 Next select events by keyboard. A read-only tile has no cycle, so Tab reaches them there. */}
             <button
-              className={classNames("event-label-button", colorClass)}
+              className={classNames("event-label-button", colorClass, { selected: isSelected })}
               style={labelStyle}
               onClick={onLabelClick}
-              // Off while an event is being created, as Prev and Next are: selecting an event moves the
-              // view away from the one being made.
-              disabled={content.isCreatingEvent}
+              aria-current={isSelected || undefined}
+              // A read-only copy shares this model, so it must not drop the editable pane's unsaved event.
+              disabled={readOnly && content.isCreatingEvent}
               tabIndex={readOnly ? undefined : -1}
             >
               {event.index + 1}
@@ -65,6 +87,19 @@ export const EventOverlay = observer(function EventOverlay() {
           </React.Fragment>
         );
       })}
+      {selectedPos && selectedPos.widthPct > 0 &&
+        <button
+          ref={deleteButtonRef}
+          className="event-delete-button"
+          style={{ left: `${selectedPos.leftPct + selectedPos.widthPct}%` }}
+          onClick={confirmDelete}
+          aria-label={`Delete ${content.selectedEventLabel}`}
+          title={`Delete ${content.selectedEventLabel}`}
+        >
+          <DeleteEventIcon />
+        </button>
+      }
+      <div ref={announcerRef} className="visually-hidden" aria-live="polite" />
     </>
   );
 });

@@ -492,6 +492,149 @@ describe("event views", () => {
     mockedGetSharedModelManager.mockReset();
   });
 
+  describe("deleting events", () => {
+    const minuteAt = (hour: number) => ({
+      windowStart: `2026-02-01T0${hour}:00:00.000Z`, windowEnd: `2026-02-01T0${hour}:01:00.000Z`
+    });
+    beforeEach(() => {
+      mockSharedDataSet = createEventsDataSet([
+        { ...minuteAt(1), eventType: "Earthquake" },
+        { ...minuteAt(2), eventType: "Noise" },
+        { ...minuteAt(3), eventType: "Earthquake" }
+      ]);
+    });
+
+    it("leaves nothing selected after a delete, with Prev and Next going on from where it was", () => {
+      content.selectEvent(1);
+      const deleted = content.deleteSelectedEvent([]);
+      expect(deleted?.eventType).toBe("Noise");
+      expect(content.events.map(e => e.eventType)).toEqual(["Earthquake", "Earthquake"]);
+      expect(content.selectedCaseId).toBeUndefined();
+      expect(content.nextEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+      expect(content.prevEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(1).windowStart));
+    });
+
+    // The model lays its windows end to end, so the view around a deleted one overlaps its neighbors.
+    it("goes on from a deleted event between adjacent ones, not back to the one before", () => {
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
+        { windowStart: "2026-02-01T01:01:00.000Z", windowEnd: "2026-02-01T01:02:00.000Z", eventType: "Noise" },
+        { windowStart: "2026-02-01T01:02:00.000Z", windowEnd: "2026-02-01T01:03:00.000Z", eventType: "Traffic" }
+      ]);
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      expect(content.nextEventToSelect([])?.eventType).toBe("Traffic");
+      expect(content.prevEventToSelect([])?.eventType).toBe("Earthquake");
+      content.selectNextEvent([]);
+      expect(content.pickedEvent?.eventType).toBe("Traffic");
+    });
+
+    it("goes on from a deleted event's place even when a linked table then removes an earlier row", () => {
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      mockSharedDataSet!.dataSet.removeCases([content.events[0].caseId]);
+      expect(content.nextEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+      expect(content.prevEventToSelect([])).toBeUndefined();
+    });
+
+    it("starts Prev and Next from the view once it moves after a delete", () => {
+      content.selectEvent(0);
+      content.deleteSelectedEvent([]);
+      content.setViewRange(DateTime.fromISO("2026-02-01T02:30:00.000Z"), DateTime.fromISO("2026-02-01T03:30:00.000Z"));
+      expect(content.prevEventToSelect([])?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+    });
+
+    describe("when the deleted event Prev and Next go on from doesn't stay deleted", () => {
+      const sameStart = { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z" };
+      let deletedId: string;
+      beforeEach(() => {
+        mockSharedDataSet = createEventsDataSet([
+          { ...sameStart, eventType: "Earthquake" },
+          { ...sameStart, eventType: "Noise" },
+          { ...sameStart, eventType: "Traffic" }
+        ]);
+        content.selectEvent(1);
+        deletedId = content.deleteSelectedEvent([])!.caseId;
+        expect(content.nextEventToSelect([])?.eventType).toBe("Traffic");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Earthquake");
+      });
+
+      it("starts from the view once a linked table removes its row", () => {
+        mockSharedDataSet!.dataSet.removeCases([deletedId]);
+        expect(content.nextEventToSelect([])?.eventType).toBe("Earthquake");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Traffic");
+      });
+
+      // Undo restores the view by patches, not through setViewRange.
+      it("starts from the view once the delete is undone", () => {
+        mockSharedDataSet!.dataSet.setCaseValues([{ __id__: deletedId, deletedAt: "" }]);
+        expect(content.events).toHaveLength(3);
+        expect(content.nextEventToSelect([])?.eventType).toBe("Earthquake");
+        expect(content.prevEventToSelect([])?.eventType).toBe("Traffic");
+      });
+    });
+
+    it("deletes nothing if the selection moves to another event before the student confirms", () => {
+      content.selectEvent(0);
+      const confirmed = content.pickedEvent!.caseId;
+      content.selectEvent(1);
+      expect(content.deleteSelectedEvent([], confirmed)).toBeUndefined();
+      expect(content.events).toHaveLength(3);
+      expect(content.pickedEvent?.eventType).toBe("Noise");
+    });
+
+    // As when a student has given the deletedAt column a formula, which recomputes the flag away.
+    it("keeps the selection and reports no delete when the flag doesn't hold", () => {
+      jest.spyOn(mockSharedDataSet!.dataSet, "setCaseValues").mockImplementation(() => undefined);
+      content.selectEvent(1);
+      expect(content.deleteSelectedEvent([])).toBeUndefined();
+      expect(content.selectedCaseId).toBe(content.events[1].caseId);
+    });
+
+    it("deletes nothing while the selected event is out of view", () => {
+      content.selectEvent(1);
+      content.setViewRange(DateTime.fromISO("2026-02-01T02:30:00.000Z"), DateTime.fromISO("2026-02-01T03:30:00.000Z"));
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.deleteSelectedEvent([])).toBeUndefined();
+      expect(content.events).toHaveLength(3);
+    });
+
+    it("skips a type switched off in the pane when Next goes on after a delete", () => {
+      content.selectEvent(0);
+      content.deleteSelectedEvent(["Noise"]);
+      content.selectNextEvent(["Noise"]);
+      expect(content.selectedEvent?.windowStart.toMillis()).toBe(Date.parse(minuteAt(3).windowStart));
+    });
+
+    it("leaves deleted events out of the Event Key's types", () => {
+      content.selectEvent(1);
+      content.deleteSelectedEvent([]);
+      expect(content.presentEventTypes).toEqual(["Earthquake", "Earthquake"]);
+    });
+
+    it("deletes nothing while an event is being created, or when the selected type is switched off", () => {
+      content.selectEvent(1);
+      expect(content.canDeleteSelectedEvent(["Noise"])).toBe(false);
+      expect(content.deleteSelectedEvent(["Noise"])).toBeUndefined();
+      content.startCreatingEvent();
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.events).toHaveLength(3);
+    });
+
+    it("finds the shown event under a time, the last drawn where windows overlap", () => {
+      content.setViewRange(dataStart, dataEnd);
+      const inNoise = DateTime.fromISO("2026-02-01T02:00:30.000Z");
+      expect(content.eventAt(inNoise, [])?.eventType).toBe("Noise");
+      expect(content.eventAt(inNoise, ["Noise"])).toBeUndefined();
+      expect(content.eventAt(DateTime.fromISO("2026-02-01T02:30:00.000Z"), [])).toBeUndefined();
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: minuteAt(2).windowStart, windowEnd: "2026-02-01T02:10:00.000Z", eventType: "Noise" },
+        { ...minuteAt(2), eventType: "Earthquake" }
+      ]);
+      expect(content.eventAt(inNoise, [])?.eventType).toBe("Earthquake");
+    });
+  });
+
   it("returns empty events when no shared dataset", () => {
     expect(content.events).toEqual([]);
   });
@@ -536,6 +679,7 @@ describe("event views", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
     ]);
+    content.selectEvent(0);
     expect(content.canSelectPrev([])).toBe(false);
   });
 
@@ -547,7 +691,7 @@ describe("event views", () => {
     expect(content.canSelectNext([])).toBe(true);
   });
 
-  it("Prev and Next are off while an event is being created", () => {
+  it("Prev, Next and View All leave an event being created, without saving it", () => {
     mockSharedDataSet = createEventsDataSet([
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
       { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
@@ -555,16 +699,43 @@ describe("event views", () => {
     ]);
     content.fitToData();
     content.selectEvent(1);
-    content.startCreatingEvent();
-    expect(content.canSelectPrev([])).toBe(false);
-    expect(content.canSelectNext([])).toBe(false);
+    const start = () => {
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T00:30:00.000Z"));
+    };
+    start();
     content.selectNextEvent([]);
+    expect(content.selectedEventIndex).toBe(2);
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.pendingEvent).toBeUndefined();
+
+    start();
     content.selectPrevEvent([]);
     expect(content.selectedEventIndex).toBe(1);
+    expect(content.isCreatingEvent).toBe(false);
 
-    content.cancelEventCreation();
-    expect(content.canSelectPrev([])).toBe(true);
-    expect(content.canSelectNext([])).toBe(true);
+    start();
+    content.fitToData();
+    expect(content.isCreatingEvent).toBe(false);
+    expect(content.pendingEvent).toBeUndefined();
+    expect(content.viewStartTime?.toMillis()).toBe(content.dataStartTime?.toMillis());
+    expect(content.events).toHaveLength(3);
+  });
+
+  it("selects an event only once the student picks one, and not after a delete or View All", () => {
+    mockSharedDataSet = createEventsDataSet([
+      { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
+      { windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z", eventType: "Noise" }
+    ]);
+    content.fitToData();
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
+    content.selectEvent(0);
+    expect(content.canDeleteSelectedEvent([])).toBe(true);
+    content.fitToData();
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
+    content.selectNextEvent([]);
+    content.deleteSelectedEvent([]);
+    expect(content.canDeleteSelectedEvent([])).toBe(false);
   });
 
   it("selectNextEvent increments selectedEventIndex", () => {
@@ -572,10 +743,78 @@ describe("event views", () => {
       { windowStart: "2026-01-31T00:00:00.000Z", windowEnd: "2026-01-31T01:00:00.000Z", eventType: "Earthquake" },
       { windowStart: "2026-02-01T00:00:00.000Z", windowEnd: "2026-02-01T01:00:00.000Z", eventType: "Noise" },
     ]);
-    content.fitToData();
+    content.selectEvent(0);
     content.selectNextEvent([]);
     expect(content.selectedEventIndex).toBe(1);
     expect(content.selectedEventLabel).toBe("Event 2");
+  });
+
+  describe("selecting events", () => {
+    beforeEach(() => {
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z", eventType: "Earthquake" },
+        { windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z", eventType: "Noise" },
+        { windowStart: "2026-02-01T03:00:00.000Z", windowEnd: "2026-02-01T03:01:00.000Z", eventType: "Earthquake" }
+      ]);
+      content.fitToData();
+    });
+
+    it("counts the events, and numbers the selected one among them", () => {
+      expect(content.eventPositionLabel).toBe("3 events");
+      content.selectEvent(1);
+      expect(content.eventPositionLabel).toBe("Event 2 of 3");
+    });
+
+    it("starts Next at the first event and Prev at the last, in the full view", () => {
+      content.selectNextEvent([]);
+      expect(content.selectedEventIndex).toBe(0);
+      content.fitToData();
+      content.selectPrevEvent([]);
+      expect(content.selectedEventIndex).toBe(2);
+    });
+
+    it("keeps the selection on its event when a row is added elsewhere, and drops it with its own row", () => {
+      content.selectEvent(1);
+      addCasesToDataSet(mockSharedDataSet.dataSet, [
+        { windowStart: "2026-02-01T00:30:00.000Z", windowEnd: "2026-02-01T00:31:00.000Z", eventType: "Noise" }
+      ]);
+      expect(content.pickedEvent?.windowStart.toMillis()).toBe(Date.parse("2026-02-01T02:00:00.000Z"));
+      expect(content.eventPositionLabel).toBe("Event 3 of 4");
+      // As when Undo takes back the save that selected it.
+      mockSharedDataSet.dataSet.removeCases([content.pickedEvent!.caseId]);
+      expect(content.pickedEvent).toBeUndefined();
+      expect(content.canDeleteSelectedEvent([])).toBe(false);
+      expect(content.eventPositionLabel).toBe("3 events");
+    });
+
+    it("starts Prev at an event on screen before one that started later but ended before the view", () => {
+      mockSharedDataSet = createEventsDataSet([
+        { windowStart: "2026-02-01T09:00:00.000Z", windowEnd: "2026-02-01T12:00:00.000Z", eventType: "Noise" },
+        { windowStart: "2026-02-01T10:00:00.000Z", windowEnd: "2026-02-01T10:05:00.000Z", eventType: "Earthquake" }
+      ]);
+      content.setViewRange(DateTime.fromISO("2026-02-01T11:00:00.000Z"), DateTime.fromISO("2026-02-01T11:30:00.000Z"));
+      expect(content.prevEventToSelect([])?.eventType).toBe("Noise");
+      content.setViewRange(DateTime.fromISO("2026-02-01T12:30:00.000Z"), DateTime.fromISO("2026-02-01T13:00:00.000Z"));
+      expect(content.prevEventToSelect([])?.eventType).toBe("Earthquake");
+    });
+
+    it("cancels an event being created on Next even when no event is left to go to", () => {
+      content.selectEvent(2);
+      content.startCreatingEvent();
+      content.beginPendingEvent(DateTime.fromISO("2026-02-01T03:00:30.000Z"));
+      content.selectNextEvent([]);
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
+
+    it("lets go of the selection on a zoom out, but not a zoom in", () => {
+      content.selectEvent(1);
+      content.zoom(0.5);
+      expect(content.pickedEvent).toBeDefined();
+      content.zoom(2);
+      expect(content.pickedEvent).toBeUndefined();
+      expect(content.eventPositionLabel).toBe("3 events");
+    });
   });
 
   it("selectPrevEvent decrements selectedEventIndex", () => {
@@ -1330,6 +1569,7 @@ describe("creating an event", () => {
       content.setPendingEventType("Traffic");
       content.saveStudentEvent();
       expect(content.selectedEvent?.eventType).toBe("Traffic");
+      expect(content.pickedEvent?.eventType).toBe("Traffic");
     });
 
     it("selects the saved event when its window has fractions of a millisecond", () => {
