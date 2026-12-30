@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import React from "react";
 import { ReactFlow, ReactFlowProvider } from "reactflow";
 import { getToolbarButtonInfo } from "../../../components/toolbar/toolbar-button-manager";
@@ -149,24 +149,50 @@ describe("Flowchart toolbar buttons", () => {
     );
     const zoomOf = (container: HTMLElement) => Number(
       (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform.match(/scale\(([\d.]+)\)/)![1]);
-    // React Flow zooms through a d3 transition, which lands a frame later even with no duration.
-    const clickTimes = async (el: HTMLElement, times: number) => {
+    // React Flow zooms through a d3 transition, which lands a frame later even with no duration, so
+    // each click waits for its zoom. A disabled button doesn't zoom.
+    const clickTimes = async (container: HTMLElement, name: string, times: number) => {
       for (let i = 0; i < times; i++) {
-        act(() => { fireEvent.click(el); });
-        await act(() => new Promise(resolve => setTimeout(resolve, 20)));
+        const before = zoomOf(container);
+        const enabled = !button(container, name).hasAttribute("aria-disabled");
+        act(() => { fireEvent.click(button(container, name)); });
+        if (enabled) await waitFor(() => expect(zoomOf(container)).not.toBe(before));
       }
     };
 
     it("zooms in and out by a tenth, stopping at the limits", async () => {
       const { container } = renderZoom();
-      await clickTimes(button(container, "zoom-in"), 1);
+      await clickTimes(container, "zoom-in", 1);
       expect(zoomOf(container)).toBe(1.1);
-      await clickTimes(button(container, "zoom-in"), 12);
+      await clickTimes(container, "zoom-in", 12);
       expect(zoomOf(container)).toBe(2);
       expect(button(container, "zoom-in")).toHaveAttribute("aria-disabled", "true");
-      await clickTimes(button(container, "zoom-out"), 25);
+      await clickTimes(container, "zoom-out", 25);
       expect(zoomOf(container)).toBe(0.1);
       expect(button(container, "zoom-out")).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("says why a disabled zoom button does nothing", async () => {
+      const { container, getByRole } = renderZoom();
+      act(() => { fireEvent.click(button(container, "fit-all")); });
+      expect(getByRole("status")).toHaveTextContent("Add a shape to enable this action");
+      await clickTimes(container, "zoom-in", 11);
+      expect(container).toHaveTextContent("Already zoomed in all the way");
+      await clickTimes(container, "zoom-out", 20);
+      expect(container).toHaveTextContent("Already zoomed out all the way");
+    });
+
+    it("keeps each added shape in view when zoomed in, where fewer fit down the diagonal", async () => {
+      const { container } = renderZoom();
+      await clickTimes(container, "zoom-in", 10);
+      for (let i = 0; i < 7; i++) {
+        act(() => { fireEvent.click(button(container, "rectangle")); });
+      }
+      // At twice the size, the 400 by 300 canvas shows 200 by 150.
+      content.nodeList.forEach(node => {
+        expect(node.x + node.width).toBeLessThanOrEqual(200);
+        expect(node.y + node.height).toBeLessThanOrEqual(150);
+      });
     });
 
     it("disables Fit all until there is a shape", () => {

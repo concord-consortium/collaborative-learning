@@ -137,18 +137,26 @@ export const FlowchartContentModel = TileContentModel
     /**
      * The first spot down a diagonal from `origin` that no shape is sitting on exactly, so shapes added
      * one after another don't stack. When every spot is taken, it cycles through them by shape count.
+     * Given `room`, how far from `origin` a shape can go and stay in view, it uses only the spots
+     * within it, and always the first.
      */
-    nextNodePosition(origin = { x: 0, y: 0 }) {
+    nextNodePosition(origin = { x: 0, y: 0 }, room?: ISize) {
+      const spotsWithin = (length: number, start: number) =>
+        Math.floor((length - start) / kFlowchartNewNodeOffset) + 1;
+      const spots = room
+        ? Math.max(1, Math.min(kFlowchartNewNodeSpots,
+            spotsWithin(room.width, kFlowchartNewNodeOrigin.x), spotsWithin(room.height, kFlowchartNewNodeOrigin.y)))
+        : kFlowchartNewNodeSpots;
       const spot = (step: number) => ({
         x: origin.x + kFlowchartNewNodeOrigin.x + step * kFlowchartNewNodeOffset,
         y: origin.y + kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
       });
       const isTaken = ({ x, y }: { x: number, y: number }) =>
         self.nodeList.some(node => node.x === x && node.y === y);
-      for (let step = 0; step < kFlowchartNewNodeSpots; step++) {
+      for (let step = 0; step < spots; step++) {
         if (!isTaken(spot(step))) return spot(step);
       }
-      return spot(self.nodes.size % kFlowchartNewNodeSpots);
+      return spot(self.nodes.size % spots);
     }
   }))
   .actions(self => ({

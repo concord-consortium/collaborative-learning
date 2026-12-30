@@ -462,7 +462,7 @@ Common toolbar framework. Default buttons:
 - `wire-both-arrows`: mode for connecting shapes with wires that have arrowheads at both ends
 - `zoom-in`: zooms in one step. Disabled at maximum zoom.
 - `zoom-out`: zooms out one step. Disabled at minimum zoom.
-- `fit-all`: fits every shape in view, never zooming past full size. Disabled with no shapes.
+- `fit-all`: fits every shape in view, never zooming in past full size. Disabled with no shapes.
 - `delete`: deletes the selected shapes and wires
 
 #### Geometry (Coordinate Grid)

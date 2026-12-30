@@ -60,6 +60,15 @@ describe("FlowchartContent", () => {
       expect(content.nextNodePosition(origin)).toEqual({ x: 500 + spot(1).x, y: 300 + spot(1).y });
     });
 
+    it("uses only the spots within the room it is given, and always the first", () => {
+      const content = FlowchartContentModel.create();
+      // Room for the spots 40 and 60 from the origin.
+      const room = { width: 200, height: 70 };
+      const add = () => position(content.addNode("rectangle", content.nextNodePosition(undefined, room)));
+      expect([add(), add(), add(), add()]).toEqual([spot(0), spot(1), spot(0), spot(1)]);
+      expect(content.nextNodePosition(undefined, { width: -50, height: 10 })).toEqual(spot(0));
+    });
+
     it("puts each new shape at the next spot down the diagonal, so they don't stack", () => {
       const content = FlowchartContentModel.create();
       expect(position(content.addNode("rectangle"))).toEqual(spot(0));

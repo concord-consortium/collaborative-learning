@@ -492,10 +492,10 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
                 if (!pointEnd(e.target as Element)) startLabelEdit(node.id);
               }}
               onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
-              onNodeMouseEnter={(e, node) => setHoveredId(node.id)}
-              onNodeMouseLeave={() => setHoveredId(undefined)}
-              onEdgeMouseEnter={(e, wire) => setHoveredId(wire.id)}
-              onEdgeMouseLeave={() => setHoveredId(undefined)}
+              onNodeMouseEnter={readOnly ? undefined : (e, node) => setHoveredId(node.id)}
+              onNodeMouseLeave={readOnly ? undefined : () => setHoveredId(undefined)}
+              onEdgeMouseEnter={readOnly ? undefined : (e, wire) => setHoveredId(wire.id)}
+              onEdgeMouseLeave={readOnly ? undefined : () => setHoveredId(undefined)}
               onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
               onEdgeUpdateStart={() => setMovingWireEnd(true)}
               onEdgeUpdateEnd={() => setMovingWireEnd(false)}
@@ -523,8 +523,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
               selectionOnDrag={!readOnly && !wireTool}
               selectionMode={SelectionMode.Partial}
               panOnDrag={false}
-              // The wheel and double-click don't zoom, so the wheel still scrolls the document. The
-              // view is zoomed from the toolbar.
+              // The wheel and double-click don't zoom, so the wheel still scrolls the document.
               zoomOnScroll={false}
               zoomOnPinch={false}
               zoomOnDoubleClick={false}

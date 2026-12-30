@@ -5,7 +5,7 @@ import React from "react";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { specStores } from "../../../models/stores/spec-stores";
 import { TileModel } from "../../../models/tiles/tile-model";
-import { FlowchartArrows } from "../flowchart-types";
+import { FlowchartArrows, kFlowchartMinZoom } from "../flowchart-types";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
 import { mockReactFlowLayout, stubReactFlowMeasuring } from "../../../test/react-flow-layout";
@@ -1406,10 +1406,20 @@ describe("FlowchartToolComponent", () => {
     // The view's pan and zoom, from the viewport's transform: [x, y, zoom].
     const viewOf = (container: HTMLElement) => {
       const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
-      return transform.match(/-?[\d.]+/g)!.map(Number);
+      return transform.match(/-?\d[\d.]*(e-?\d+)?/g)!.map(Number);
+    };
+    // Expects every shape, at its mocked 120 by 60, to lie inside the canvas with `margin` to spare.
+    const expectAllInView = (container: HTMLElement, canvas = { width: 400, height: 300 }, margin = 0) => {
+      const [x, y, zoom] = viewOf(container);
+      const edge = margin * zoom - 0.001;
+      content.nodeList.forEach(node => {
+        expect(node.x * zoom + x).toBeGreaterThanOrEqual(edge);
+        expect(node.y * zoom + y).toBeGreaterThanOrEqual(edge);
+        expect((node.x + 120) * zoom + x).toBeLessThanOrEqual(canvas.width - edge);
+        expect((node.y + 60) * zoom + y).toBeLessThanOrEqual(canvas.height - edge);
+      });
     };
 
-    // The view is zoomed from the toolbar.
     it("draws no zoom controls on the canvas", () => {
       const { container } = renderTile();
       expect(container.querySelector(".react-flow__controls")).toBeNull();
@@ -1425,6 +1435,8 @@ describe("FlowchartToolComponent", () => {
       const { container } = renderTile();
       const [, , zoom] = viewOf(container);
       expect(zoom).toBeLessThan(1);
+      // Room for a loop on an outer shape.
+      expectAllInView(container, undefined, 50);
     });
 
     it("doesn't zoom in past full size when it fits the view on load", () => {
@@ -1447,6 +1459,7 @@ describe("FlowchartToolComponent", () => {
 
     describe("in a read-only copy", () => {
       it("fits every shape without zooming in past full size, and draws no zoom controls", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 140, y: 20 }]); });
         const { container } = renderTile({ readOnly: true });
         const [, , zoom] = viewOf(container);
         expect(zoom).toBe(1);
@@ -1456,15 +1469,29 @@ describe("FlowchartToolComponent", () => {
       it("fits the view again when a shape moves out of view", () => {
         const { container } = renderTile({ readOnly: true });
         act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
-        const [, , zoom] = viewOf(container);
-        expect(zoom).toBeLessThan(1);
+        expectAllInView(container);
       });
 
       it("fits the view again when a shape is added out of view", () => {
         const { container } = renderTile({ readOnly: true });
         act(() => { content.addNode("rectangle", { x: 1500, y: 900 }); });
-        const [, , zoom] = viewOf(container);
-        expect(zoom).toBeLessThan(1);
+        expectAllInView(container);
+      });
+
+      it("fits shapes spread too far apart for the toolbar's minimum zoom", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 20000, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        expect(viewOf(container)[2]).toBeLessThan(kFlowchartMinZoom);
+        expectAllInView(container);
+      });
+
+      it("fits the view again when the canvas changes size", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        const canvas = { width: 200, height: 150 };
+        mockReactFlowLayout(canvas);
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        expectAllInView(container, canvas);
       });
     });
   });

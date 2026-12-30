@@ -1,13 +1,13 @@
 import React, { useContext } from "react";
 import { observer } from "mobx-react";
-import { useReactFlow, useStore } from "reactflow";
+import { useReactFlow, useStore, useStoreApi } from "reactflow";
 import { TileToolbarButton } from "../../../components/toolbar/tile-toolbar-button";
 import { IToolbarButtonComponentProps } from "../../../components/toolbar/toolbar-button-manager";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
-import { kFlowchartFitViewOptions } from "./flowchart-fit-view";
+import { useFitFlowchart } from "./flowchart-fit-view";
 import { kFlowchartShapeStyle } from "./flowchart-nodes";
 import {
-  FlowchartArrows, FlowchartShape, kFlowchartMaxZoom, kFlowchartMinZoom, kFlowchartZoomStep
+  FlowchartArrows, FlowchartShape, kFlowchartMaxZoom, kFlowchartMinZoom, kFlowchartShapeInfo, kFlowchartZoomStep
 } from "../flowchart-types";
 
 import SelectIcon from "../../../clue/assets/icons/select-tool.svg";
@@ -43,17 +43,20 @@ interface IAddShapeButtonProps extends IToolbarButtonComponentProps {
 
 const AddShapeButton = observer(function AddShapeButton({ name, shape, title, Icon }: IAddShapeButtonProps) {
   const content = useContext(FlowchartContentModelContext);
-  const { project } = useReactFlow();
+  const store = useStoreApi();
   return (
     // Selecting only the new shape keeps a drag of it right away from taking the previous selection
     // along. Puts any wire tool away, so the shape can be dragged.
     <TileToolbarButton name={name} title={title}
         onClick={() => {
           content.setWireTool(undefined);
-          // From the top left of what is in view, so a shape added after a zoom or pan can be seen.
-          const topLeft = project({ x: 0, y: 0 });
-          const origin = { x: Math.round(topLeft.x), y: Math.round(topLeft.y) };
-          content.setSelectedIds([content.addNode(shape, content.nextNodePosition(origin)).id]);
+          // From the top left of what is in view, and no further than leaves the whole shape in
+          // view, so a shape added after a zoom or pan can be seen.
+          const { width, height, transform: [x, y, zoom] } = store.getState();
+          const origin = { x: Math.round(-x / zoom), y: Math.round(-y / zoom) };
+          const { minSize } = kFlowchartShapeInfo[shape];
+          const room = { width: width / zoom - minSize.width, height: height / zoom - minSize.height };
+          content.setSelectedIds([content.addNode(shape, content.nextNodePosition(origin, room)).id]);
         }}>
       <Icon {...kFlowchartShapeStyle} />
     </TileToolbarButton>
@@ -112,6 +115,7 @@ export const ZoomInButton = ({ name }: IToolbarButtonComponentProps) => {
   const zoom = useZoom();
   return (
     <TileToolbarButton name={name} title="Zoom In" disabled={zoom >= kFlowchartMaxZoom}
+        disabledMessage="Already zoomed in all the way"
         onClick={() => zoomTo(Math.min(kFlowchartMaxZoom, toTenth(zoom + kFlowchartZoomStep)))}>
       <ZoomInIcon />
     </TileToolbarButton>
@@ -123,6 +127,7 @@ export const ZoomOutButton = ({ name }: IToolbarButtonComponentProps) => {
   const zoom = useZoom();
   return (
     <TileToolbarButton name={name} title="Zoom Out" disabled={zoom <= kFlowchartMinZoom}
+        disabledMessage="Already zoomed out all the way"
         onClick={() => zoomTo(Math.max(kFlowchartMinZoom, toTenth(zoom - kFlowchartZoomStep)))}>
       <ZoomOutIcon />
     </TileToolbarButton>
@@ -131,10 +136,10 @@ export const ZoomOutButton = ({ name }: IToolbarButtonComponentProps) => {
 
 export const FitAllButton = observer(function FitAllButton({ name }: IToolbarButtonComponentProps) {
   const content = useContext(FlowchartContentModelContext);
-  const { fitView } = useReactFlow();
+  const fit = useFitFlowchart();
   return (
     <TileToolbarButton name={name} title="Fit all" disabled={content.nodes.size === 0}
-        onClick={() => fitView(kFlowchartFitViewOptions)}>
+        disabledMessage="Add a shape to enable this action" onClick={() => fit()}>
       <FitViewIcon />
     </TileToolbarButton>
   );
