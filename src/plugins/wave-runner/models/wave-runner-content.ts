@@ -143,6 +143,17 @@ export const WaveRunnerContentModel = TileContentModel
     }
   }))
   .views(self => ({
+    get selectedModel() {
+      return self.selectedModels.find(model => model.metadataUrl === self.currentModelUrl);
+    }
+  }))
+  .views(self => ({
+    get runStatusPrefix() {
+      if (!self.currentModelUrl) return "";
+
+      const label = self.selectedModel?.label;
+      return label ? `${label}: ` : "";
+    },
     get eventsFound() {
       return self.isRunning || self.isPaused
         ? self.detectedEvents.length
@@ -323,11 +334,11 @@ export const WaveRunnerContentModel = TileContentModel
       // result indefinitely.
       self.loadDataError = null;
 
-      const model = self.selectedModels[0];
-      if (!model) {
+      if (!self.hasSelectedModels) {
         self.runError = "No model selected";
         return;
       }
+      const models = self.selectedModels;
 
       if (!self.station) {
         self.runError = "No station selected";
@@ -338,21 +349,22 @@ export const WaveRunnerContentModel = TileContentModel
       self.clearEventsDataSet();
       self.runError = null;
       self.isRunning = true;
-      // Every run starts from empty progress. A resumed run gets the paused run's events back
-      // from the database when it can reach it.
+      // Every run starts from empty progress and from the first model.
+      // A resumed run gets the paused run's events back from the database when it can reach it,
+      // and skips the days and models it has already covered.
       self.isPaused = false;
       self.isDayInProgress = false;
       self.detectedEvents = [];
       self.chunksProcessed = 0;
       self.chunksTotal = 0;
+      self.currentModelUrl = undefined;
       const abortController = new AbortController();
       self.runAbortController = abortController;
 
-      try {
-        const metadata: ModelMetadata = yield self.ensureModelMetadata(model.metadataUrl);
-        if (!isAlive(self)) return;
+      // The label of the model being run, for the error message.
+      let currentModelLabel = models[0].label;
 
-        const modelId = metadata.id;
+      try {
         const startDate = new Date(`${self.startDate}T00:00:00Z`);
         const endDate = new Date(`${self.endDate}T00:00:00Z`);
         const startMs = startDate.getTime();
@@ -361,43 +373,58 @@ export const WaveRunnerContentModel = TileContentModel
         // endDate is inclusive, so start == end is a valid single-day range, matching loadEnvelopeData.
         if (isNaN(startMs) || isNaN(endMs) || endMs < startMs) {
           self.runError = "Invalid date range. End date must not be before start date.";
-          self.isRunning = false;
           return;
         }
 
         // endDate is inclusive: the range extends through the end of that UTC day.
         const rangeSec: TimeRange = { start: startMs / 1000, end: endMs / 1000 + SECONDS_PER_DAY };
-
-        // Load previously stored events and coverage; fall back to a full local run if unavailable.
-        let uncovered: TimeRange[] = [rangeSec];
-        try {
-          const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec);
-          if (!isAlive(self)) return;
-          self.addDetectedEvents(model.metadataUrl, prior);
-          uncovered = yield getUncoveredRanges(station, modelId, rangeSec);
-        } catch (err) {
-          console.warn("Seismic event database unavailable; processing the full range:", err);
-        }
-        if (!isAlive(self)) return;
-
-        // Count days already covered by earlier (e.g. paused) runs as done, so progress is
-        // reported against the whole range.
         const rangeDays = (rangeSec.end - rangeSec.start) / SECONDS_PER_DAY;
-        const days: Awaited<ReturnType<typeof processUncoveredRanges>> = yield processUncoveredRanges({
-          stationData: station, metadata, range: rangeSec, uncovered,
-          onEvents: events => isAlive(self) && self.addDetectedEvents(model.metadataUrl, events),
-          onProgress: (progress, total) =>
-            isAlive(self) && self.updateChunkProgress(rangeDays - total + progress, rangeDays),
-          onDayDownloaded: () => isAlive(self) && self.startDay(),
-          signal: abortController.signal,
-        });
-        if (!isAlive(self)) return;
-        // Keep the events found so far for display. An abort that left no day unprocessed (a
-        // pause during the last day, or any pause on a fully covered range) falls through and
-        // completes the run.
-        if (abortController.signal.aborted) {
-          if (days.processed + days.skipped < days.total) return;
-          self.isPaused = false;
+
+        for (const model of models) {
+          currentModelLabel = model.label;
+          self.currentModelUrl = model.metadataUrl;
+          // Each model counts its own days.
+          self.chunksProcessed = 0;
+          self.chunksTotal = 0;
+          self.isDayInProgress = false;
+
+          const metadata: ModelMetadata = yield self.ensureModelMetadata(model.metadataUrl);
+          if (!isAlive(self)) return;
+          const modelId = metadata.id;
+
+          // Load previously stored events and coverage; fall back to a full local run if unavailable.
+          let uncovered: TimeRange[] = [rangeSec];
+          try {
+            const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec);
+            if (!isAlive(self)) return;
+            self.addDetectedEvents(model.metadataUrl, prior);
+            uncovered = yield getUncoveredRanges(station, modelId, rangeSec);
+          } catch (err) {
+            console.warn("Seismic event database unavailable; processing the full range:", err);
+          }
+          if (!isAlive(self)) return;
+
+          // Count days already covered by earlier (e.g. paused) runs as done, so progress is
+          // reported against the whole range.
+          const days: Awaited<ReturnType<typeof processUncoveredRanges>> = yield processUncoveredRanges({
+            stationData: station, metadata, range: rangeSec, uncovered,
+            onEvents: events => isAlive(self) && self.addDetectedEvents(model.metadataUrl, events),
+            onProgress: (progress, total) =>
+              isAlive(self) && self.updateChunkProgress(rangeDays - total + progress, rangeDays),
+            onDayDownloaded: () => isAlive(self) && self.startDay(),
+            signal: abortController.signal,
+          });
+          if (!isAlive(self)) return;
+
+          if (abortController.signal.aborted) {
+            // Stay paused, keeping the events found so far for display, if anything is left to
+            // do. An abort that left nothing falls through and completes the run.
+            const isLastModel = model === models[models.length - 1];
+            const moreDaysToProcess = days.processed + days.skipped < days.total;
+            if (!isLastModel || moreDaysToProcess) return;
+
+            self.isPaused = false;
+          }
         }
 
         self.recordDetectedEvents();
@@ -405,13 +432,15 @@ export const WaveRunnerContentModel = TileContentModel
         console.error("Wave Runner runModel error:", err);
         if (!isAlive(self)) return;
         const message = err instanceof Error ? err.message : String(err);
-        self.runError = `Error running ${model.label}: ${message}`;
+        self.runError = `Error running ${currentModelLabel}: ${message}`;
         self.isPaused = false;
       } finally {
         if (isAlive(self)) {
           self.isRunning = false;
           self.isDayInProgress = false;
           self.runAbortController = null;
+          // A paused run keeps its model so the status can name it.
+          if (!self.isPaused) self.currentModelUrl = undefined;
         }
       }
     }),

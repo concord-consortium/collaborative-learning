@@ -1065,6 +1065,219 @@ describe("WaveRunnerContent", () => {
         });
       });
     });
+
+    describe("with several models", () => {
+      const feb1Sec = Date.UTC(2026, 1, 1) / 1000;
+      const feb1Day = feb1Sec / SECONDS_PER_DAY;
+      const threeDays = [feb1Day, feb1Day + 1, feb1Day + 2];
+
+      // Each model gets its own metadata, told apart by the URL fetched.
+      function mockMetadataFetch() {
+        return jest.spyOn(global, "fetch").mockImplementation((input: any) => {
+          const id = String(input).includes("quake-v1") ? "quake-v1" : "traffic-v1";
+          return Promise.resolve({
+            ok: true,
+            json: () => Promise.resolve({ ...mockCompactMetadata, id, architecture: "placeholder" }),
+          } as Response);
+        });
+      }
+
+      function setupTwoModelRun() {
+        mockMetadataFetch();
+        jest.spyOn(SeismicModelRunner.prototype, "loadModel").mockResolvedValue(undefined);
+        const fakeService = makeFakeDownloadService(threeDays);
+        (SeismicDownloadService as jest.Mock).mockImplementation(() => fakeService);
+        const content = setupTileWithModels();
+        content.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" });
+        content.setStartDate("2026-02-01");
+        content.setEndDate("2026-02-03");
+        // Chosen out of order on purpose: they run in the unit's order.
+        content.toggleModel(kModelB.metadataUrl);
+        content.toggleModel(kModelA.metadataUrl);
+        return { content, fakeService };
+      }
+
+      const makeEvent = (windowStart: number, eventType: string) => ({
+        windowStart, windowEnd: windowStart + 60000, eventType, confidence: 0.9
+      });
+
+      beforeEach(() => {
+        (loadEvents as jest.Mock).mockClear();
+        (getUncoveredRanges as jest.Mock).mockClear();
+      });
+
+      it("runs each model over the range, in the unit's order", async () => {
+        const { content } = setupTwoModelRun();
+        const processChunk = jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockResolvedValue([]);
+
+        await content.runModel();
+
+        expect(content.runError).toBeNull();
+        expect(processChunk).toHaveBeenCalledTimes(6);
+        expect((loadEvents as jest.Mock).mock.calls.map(call => call[1])).toEqual(["quake-v1", "traffic-v1"]);
+        expect(content.isRunning).toBe(false);
+        expect(content.currentModelUrl).toBeUndefined();
+      });
+
+      it("names the model it is on, and restarts the day count for each", async () => {
+        const { content } = setupTwoModelRun();
+        const seen: Array<[string, number]> = [];
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockImplementation(async () => {
+          seen.push([content.runStatusPrefix, content.chunksProcessed]);
+          return [];
+        });
+
+        await content.runModel();
+
+        expect(seen).toEqual([
+          ["Earthquake Model: ", 0], ["Earthquake Model: ", 1], ["Earthquake Model: ", 2],
+          ["Traffic Model: ", 0], ["Traffic Model: ", 1], ["Traffic Model: ", 2],
+        ]);
+        expect(content.runStatusPrefix).toBe("");
+      });
+
+      it("writes every model's events to the one table when the last model finishes", async () => {
+        const { content } = setupTwoModelRun();
+        const windowStart = Date.UTC(2026, 1, 1, 1);
+        // The first call is the Earthquake Model's first day, the fourth the Traffic Model's.
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+          .mockImplementationOnce(async (_seismogram: any, callbacks: any) => {
+            callbacks.onEvents([makeEvent(windowStart, "Earthquake")]);
+            return [];
+          })
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([])
+          .mockImplementationOnce(async (_seismogram: any, callbacks: any) => {
+            // Nothing is in the table while a later model is still running.
+            expect(content.eventsDataSet).toBeUndefined();
+            callbacks.onEvents([makeEvent(windowStart, "Traffic")]);
+            return [];
+          })
+          .mockResolvedValue([]);
+
+        await content.runModel();
+
+        const dataSet = content.eventsDataSet!.dataSet;
+        const value = (name: string) => {
+          const attr = dataSet.attrFromName(name)!;
+          return dataSet.cases.map(c => dataSet.getStrValue(c.__id__, attr.id));
+        };
+        expect(value("eventType")).toEqual(["Earthquake", "Traffic"]);
+        expect(value("modelLabel")).toEqual(["Earthquake Model", "Traffic Model"]);
+        expect(content.eventsFound).toBe(2);
+        expect(content.eventTypesFound.size).toBe(2);
+      });
+
+      it("names a single selected model", async () => {
+        const { content } = setupTwoModelRun();
+        content.toggleModel(kModelB.metadataUrl);
+        const seen: string[] = [];
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockImplementation(async () => {
+          seen.push(content.runStatusPrefix);
+          return [];
+        });
+
+        await content.runModel();
+
+        expect(seen).toEqual(["Earthquake Model: ", "Earthquake Model: ", "Earthquake Model: "]);
+      });
+
+      it("does not start the next model when paused, and names the paused model", async () => {
+        const { content } = setupTwoModelRun();
+        const processChunk = jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+          .mockImplementationOnce(async () => {
+            content.pauseModel();
+            return [];
+          })
+          .mockResolvedValue([]);
+
+        await content.runModel();
+
+        expect(processChunk).toHaveBeenCalledTimes(1);
+        expect(content.isPaused).toBe(true);
+        expect(content.isRunning).toBe(false);
+        expect(content.runStatusPrefix).toBe("Earthquake Model: ");
+        expect(content.eventsDataSet).toBeUndefined();
+        expect((loadEvents as jest.Mock).mock.calls.map(call => call[1])).toEqual(["quake-v1"]);
+      });
+
+      it("stays paused when the pause lands on a model's last day and another model is left", async () => {
+        const { content } = setupTwoModelRun();
+        const processChunk = jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([])
+          .mockImplementationOnce(async () => {
+            content.pauseModel();
+            return [];
+          })
+          .mockResolvedValue([]);
+
+        await content.runModel();
+
+        expect(processChunk).toHaveBeenCalledTimes(3);
+        expect(content.isPaused).toBe(true);
+        expect(content.eventsDataSet).toBeUndefined();
+      });
+
+      it("finishes every model when run again after a pause", async () => {
+        const { content } = setupTwoModelRun();
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+          .mockImplementationOnce(async () => {
+            content.pauseModel();
+            return [];
+          })
+          .mockResolvedValue([]);
+        await content.runModel();
+
+        await content.runModel();
+
+        expect(content.isPaused).toBe(false);
+        expect(content.runError).toBeNull();
+        expect(content.eventsDataSet).toBeDefined();
+        expect(content.currentModelUrl).toBeUndefined();
+      });
+
+      it("stops the whole run when a model fails, naming it, and writes nothing", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        const { content } = setupTwoModelRun();
+        const windowStart = Date.UTC(2026, 1, 1, 1);
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk")
+          .mockImplementationOnce(async (_seismogram: any, callbacks: any) => {
+            callbacks.onEvents([makeEvent(windowStart, "Earthquake")]);
+            return [];
+          })
+          .mockResolvedValueOnce([]).mockResolvedValueOnce([])
+          .mockRejectedValueOnce(new Error("bad chunk"));
+
+        await content.runModel();
+
+        expect(content.runError).toBe("Error running Traffic Model: bad chunk");
+        expect(content.eventsDataSet).toBeUndefined();
+        expect(content.isRunning).toBe(false);
+        expect(content.isPaused).toBe(false);
+        expect(content.runStatusPrefix).toBe("");
+      });
+
+      it("stops the run when a later model's metadata cannot be loaded", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        const { content } = setupTwoModelRun();
+        // Let the fetches toggleModel started finish, so they cannot refill the cache cleared below.
+        await Promise.all([kModelA, kModelB].map(model => content.ensureModelMetadata(model.metadataUrl)));
+        (global.fetch as jest.Mock).mockImplementation((input: any) => String(input).includes("traffic-v1")
+          ? Promise.resolve({ ok: false, status: 404 } as Response)
+          : Promise.resolve({
+              ok: true,
+              json: () => Promise.resolve({ ...mockCompactMetadata, id: "quake-v1", architecture: "placeholder" }),
+            } as Response));
+        // This test needs the run itself to fetch.
+        content.modelMetadata.clear();
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockResolvedValue([]);
+
+        await content.runModel();
+
+        expect(content.runError).toContain("Error running Traffic Model:");
+        expect(content.runError).toContain("404");
+        expect(content.eventsDataSet).toBeUndefined();
+      });
+    });
   });
 });
 
