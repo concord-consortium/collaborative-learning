@@ -1,5 +1,6 @@
 import { miniseed } from "seisplotjs";
 import { uncoveredDaySpans } from "../../../../shared/seismic/models/event-database";
+import { isSettledResult } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
@@ -43,13 +44,16 @@ export interface ProcessCoverageOptions {
  * fail the local run. Events are written before coverage is marked, so a failed
  * event write can't be hidden behind an already-covered day (see markCovered's
  * ordering contract). Returns true iff the day's results were fully persisted.
+ * Results from a day whose data hasn't settled are saved as provisional: classmates get them
+ * without processing the day themselves, and the day is processed once more after it settles.
  */
 async function saveDayResults(
   station: StationData, modelId: string, day: number, events: SeismicEvent[]
 ): Promise<boolean> {
   try {
-    if (events.length) await writeEvents(station, modelId, events);
-    await markCovered(station, modelId, dayRange(day));
+    const settled = isSettledResult(dayRange(day).end, Date.now() / 1000);
+    if (events.length) await writeEvents(station, modelId, events, settled);
+    await markCovered(station, modelId, dayRange(day), settled);
     return true;
   } catch (err) {
     console.warn("Failed to save seismic events/coverage:", err);
@@ -138,7 +142,8 @@ export async function processUncoveredRanges(options: ProcessCoverageOptions):
         updateProgress();
       }
 
-      // A day with no data is still processed — mark it covered so nobody re-checks it.
+      // A day with no data is still processed — mark it covered so nobody re-checks it
+      // (until it settles, if it hasn't: its data may just be late).
       // Errored days are NOT marked covered, so a later run retries them.
       for (const day of downloadService.emptyDays) {
         if (await saveDayResults(stationData, modelId, day, [])) onDayCovered?.(day);

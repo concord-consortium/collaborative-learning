@@ -13,6 +13,8 @@ describe("Firestore security rules: seismic event database", () => {
   const kCoveragePath = `${kModelPath}/coverage/76`;
   // The rules are layout-version-agnostic: a future EVENT_LAYOUT_VERSION bump must not require a rules deploy.
   const kV2CoveragePath = kCoveragePath.replace("/versions/v1/", "/versions/v2/");
+  const kSettledEventPath = `${kModelPath}/settledEvents/1710720000000_earthquake`;
+  const kSettledCoveragePath = `${kModelPath}/settledCoverage/76`;
 
   const validEvent = () => ({
     station: "AK_K204", location: "00", channel: "BHZ", model: "compact-v1",
@@ -108,6 +110,41 @@ describe("Firestore security rules: seismic event database", () => {
       db = initFirestore(genericAuth);
       await expectWriteToSucceed(db, kCoveragePath, validCoverage());
       await expectDeleteToFail(db, kCoveragePath);
+    });
+  });
+
+  // Results from settled data are kept apart from the others, under the same rules.
+  describe("settled events and coverage", () => {
+    it("unauthenticated users cannot read or write them", async () => {
+      db = initFirestore();
+      await expectReadToFail(db, kSettledEventPath);
+      await expectWriteToFail(db, kSettledEventPath, validEvent());
+      await expectReadToFail(db, kSettledCoveragePath);
+      await expectWriteToFail(db, kSettledCoveragePath, validCoverage());
+    });
+
+    it("an authenticated user can write valid ones and read them back", async () => {
+      db = initFirestore(genericAuth);
+      await expectWriteToSucceed(db, kSettledEventPath, validEvent());
+      await expectReadToSucceed(db, kSettledEventPath);
+      await expectWriteToSucceed(db, kSettledCoveragePath, validCoverage());
+      await expectReadToSucceed(db, kSettledCoveragePath);
+    });
+
+    it("rejects invalid ones", async () => {
+      db = initFirestore(genericAuth);
+      await expectWriteToFail(db, kSettledEventPath, { ...validEvent(), createdBy: "someone-else" });
+      await expectWriteToFail(db, kSettledEventPath, { ...validEvent(), station: "AK_OTHER" });
+      await expectWriteToFail(db, kSettledCoveragePath, { ...validCoverage(), bitmap: [1, 2, 3] });
+      await expectWriteToFail(db, kSettledCoveragePath, { ...validCoverage(), extra: true });
+    });
+
+    it("does not allow deleting them", async () => {
+      db = initFirestore(genericAuth);
+      await expectWriteToSucceed(db, kSettledEventPath, validEvent());
+      await expectDeleteToFail(db, kSettledEventPath);
+      await expectWriteToSucceed(db, kSettledCoveragePath, validCoverage());
+      await expectDeleteToFail(db, kSettledCoveragePath);
     });
   });
 });

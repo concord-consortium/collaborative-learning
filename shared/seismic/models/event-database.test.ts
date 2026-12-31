@@ -1,10 +1,11 @@
 import {
   BYTES_PER_CHUNK, CHUNK_DURATION_S, COVERAGE_EPOCH, WINDOW_DURATION_S, WINDOWS_PER_CHUNK,
-  classifyDayCoverage, coveragePath, EVENT_LAYOUT_VERSION, eventDocId, eventsPath, findUncoveredRanges, getChunkEnd,
-  getChunkIndex, getChunkStart, getWindowIndex, groupWindowsByChunk, isWindowCovered, modelPath,
-  setWindowBits, uncoveredDaySpans
+  classifyDayCoverage, coveragePath, currentCoverage, EVENT_LAYOUT_VERSION, eventDocId, eventsPath,
+  findUncoveredRanges, getChunkEnd, getChunkIndex, getChunkStart, getWindowIndex, groupWindowsByChunk,
+  isTimeCovered, isWindowCovered, modelPath, setWindowBits, uncoveredDaySpans
 } from "./event-database";
-import { SECONDS_PER_DAY } from "../seismic-day";
+import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../raw-data-settle";
+import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../seismic-day";
 import { SeismicEvent } from "./seismic-model-types";
 import { StationData, TimeRange } from "../seismic-types";
 
@@ -72,6 +73,13 @@ describe("Firestore path builders", () => {
       .toBe(`${modelPath(stationData, "compact-v1")}/coverage/76`);
     expect(eventsPath(stationData, "compact-v1"))
       .toBe(`${modelPath(stationData, "compact-v1")}/events`);
+  });
+
+  it("builds separate paths for settled results", () => {
+    expect(coveragePath(stationData, "compact-v1", 76, true))
+      .toBe(`${modelPath(stationData, "compact-v1")}/settledCoverage/76`);
+    expect(eventsPath(stationData, "compact-v1", true))
+      .toBe(`${modelPath(stationData, "compact-v1")}/settledEvents`);
   });
 });
 
@@ -173,6 +181,47 @@ describe("findUncoveredRanges", () => {
     expect(findUncoveredRanges(bitmaps, fullChunk)).toEqual([fullChunk]);
     // range.end is exclusive: chunk 1 (starting at range.end) contains no in-range windows
     expect(requested).toEqual([0]);
+  });
+});
+
+describe("currentCoverage", () => {
+  // Recent enough that its data could have been copied before it settled.
+  const recentDay = dayRange(dayIndex(utcDay(2026, 6, 1)));
+  const settledAt = recentDay.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+  const chunk = getChunkIndex(recentDay.start);
+  const bitmapFor = (range: TimeRange) => {
+    const bitmap = new Uint8Array(BYTES_PER_CHUNK);
+    setWindowBits(bitmap, groupWindowsByChunk(range).get(chunk)!);
+    return bitmap;
+  };
+
+  it("counts provisional windows until their day settles, and not after", () => {
+    const provisional = new Map([[chunk, bitmapFor(recentDay)]]);
+    expect(isTimeCovered(currentCoverage(provisional, new Map(), settledAt - 1), recentDay.start)).toBe(true);
+    expect(isTimeCovered(currentCoverage(provisional, new Map(), settledAt), recentDay.start)).toBe(false);
+  });
+
+  it("judges each day of a chunk by its own end", () => {
+    const twoDays = { start: recentDay.start, end: recentDay.end + SECONDS_PER_DAY };
+    const current = currentCoverage(new Map([[chunk, bitmapFor(twoDays)]]), new Map(), settledAt);
+    expect(isTimeCovered(current, recentDay.end - 1)).toBe(false);
+    expect(isTimeCovered(current, recentDay.end)).toBe(true);
+  });
+
+  it("always counts settled windows, without changing the bitmaps passed in", () => {
+    const settled = new Map([[chunk, bitmapFor(recentDay)]]);
+    const provisional = new Map([[chunk, bitmapFor({ start: recentDay.end, end: recentDay.end + SECONDS_PER_DAY })]]);
+    const current = currentCoverage(provisional, settled, settledAt);
+    expect(isTimeCovered(current, recentDay.start)).toBe(true);
+    expect(isTimeCovered(current, recentDay.end)).toBe(true);
+    expect(isTimeCovered(settled, recentDay.end)).toBe(false);
+  });
+
+  it("counts provisional windows for good when their day settled before data was first copied", () => {
+    const oldDay = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + SECONDS_PER_DAY };
+    const bitmap = new Uint8Array(BYTES_PER_CHUNK);
+    setWindowBits(bitmap, groupWindowsByChunk(oldDay).get(0)!);
+    expect(isTimeCovered(currentCoverage(new Map([[0, bitmap]]), new Map(), settledAt), oldDay.start)).toBe(true);
   });
 });
 

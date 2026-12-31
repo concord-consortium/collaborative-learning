@@ -1,4 +1,6 @@
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
+import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
+import { dayIndex, dayRange, utcDay } from "../../../../shared/seismic/seismic-day";
 import { StationData, TimeRange } from "../../../../shared/seismic/seismic-types";
 import {
   BYTES_PER_CHUNK, CHUNK_DURATION_S, COVERAGE_EPOCH, WINDOW_DURATION_S, WINDOWS_PER_CHUNK,
@@ -107,7 +109,7 @@ beforeEach(() => {
 describe("markCovered", () => {
   it("creates a coverage doc with the range's bits set", async () => {
     const range: TimeRange = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + 3 * WINDOW_DURATION_S };
-    await markCovered(stationData, model, range);
+    await markCovered(stationData, model, range, false);
 
     const doc = mockStore.get(coveragePath(stationData, model, 0));
     expect(doc).toBeDefined();
@@ -120,9 +122,9 @@ describe("markCovered", () => {
   });
 
   it("ORs new bits into an existing bitmap", async () => {
-    await markCovered(stationData, model, { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + WINDOW_DURATION_S });
+    await markCovered(stationData, model, { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + WINDOW_DURATION_S }, false);
     await markCovered(stationData, model,
-      { start: COVERAGE_EPOCH + 2 * WINDOW_DURATION_S, end: COVERAGE_EPOCH + 3 * WINDOW_DURATION_S });
+      { start: COVERAGE_EPOCH + 2 * WINDOW_DURATION_S, end: COVERAGE_EPOCH + 3 * WINDOW_DURATION_S }, false);
 
     const bitmap = mockStore.get(coveragePath(stationData, model, 0)).bitmap.toUint8Array();
     expect(isWindowCovered(bitmap, 0)).toBe(true);
@@ -135,7 +137,7 @@ describe("markCovered", () => {
       start: COVERAGE_EPOCH + CHUNK_DURATION_S - WINDOW_DURATION_S,
       end: COVERAGE_EPOCH + CHUNK_DURATION_S + WINDOW_DURATION_S
     };
-    await markCovered(stationData, model, range);
+    await markCovered(stationData, model, range, false);
 
     const bitmap0 = mockStore.get(coveragePath(stationData, model, 0)).bitmap.toUint8Array();
     expect(isWindowCovered(bitmap0, WINDOWS_PER_CHUNK - 2)).toBe(false);
@@ -147,12 +149,22 @@ describe("markCovered", () => {
 
   it("produces the correct bitmap when the transaction retries", async () => {
     mockTransactionState.retries = 1;
-    await markCovered(stationData, model, { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + 2 * WINDOW_DURATION_S });
+    await markCovered(
+      stationData, model, { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + 2 * WINDOW_DURATION_S }, false);
 
     const bitmap = mockStore.get(coveragePath(stationData, model, 0)).bitmap.toUint8Array();
     expect(isWindowCovered(bitmap, 0)).toBe(true);
     expect(isWindowCovered(bitmap, 1)).toBe(true);
     expect(isWindowCovered(bitmap, 2)).toBe(false);
+  });
+
+  it("keeps settled coverage in its own doc", async () => {
+    const range: TimeRange = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + WINDOW_DURATION_S };
+    await markCovered(stationData, model, range, true);
+
+    expect(mockStore.has(coveragePath(stationData, model, 0))).toBe(false);
+    const bitmap = mockStore.get(coveragePath(stationData, model, 0, true)).bitmap.toUint8Array();
+    expect(isWindowCovered(bitmap, 0)).toBe(true);
   });
 });
 
@@ -165,7 +177,7 @@ const makeEvent = (windowStartMs: number, eventType = "earthquake"): SeismicEven
 describe("writeEvents", () => {
   it("writes event docs with denormalized fields and createdBy", async () => {
     const event = makeEvent(1710720000000);
-    await writeEvents(stationData, model, [event]);
+    await writeEvents(stationData, model, [event], false);
 
     const doc = mockStore.get(`${eventsPath(stationData, model)}/1710720000000_earthquake`);
     expect(doc).toMatchObject({
@@ -179,20 +191,27 @@ describe("writeEvents", () => {
 
   it("splits writes into batches of at most 500", async () => {
     const events = Array.from({ length: 501 }, (_, i) => makeEvent(1710720000000 + i * 60000));
-    await writeEvents(stationData, model, events);
+    await writeEvents(stationData, model, events, false);
     expect(mockCommitSizes).toEqual([500, 1]);
   });
 
   it("throws when unauthenticated", async () => {
     mockAuthState.currentUser = null;
-    await expect(writeEvents(stationData, model, [makeEvent(1710720000000)])).rejects.toThrow();
+    await expect(writeEvents(stationData, model, [makeEvent(1710720000000)], false)).rejects.toThrow();
+  });
+
+  it("keeps settled events in their own collection", async () => {
+    await writeEvents(stationData, model, [makeEvent(1710720000000)], true);
+
+    expect(mockStore.has(`${eventsPath(stationData, model)}/1710720000000_earthquake`)).toBe(false);
+    expect(mockStore.has(`${eventsPath(stationData, model, true)}/1710720000000_earthquake`)).toBe(true);
   });
 });
 
 describe("loadEvents", () => {
   it("returns events in the range, ordered by windowStart", async () => {
     await writeEvents(stationData, model,
-      [makeEvent(1710720120000), makeEvent(1710720000000), makeEvent(1710730000000)]);
+      [makeEvent(1710720120000), makeEvent(1710720000000), makeEvent(1710730000000)], false);
 
     const events = await loadEvents(stationData, model, msRange(1710720000000, 1710725000000));
     expect(events.map(e => e.windowStart)).toEqual([1710720000000, 1710720120000]);
@@ -201,11 +220,27 @@ describe("loadEvents", () => {
 
   it("pages through more than pageSize events", async () => {
     const all = Array.from({ length: 5 }, (_, i) => makeEvent(1710720000000 + i * 60000));
-    await writeEvents(stationData, model, all);
+    await writeEvents(stationData, model, all, false);
 
     const events = await loadEvents(stationData, model, msRange(1710720000000, 1710725000000), 2);
     expect(events).toHaveLength(5);
     expect(events.map(e => e.windowStart)).toEqual(all.map(e => e.windowStart));
+  });
+
+  it("replaces a window's provisional events with its settled ones", async () => {
+    // Three 10-minute coverage windows, each with a provisional event. The second window was
+    // processed again from settled data, which found a different event; the third was too, and
+    // found nothing.
+    const windowMs = WINDOW_DURATION_S * 1000;
+    const t0 = COVERAGE_EPOCH * 1000;
+    await writeEvents(stationData, model,
+      [makeEvent(t0), makeEvent(t0 + windowMs), makeEvent(t0 + 2 * windowMs)], false);
+    await writeEvents(stationData, model, [makeEvent(t0 + windowMs + 60000)], true);
+    await markCovered(stationData, model,
+      { start: COVERAGE_EPOCH + WINDOW_DURATION_S, end: COVERAGE_EPOCH + 3 * WINDOW_DURATION_S }, true);
+
+    const events = await loadEvents(stationData, model, msRange(t0, t0 + 3 * windowMs));
+    expect(events.map(e => e.windowStart)).toEqual([t0, t0 + windowMs + 60000]);
   });
 });
 
@@ -219,7 +254,7 @@ describe("getUncoveredRanges", () => {
     const covered: TimeRange = {
       start: COVERAGE_EPOCH + 2 * WINDOW_DURATION_S, end: COVERAGE_EPOCH + 4 * WINDOW_DURATION_S
     };
-    await markCovered(stationData, model, covered);
+    await markCovered(stationData, model, covered, false);
     const range: TimeRange = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + 6 * WINDOW_DURATION_S };
     expect(await getUncoveredRanges(stationData, model, range)).toEqual([
       { start: range.start, end: covered.start },
@@ -227,10 +262,28 @@ describe("getUncoveredRanges", () => {
     ]);
   });
 
+  describe("for a day recent enough that its data could have been copied before it settled", () => {
+    const day = dayRange(dayIndex(utcDay(2026, 6, 1)));
+    const settledAt = day.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+
+    it("counts provisional coverage until the day settles, and not after", async () => {
+      await markCovered(stationData, model, day, false);
+      expect(await getUncoveredRanges(stationData, model, day, settledAt - 1)).toEqual([]);
+      expect(await getUncoveredRanges(stationData, model, day, settledAt)).toEqual([day]);
+    });
+
+    it("counts settled coverage from then on", async () => {
+      await markCovered(stationData, model, day, false);
+      await markCovered(stationData, model, day, true);
+      expect(await getUncoveredRanges(stationData, model, day, settledAt)).toEqual([]);
+    });
+  });
+
   it("fetches only the chunks intersecting a chunk-aligned range", async () => {
     const range: TimeRange = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + CHUNK_DURATION_S };
     await getUncoveredRanges(stationData, model, range);
     // range.end is exclusive: the chunk starting at range.end must not be fetched
-    expect(mockDocGets).toEqual([coveragePath(stationData, model, 0)]);
+    expect(mockDocGets.sort()).toEqual(
+      [coveragePath(stationData, model, 0), coveragePath(stationData, model, 0, true)]);
   });
 });

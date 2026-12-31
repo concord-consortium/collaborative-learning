@@ -1,17 +1,38 @@
 import { FINEST_LEVEL, S3_PREFIX, getTileBaseUrl } from "./envelope-config";
-import { dayIndex, dayRange } from "../seismic-day";
+import { isSettledResult, provisionalResultStands } from "../raw-data-settle";
+import { dayIndex, dayRange, utcDay } from "../seismic-day";
 import { DayCoverageState, DaySpan, StationData, TimeRange } from "../seismic-types";
 import { getLevelPath } from "../station-addressing";
 import { getS3Root, getTileIndicesForViewport } from "./tile-addressing";
 
 type ListFetchFn = (url: string) => Promise<Pick<Response, "ok" | "status" | "text">>;
 
-/** All existing L2 tile indices for a station, via anonymous paginated S3 listing. */
-export async function listEnvelopeTileIndices(
+/** A station's existing L2 tiles: tile index → when the tile was last uploaded, in Unix seconds. */
+export type EnvelopeTileUploads = Map<number, number>;
+
+/**
+ * Tiles uploaded before this may have been computed from a day file that was saved before its
+ * data settled and kept from then on, so their upload time says nothing about their data. From
+ * this time on, clients download such a file again before using it.
+ */
+export const SETTLED_DAY_FILES_START_SEC = utcDay(2027, 1, 31);
+
+/**
+ * Whether a tile uploaded at `uploadedAtSec` counts toward covering a day at `nowSec`. Like any
+ * result, it stands while the day's data is unsettled and is due to be replaced after that,
+ * unless it was itself uploaded from settled data.
+ */
+export function tileCoversDay(uploadedAtSec: number, dayEndSec: number, nowSec: number) {
+  return provisionalResultStands(dayEndSec, nowSec)
+    || (uploadedAtSec >= SETTLED_DAY_FILES_START_SEC && isSettledResult(dayEndSec, uploadedAtSec));
+}
+
+/** All existing L2 tiles for a station, via anonymous paginated S3 listing. */
+export async function listEnvelopeTiles(
   stationData: StationData, fetchFn: ListFetchFn = fetch
-): Promise<Set<number>> {
+): Promise<EnvelopeTileUploads> {
   const prefix = `${getS3Root(S3_PREFIX)}${getLevelPath(stationData, FINEST_LEVEL)}/`;
-  const indices = new Set<number>();
+  const tiles: EnvelopeTileUploads = new Map();
   let continuationToken: string | undefined;
   do {
     let url = `${getTileBaseUrl()}?list-type=2&max-keys=1000&prefix=${encodeURIComponent(prefix)}`;
@@ -19,38 +40,48 @@ export async function listEnvelopeTileIndices(
     const response = await fetchFn(url);
     if (!response.ok) throw new Error(`Envelope tile listing failed: ${response.status}`);
     const doc = new DOMParser().parseFromString(await response.text(), "text/xml");
-    for (const keyEl of Array.from(doc.getElementsByTagName("Key"))) {
-      const key = keyEl.textContent ?? "";
+    for (const contentsEl of Array.from(doc.getElementsByTagName("Contents"))) {
+      const key = contentsEl.getElementsByTagName("Key")[0]?.textContent ?? "";
       const segment = key.slice(key.lastIndexOf("/") + 1);
-      if (/^\d+$/.test(segment)) indices.add(Number(segment));
+      if (!/^\d+$/.test(segment)) continue;
+      // A tile with no readable upload time gets 0, which never counts as uploaded from settled data.
+      const uploadedAtMs = Date.parse(contentsEl.getElementsByTagName("LastModified")[0]?.textContent ?? "");
+      tiles.set(Number(segment), isNaN(uploadedAtMs) ? 0 : uploadedAtMs / 1000);
     }
     const truncated = doc.getElementsByTagName("IsTruncated")[0]?.textContent === "true";
     continuationToken = truncated
       ? doc.getElementsByTagName("NextContinuationToken")[0]?.textContent ?? undefined
       : undefined;
   } while (continuationToken);
-  return indices;
+  return tiles;
 }
 
 /** Envelope coverage state for each UTC day in [range.start, range.end):
- *  covered when every overlapping L2 tile exists, partial when some do. */
+ *  covered when every overlapping L2 tile exists and counts (see tileCoversDay), partial when
+ *  some do. So a day whose tiles were uploaded before its data settled reads as uncovered once
+ *  it has, and is processed again. */
 export function classifyEnvelopeDayCoverage(
-  tileIndices: Set<number>, range: TimeRange
+  tiles: EnvelopeTileUploads, range: TimeRange, nowSec = Date.now() / 1000
 ): Map<number, DayCoverageState> {
   const states = new Map<number, DayCoverageState>();
   for (let day = dayIndex(range.start); day <= dayIndex(range.end - 1); day++) {
     const { start, end } = dayRange(day);
     const overlapping = getTileIndicesForViewport(start, end, FINEST_LEVEL);
-    const present = overlapping.filter(i => tileIndices.has(i)).length;
+    const present = overlapping.filter(i => {
+      const uploadedAt = tiles.get(i);
+      return uploadedAt !== undefined && tileCoversDay(uploadedAt, end, nowSec);
+    }).length;
     states.set(day, present === overlapping.length ? "covered" : present > 0 ? "partial" : "uncovered");
   }
   return states;
 }
 
 /** Contiguous runs of days in range that are not fully covered. */
-export function missingEnvelopeDaySpans(tileIndices: Set<number>, range: TimeRange): DaySpan[] {
+export function missingEnvelopeDaySpans(
+  tiles: EnvelopeTileUploads, range: TimeRange, nowSec = Date.now() / 1000
+): DaySpan[] {
   const spans: DaySpan[] = [];
-  for (const [day, state] of classifyEnvelopeDayCoverage(tileIndices, range)) {
+  for (const [day, state] of classifyEnvelopeDayCoverage(tiles, range, nowSec)) {
     if (state === "covered") continue;
     const last = spans[spans.length - 1];
     if (last && last.endDay === day - 1) {

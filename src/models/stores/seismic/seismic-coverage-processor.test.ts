@@ -1,3 +1,4 @@
+import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { ModelMetadata } from "../../../../shared/seismic/models/seismic-model-types";
@@ -132,11 +133,45 @@ describe("processUncoveredRanges", () => {
 
     expect(onEvents).toHaveBeenCalledWith([evt]);
     expect(writeEvents).toHaveBeenCalledTimes(1);
-    expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt]);
+    expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt], true);
     expect(markCovered).toHaveBeenCalledTimes(1);
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day));
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
     expect((writeEvents as jest.Mock).mock.invocationCallOrder[0])
       .toBeLessThan((markCovered as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  describe("when a day's data hasn't settled", () => {
+    const feb1SettledSec = dayRange(feb1Day).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("saves its events and coverage as provisional, including an empty day's", async () => {
+      // One second before Feb 1's results count as settled; Feb 2 is a day further off.
+      jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec - 1) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      fakeService.emptyDays.push(feb1Day + 1);
+      const runner = makeFakeModelRunner();
+      const evt = makeEvent(Date.UTC(2026, 1, 1, 1));
+      runner.processChunk.mockImplementation(async (_seismogram: any, callbacks: any) => {
+        callbacks.onEvents([evt]);
+        return [];
+      });
+      await processUncoveredRanges({ ...makeOptions(fakeService, runner), uncovered: [threeDayRange] });
+
+      expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt], false);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), false);
+    });
+
+    it("saves them as settled once it has", async () => {
+      jest.spyOn(Date, "now").mockReturnValue(feb1SettledSec * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      await processUncoveredRanges({
+        ...makeOptions(fakeService), uncovered: [{ start: feb1Sec, end: feb1Sec + SECONDS_PER_DAY }],
+      });
+
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
+    });
   });
 
   it("marks empty days covered without writing events, and skips errored days entirely", async () => {
@@ -152,9 +187,9 @@ describe("processUncoveredRanges", () => {
 
     expect(writeEvents).not.toHaveBeenCalled();
     expect(markCovered).toHaveBeenCalledTimes(2);
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day));
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1));
-    expect(markCovered).not.toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 2));
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), true);
+    expect(markCovered).not.toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 2), expect.anything());
     expect(result).toEqual({ processed: 1, skipped: 2, total: 3 });
   });
 
@@ -356,7 +391,7 @@ describe("processUncoveredRanges", () => {
 
       expect(runner.processChunk).toHaveBeenCalledTimes(1);
       expect(markCovered).toHaveBeenCalledTimes(1);
-      expect(markCovered).toHaveBeenCalledWith(station, metadata.id, dayRange(feb1Day));
+      expect(markCovered).toHaveBeenCalledWith(station, metadata.id, dayRange(feb1Day), true);
       expect(cancelledOnAbort).toBe(true);
       expect(runner.dispose).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ processed: 1, skipped: 0, total: 3 });

@@ -4,7 +4,7 @@ import { quantize } from "../../../../shared/seismic/envelopes/envelope-codec";
 import { AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS } from "../../../../shared/seismic/envelopes/envelope-config";
 import { computeEnvelopesFromRaw } from "../../../../shared/seismic/envelopes/envelope-compute";
 import {
-  listEnvelopeTileIndices, missingEnvelopeDaySpans
+  EnvelopeTileUploads, listEnvelopeTiles, missingEnvelopeDaySpans
 } from "../../../../shared/seismic/envelopes/envelope-coverage";
 import {
   createPipelineState, flushTiles, processL2Point
@@ -30,7 +30,7 @@ export interface ProcessEnvelopeOptions {
   proxy?: boolean;
   /** Test seams; production defaults construct real ones. */
   downloadService?: DayDownloadService;
-  listTiles?: (s: StationData) => Promise<Set<number>>;
+  listTiles?: (s: StationData) => Promise<EnvelopeTileUploads>;
   fetchMetadata?: (s: StationId) => Promise<ChannelMetadata[]>;
   parseDay?: (buffer: ArrayBuffer) => RawSegment[];
 }
@@ -53,7 +53,8 @@ function defaultParseDay(buffer: ArrayBuffer): RawSegment[] {
 /**
  * Generate envelope tiles for every day in range not already fully covered in S3,
  * downloading each missing day's raw data through the envelope pipeline and
- * merge-uploading each flushed tile.
+ * merge-uploading each flushed tile. A day whose tiles were uploaded before its data
+ * settled counts as missing once it has, so data that arrived late is merged in.
  */
 // TODO: Abstract this function so it's reusable by step 5 in main() of generate-envelopes.ts.
 export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
@@ -64,7 +65,7 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
   let processedDays = 0;
   let skippedDays = 0;
 
-  const tiles = await (options.listTiles ?? listEnvelopeTileIndices)(stationData);
+  const tiles = await (options.listTiles ?? listEnvelopeTiles)(stationData);
   const spans = missingEnvelopeDaySpans(tiles, range);
   const totalDays = spans.reduce((sum, s) => sum + (s.endDay - s.startDay + 1), 0);
 

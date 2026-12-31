@@ -1,3 +1,6 @@
+import {
+  SETTLED_DAY_FILES_START_SEC, type EnvelopeTileUploads
+} from "../../../../shared/seismic/envelopes/envelope-coverage";
 import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
 // The DayDownloadService specifier is type-only: erased at runtime, so requireActual-ing
@@ -40,6 +43,18 @@ export function makeFakeModelRunner() {
 }
 
 export type FakeModelRunner = ReturnType<typeof makeFakeModelRunner>;
+
+/**
+ * Envelope tiles as listEnvelopeTiles returns them, all uploaded at one time: by default one
+ * that counts as settled data for any day more than a week old.
+ */
+export function makeTileUploads(
+  indices: Iterable<number> = [], uploadedAtSec = Math.max(Date.now() / 1000, SETTLED_DAY_FILES_START_SEC)
+) {
+  const tiles: EnvelopeTileUploads = new Map();
+  for (const index of indices) tiles.set(index, uploadedAtSec);
+  return tiles;
+}
 
 /**
  * Module mock for seismic-event-service. jest.mock factories cannot close over

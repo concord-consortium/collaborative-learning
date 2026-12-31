@@ -82,7 +82,30 @@ The coverage window granularity is independent of the ML model's classification 
 
 Firestore's `arrayUnion` would avoid transactions by storing coverage as an array of window indices. However, at 1,000 station-years fully covered, this approach uses ~408 MB vs. ~6.5 MB for bitmaps — a 63x difference. The bitmap approach with transactions is more storage-efficient, and concurrent writes to the same station+model+chunk are rare in practice.
 
+### Provisional and settled results
+
+Data can reach EarthScope days after it was recorded, so a day processed soon afterwards may have had gaps that were filled in later. Students still need to process recent days, and classmates should get those results without downloading the day themselves. So results are kept in two places, with the same document shapes:
+
+| | Events | Coverage |
+|---|---|---|
+| **Provisional** | `events` | `coverage` |
+| **Settled** | `settledEvents` | `settledCoverage` |
+
+A result is settled if it was computed from settled data: at least a week after the day ended (`RAW_DATA_SETTLE_SECONDS`), plus the hour for which a day file saved before then may still be reused (`isSettledResult` in [raw-data-settle.ts](../../shared/seismic/raw-data-settle.ts)). `saveDayResults` decides this when it saves a day, and writes the day's events and coverage to one place or the other. A day with no data is saved the same way, since its data may only be late.
+
+Reading combines the two (`currentCoverage`, `loadEvents`):
+
+- **A settled window is covered for good.** Its events come from `settledEvents` only. Provisional events in that window are left out, including ones the settled run didn't find again, so nothing has to be deleted.
+- **A provisional window is covered while its day is unsettled.** Its events come from `events`. Once the day settles, the window reads as uncovered, so the next run that includes the day processes it once more and saves settled results.
+- **A provisional window whose day settled before any raw data was copied (`FIRST_RAW_COPY_SEC`) is also covered for good.** Its data was complete whenever it was processed.
+
+So a recent day is processed at most twice: once when first used, and once after it settles. Two students may both process a settled day at the same moment; the writes are idempotent, so this costs only a second download.
+
+Everything written before the two were separated is in `events` and `coverage`, and so is provisional. Nothing recorded when a day was processed, and its day file could have been saved earlier still, so those results are trusted only for days that settled before `FIRST_RAW_COPY_SEC`. The others are processed again the next time they are used. Clients released before the separation write only `events` and `coverage`, so they can't mark anything settled.
+
 ## Security Rules
+
+`settledEvents` and `settledCoverage` have the same rules as `events` and `coverage`.
 
 ```javascript
 match /services/seismic/versions/{version}/stations/{station}/locations/{location}/channels/{channel}/models/{model} {

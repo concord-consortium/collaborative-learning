@@ -655,9 +655,9 @@ describe("WaveRunnerContent", () => {
         await content.runModel();
 
         expect(writeEvents).toHaveBeenCalledTimes(1);
-        expect(writeEvents).toHaveBeenCalledWith(expect.anything(), "placeholder-v1", [evt]);
+        expect(writeEvents).toHaveBeenCalledWith(expect.anything(), "placeholder-v1", [evt], true);
         expect(markCovered).toHaveBeenCalledWith(expect.anything(), "placeholder-v1",
-          { start: feb1Day * SECONDS_PER_DAY, end: (feb1Day + 1) * SECONDS_PER_DAY });
+          { start: feb1Day * SECONDS_PER_DAY, end: (feb1Day + 1) * SECONDS_PER_DAY }, true);
         expect(content.runError).toBeNull();
       });
 
@@ -679,11 +679,11 @@ describe("WaveRunnerContent", () => {
         expect(writeEvents).toHaveBeenCalledTimes(1);
         expect(markCovered).toHaveBeenCalledTimes(2);
         expect(markCovered).toHaveBeenCalledWith(expect.anything(), "placeholder-v1",
-          { start: feb1Day * SECONDS_PER_DAY, end: (feb1Day + 1) * SECONDS_PER_DAY });
+          { start: feb1Day * SECONDS_PER_DAY, end: (feb1Day + 1) * SECONDS_PER_DAY }, true);
         expect(markCovered).toHaveBeenCalledWith(expect.anything(), "placeholder-v1",
-          { start: (feb1Day + 1) * SECONDS_PER_DAY, end: (feb1Day + 2) * SECONDS_PER_DAY });
+          { start: (feb1Day + 1) * SECONDS_PER_DAY, end: (feb1Day + 2) * SECONDS_PER_DAY }, true);
         expect(markCovered).not.toHaveBeenCalledWith(expect.anything(), "placeholder-v1",
-          { start: (feb1Day + 2) * SECONDS_PER_DAY, end: (feb1Day + 3) * SECONDS_PER_DAY });
+          { start: (feb1Day + 2) * SECONDS_PER_DAY, end: (feb1Day + 3) * SECONDS_PER_DAY }, expect.anything());
         expect(content.chunksProcessed).toBe(3);
         expect(content.chunksTotal).toBe(3);
         expect(content.runError).toBeNull();
