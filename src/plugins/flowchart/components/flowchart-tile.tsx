@@ -2,8 +2,8 @@ import classNames from "classnames";
 import { observer } from "mobx-react";
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  Connection, ConnectionLineType, ConnectionMode, Controls, Edge, EdgeChange, MarkerType, Node, NodeChange,
-  NodeDragHandler, OnConnectStartParams, ReactFlow, SelectionMode, useStoreApi, XYPosition
+  Connection, ConnectionLineType, ConnectionMode, Edge, EdgeChange, MarkerType, Node, NodeChange,
+  NodeDragHandler, OnConnectStartParams, ReactFlow, ReactFlowProvider, SelectionMode, useStoreApi, XYPosition
 } from "reactflow";
 import { useContainerContext } from "../../../components/document/container-context";
 import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable-tile-title";
@@ -15,14 +15,16 @@ import { useUIStore } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { layoutLabel, normalizeLabel } from "../flowchart-label";
-import { FlowchartArrows, isFlowchartPoint, IWireEnd } from "../flowchart-types";
+import {
+  FlowchartArrows, isFlowchartPoint, IWireEnd, kFlowchartMaxZoom, kFlowchartMinZoom
+} from "../flowchart-types";
 import { isFlowchartContentModel } from "../models/flowchart-content";
 import { FlowchartContentModelContext } from "./flowchart-content-context";
 import {
   getShapeId, getTabbableWire, getTabStops, getWireId, isInLabelEditor, isInShape, kCanvasClass, kPointClass,
   kShapeClass, kWireClass
 } from "./flowchart-dom";
-import { FlowchartFitViewOnLoad, kFlowchartFitViewOptions } from "./flowchart-fit-view-on-load";
+import { FlowchartFitViewAlways, FlowchartFitViewOnLoad } from "./flowchart-fit-view";
 import {
   IFlowchartNodeData, kFlowchartNodeTypes, kFlowchartShapeStyle, shapeAriaLabel
 } from "./flowchart-nodes";
@@ -31,11 +33,8 @@ import "reactflow/dist/style.css";
 import "./flowchart-tile.scss";
 
 // Each viewer starts at the top left at full size (see FlowchartFitViewOnLoad for when it doesn't),
-// and can zoom or fit the view with the controls.
+// and can zoom or fit the view from the toolbar. A read-only copy always fits every shape.
 const kDefaultViewport = { x: 0, y: 0, zoom: 1 };
-// Fit view can't zoom out past this, so it is well below React Flow's default of 0.5, which
-// leaves out shapes spread more than twice the canvas's width apart.
-const kMinZoom = 0.1;
 // The keys that add to or take away from the selection.
 const kMultiSelectionKeys = ["Shift", "Meta", "Control"];
 // How far each arrow key moves the selected shapes.
@@ -63,7 +62,7 @@ function pointEnd(elt: Element): IWireEnd | undefined {
   return node && isFlowchartPoint(point) ? { node, point } : undefined;
 }
 
-/** Hands the tile React Flow's cancelConnection, which only a child of <ReactFlow> can reach. */
+/** Hands the tile React Flow's cancelConnection, which only a component inside the provider can reach. */
 const CancelConnection = ({ cancelRef }: { cancelRef: React.MutableRefObject<(() => void) | undefined> }) => {
   const store = useStoreApi();
   useEffect(() => { cancelRef.current = () => store.getState().cancelConnection(); }, [cancelRef, store]);
@@ -356,7 +355,7 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
   // wire, when there is just one. The keys are handled on the canvas, shape, wire or point that has focus, so
   // typing in the tile's title never reaches this. Escape is handled with the tile's focus trap, below.
   const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // Only when the canvas, a shape, a wire or a point has focus, not a zoom button, link or label editor.
+    // Only when the canvas, a shape, a wire or a point has focus, not a link or label editor.
     const target = e.target as HTMLElement;
     const focusedPoint = pointEnd(target);
     const isCanvasShapeOrWire = target === e.currentTarget
@@ -470,124 +469,126 @@ export const FlowchartToolComponent: React.FC<ITileProps> = observer(({
 
   return (
     <FlowchartContentModelContext.Provider value={content}>
-      <div className="tile-content flowchart-tool"
-          onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
-        <BasicEditableTileTitle />
-        {!readOnly && <div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
-        <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
-        <div className={classNames(kCanvasClass, { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
-            ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown} onClickCapture={handleWireClick}>
-          <ReactFlow
-            id={flowId}
-            nodes={nodes}
-            nodeTypes={kFlowchartNodeTypes}
-            edges={edges}
-            edgeTypes={kFlowchartEdgeTypes}
-            onNodesChange={readOnly ? undefined : handleNodesChange}
-            onEdgesChange={readOnly ? undefined : applySelectChanges}
-            onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
-            // A double-click on a point is the end of placing a loop, which puts the wire tool away.
-            onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => {
-              if (!pointEnd(e.target as Element)) startLabelEdit(node.id);
-            }}
-            onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
-            onNodeMouseEnter={(e, node) => setHoveredId(node.id)}
-            onNodeMouseLeave={() => setHoveredId(undefined)}
-            onEdgeMouseEnter={(e, wire) => setHoveredId(wire.id)}
-            onEdgeMouseLeave={() => setHoveredId(undefined)}
-            onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
-            onEdgeUpdateStart={() => setMovingWireEnd(true)}
-            onEdgeUpdateEnd={() => setMovingWireEnd(false)}
-            onConnectStart={readOnly ? undefined : handleConnectStart}
-            onConnect={readOnly ? undefined : handleConnect}
-            onConnectEnd={readOnly ? undefined : handleConnectEnd}
-            // handleWireClick handles clicks on points, so React Flow doesn't keep its own click-to-connect state.
-            connectOnClick={false}
-            defaultViewport={kDefaultViewport}
-            minZoom={kMinZoom}
-            nodesDraggable={!readOnly && !wireTool}
-            elementsSelectable={!readOnly && !wireTool}
-            // React Flow only draws a dragged wire end when nodes are connectable.
-            nodesConnectable={!readOnly}
-            // Every point is a source handle, so this lets a wire end at any point.
-            connectionMode={ConnectionMode.Loose}
-            connectionLineType={ConnectionLineType.SmoothStep}
-            connectionLineStyle={kDraggedWireStyle}
-            nodesFocusable={false}
-            edgesFocusable={false}
-            // Pressing on empty canvas deselects everything, and dragging there draws a box that
-            // selects every shape it touches and their wires. Dragging a shape to the canvas's edge
-            // pans the view.
-            selectionOnDrag={!readOnly && !wireTool}
-            selectionMode={SelectionMode.Partial}
-            panOnDrag={false}
-            // The wheel and double-click don't zoom, so the wheel still scrolls the document. The
-            // view is zoomed with the controls.
-            zoomOnScroll={false}
-            zoomOnPinch={false}
-            zoomOnDoubleClick={false}
-            preventScrolling={false}
-            disableKeyboardA11y
-            attributionPosition="bottom-left"
-            // React Flow listens for these keys on the whole document and cancels their default
-            // action, so only the multi-selection keys are turned on, and only where shapes can be
-            // selected. Deleting goes through the toolbar and handleKeyDown instead.
-            deleteKeyCode={null}
-            selectionKeyCode={null}
-            multiSelectionKeyCode={readOnly ? null : kMultiSelectionKeys}
-            panActivationKeyCode={null}
-            zoomActivationKeyCode={null}
-          >
-            <Controls showInteractive={false} fitViewOptions={kFlowchartFitViewOptions} />
-            {hadShapesOnLoad && <FlowchartFitViewOnLoad />}
-            <CancelConnection cancelRef={cancelConnectionRef} />
-          </ReactFlow>
-          {!readOnly &&
-            <ClueTileAccessibilityBridge
-              tileType="flowchart"
-              onRegisterTileApi={onRegisterTileApi}
-              onUnregisterTileApi={onUnregisterTileApi}
-              getTitleElement={() => getEditableTitleElement(tileElt)}
-              // The shapes and wires, which leave out the zoom controls. The focus trap stalls on a slot
-              // with nothing focusable, so they are only reported while there is something.
-              getContentElement={() => {
-                const viewport = canvasRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
-                return viewport && getTabStops(viewport).length ? viewport : undefined;
+      {/* Around the toolbar too, so its zoom buttons reach this flowchart's view. */}
+      <ReactFlowProvider>
+        <div className="tile-content flowchart-tool"
+            onMouseDownCapture={handlePressCapture} onTouchStartCapture={handlePressCapture}>
+          <BasicEditableTileTitle />
+          {!readOnly && <div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
+          <TileToolbar tileType="flowchart" readOnly={!!readOnly} tileElement={tileElt} />
+          <div className={classNames(kCanvasClass, { wiring: !!wireTool, "moving-wire-end": movingWireEnd })}
+              ref={canvasRef} tabIndex={-1} onKeyDown={handleKeyDown} onClickCapture={handleWireClick}>
+            <ReactFlow
+              id={flowId}
+              nodes={nodes}
+              nodeTypes={kFlowchartNodeTypes}
+              edges={edges}
+              edgeTypes={kFlowchartEdgeTypes}
+              onNodesChange={readOnly ? undefined : handleNodesChange}
+              onEdgesChange={readOnly ? undefined : applySelectChanges}
+              onNodeDragStop={readOnly ? undefined : handleNodeDragStop}
+              // A double-click on a point is the end of placing a loop, which puts the wire tool away.
+              onNodeDoubleClick={readOnly || wireTool ? undefined : (e, node) => {
+                if (!pointEnd(e.target as Element)) startLabelEdit(node.id);
               }}
-              // Tab walks the order getTabStops gives, rather than the page's, which has every
-              // wire before any shape. Geometry's content Tab handler does the same.
-              focusContent={({ entryMode }) => {
-                const stops = getTabStops(canvasRef.current);
-                const stop = entryMode === "reverse" ? stops[stops.length - 1] : stops[0];
-                stop?.focus();
-                return !!stop;
-              }}
-              tabHandlers={{
-                content: (e, reverse) => {
+              onEdgeDoubleClick={readOnly || wireTool ? undefined : (e, wire) => startLabelEdit(wire.id)}
+              onNodeMouseEnter={readOnly ? undefined : (e, node) => setHoveredId(node.id)}
+              onNodeMouseLeave={readOnly ? undefined : () => setHoveredId(undefined)}
+              onEdgeMouseEnter={readOnly ? undefined : (e, wire) => setHoveredId(wire.id)}
+              onEdgeMouseLeave={readOnly ? undefined : () => setHoveredId(undefined)}
+              onEdgeUpdate={readOnly ? undefined : handleEdgeUpdate}
+              onEdgeUpdateStart={() => setMovingWireEnd(true)}
+              onEdgeUpdateEnd={() => setMovingWireEnd(false)}
+              onConnectStart={readOnly ? undefined : handleConnectStart}
+              onConnect={readOnly ? undefined : handleConnect}
+              onConnectEnd={readOnly ? undefined : handleConnectEnd}
+              // handleWireClick handles clicks on points, so React Flow doesn't keep its own click-to-connect state.
+              connectOnClick={false}
+              defaultViewport={kDefaultViewport}
+              minZoom={kFlowchartMinZoom}
+              maxZoom={kFlowchartMaxZoom}
+              nodesDraggable={!readOnly && !wireTool}
+              elementsSelectable={!readOnly && !wireTool}
+              // React Flow only draws a dragged wire end when nodes are connectable.
+              nodesConnectable={!readOnly}
+              // Every point is a source handle, so this lets a wire end at any point.
+              connectionMode={ConnectionMode.Loose}
+              connectionLineType={ConnectionLineType.SmoothStep}
+              connectionLineStyle={kDraggedWireStyle}
+              nodesFocusable={false}
+              edgesFocusable={false}
+              // Pressing on empty canvas deselects everything, and dragging there draws a box that
+              // selects every shape it touches and their wires. Dragging a shape to the canvas's edge
+              // pans the view.
+              selectionOnDrag={!readOnly && !wireTool}
+              selectionMode={SelectionMode.Partial}
+              panOnDrag={false}
+              // The wheel and double-click don't zoom, so the wheel still scrolls the document.
+              zoomOnScroll={false}
+              zoomOnPinch={false}
+              zoomOnDoubleClick={false}
+              preventScrolling={false}
+              disableKeyboardA11y
+              attributionPosition="bottom-left"
+              // React Flow listens for these keys on the whole document and cancels their default
+              // action, so only the multi-selection keys are turned on, and only where shapes can be
+              // selected. Deleting goes through the toolbar and handleKeyDown instead.
+              deleteKeyCode={null}
+              selectionKeyCode={null}
+              multiSelectionKeyCode={readOnly ? null : kMultiSelectionKeys}
+              panActivationKeyCode={null}
+              zoomActivationKeyCode={null}
+            >
+              {readOnly ? <FlowchartFitViewAlways /> : hadShapesOnLoad && <FlowchartFitViewOnLoad />}
+              <CancelConnection cancelRef={cancelConnectionRef} />
+            </ReactFlow>
+            {!readOnly &&
+              <ClueTileAccessibilityBridge
+                tileType="flowchart"
+                onRegisterTileApi={onRegisterTileApi}
+                onUnregisterTileApi={onUnregisterTileApi}
+                getTitleElement={() => getEditableTitleElement(tileElt)}
+                // The shapes and wires. The focus trap stalls on a slot with nothing focusable, so they
+                // are only reported while there is something.
+                getContentElement={() => {
+                  const viewport = canvasRef.current?.querySelector<HTMLElement>(".react-flow__viewport");
+                  return viewport && getTabStops(viewport).length ? viewport : undefined;
+                }}
+                // Tab walks the order getTabStops gives, rather than the page's, which has every
+                // wire before any shape. Geometry's content Tab handler does the same.
+                focusContent={({ entryMode }) => {
                   const stops = getTabStops(canvasRef.current);
-                  // A label's text box goes on from the shape it's in or the wire it labels.
-                  const focused = document.activeElement;
-                  const current = getTabbableWire(focused) ?? focused;
-                  const index = stops.findIndex(stop => stop.contains(current));
-                  const next = index < 0 ? undefined : stops[index + (reverse ? -1 : 1)];
-                  if (!next) return "exit";
-                  e.preventDefault();
-                  next.focus();
-                  return "handled";
-                }
-              }}
-              // Escape on a shape or wire clears the selection, if there is one, before it leaves the tile.
-              escapeHandlers={{
-                content: () => {
-                  if (!content.hasSelection) return "exit";
-                  content.setSelectedIds([]);
-                  return "handled";
-                }
-              }}
-            />
-          }
+                  const stop = entryMode === "reverse" ? stops[stops.length - 1] : stops[0];
+                  stop?.focus();
+                  return !!stop;
+                }}
+                tabHandlers={{
+                  content: (e, reverse) => {
+                    const stops = getTabStops(canvasRef.current);
+                    // A label's text box goes on from the shape it's in or the wire it labels.
+                    const focused = document.activeElement;
+                    const current = getTabbableWire(focused) ?? focused;
+                    const index = stops.findIndex(stop => stop.contains(current));
+                    const next = index < 0 ? undefined : stops[index + (reverse ? -1 : 1)];
+                    if (!next) return "exit";
+                    e.preventDefault();
+                    next.focus();
+                    return "handled";
+                  }
+                }}
+                // Escape on a shape or wire clears the selection, if there is one, before it leaves the tile.
+                escapeHandlers={{
+                  content: () => {
+                    if (!content.hasSelection) return "exit";
+                    content.setSelectedIds([]);
+                    return "handled";
+                  }
+                }}
+              />
+            }
+          </div>
         </div>
-      </div>
+      </ReactFlowProvider>
     </FlowchartContentModelContext.Provider>
   );
 });
