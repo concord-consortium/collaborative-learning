@@ -19,7 +19,7 @@ export const kMinViewRangeSeconds = 2;
 export const kNewEventViewSeconds = 360;
 export const kViewAnimationMs = 600;
 export const kNewEventWindowSeconds = 90;
-export const kMinEventWindowSeconds = 1;
+export const kMinEventWindowSeconds = 0.5;
 
 export function defaultTimelineContent(): TimelineContentModelType {
   return TimelineContentModel.create();
@@ -525,7 +525,13 @@ export const TimelineContentModel = TileContentModel
     cancelEventCreation(restoreView = true) {
       const saved = self.viewBeforePending;
       if (restoreView && saved?.startISO && saved.endISO) {
-        self.animateViewRange(DateTime.fromISO(saved.startISO), DateTime.fromISO(saved.endISO));
+        const start = DateTime.fromISO(saved.startISO);
+        const end = DateTime.fromISO(saved.endISO);
+        const settled = self.settledViewRange();
+        const moved = !settled.startISO || !settled.endISO ||
+          +DateTime.fromISO(settled.startISO) !== +start || +DateTime.fromISO(settled.endISO) !== +end;
+        // A kept view that was never moved has nowhere to go back to.
+        if (moved) self.animateViewRange(start, end);
       }
       self.pendingEvent = undefined;
       self.viewBeforePending = undefined;
@@ -559,8 +565,15 @@ export const TimelineContentModel = TileContentModel
       self.settleViewAnimation();
       const event = self.selectedEvent;
       if (!event) return;
-      // Adjust view to show the event with 25% padding
       const durationSeconds = event.windowEnd.diff(event.windowStart, "seconds").seconds;
+      // A very short event gets the closest view there is, not a closer one.
+      if (durationSeconds * 1.5 < kMinViewRangeSeconds) {
+        const middle = event.windowStart.plus({ seconds: durationSeconds / 2 });
+        const range = self.zoomedRange(kMinViewRangeSeconds, middle);
+        if (range) self.setViewRange(range.start, range.end);
+        return;
+      }
+      // Adjust view to show the event with 25% padding
       const paddingSeconds = durationSeconds * 0.25;
       let newStart = event.windowStart.minus({ seconds: paddingSeconds });
       let newEnd = event.windowEnd.plus({ seconds: paddingSeconds });
@@ -598,16 +611,42 @@ export const TimelineContentModel = TileContentModel
       center ??= self.viewStartTime.plus({ seconds: self.viewRangeSeconds / 2 });
       self.zoomToSeconds(self.viewRangeSeconds * factor, center);
     },
+    // A view of 6 minutes or less keeps its detail: the window takes the share of it that 90 seconds
+    // takes of 6 minutes, instead of the view zooming out to 6 minutes.
     beginPendingEvent(center: DateTime) {
-      if (!self.dataStartTime || !self.dataEndTime) return;
-      self.viewBeforePending = self.settledViewRange();
-      const range = self.zoomedRange(kNewEventViewSeconds, center);
-      if (range) self.animateViewRange(range.start, range.end);
-      const halfMs = kNewEventWindowSeconds * 500;
-      self.pendingEvent = {
-        startMs: Math.max(center.toMillis() - halfMs, self.dataStartTime.toMillis()),
-        endMs: Math.min(center.toMillis() + halfMs, self.dataEndTime.toMillis())
-      };
+      const { dataStartTime, dataEndTime } = self;
+      if (!dataStartTime || !dataEndTime) return;
+      const settled = self.settledViewRange();
+      self.viewBeforePending = settled;
+      const settledSeconds = settled.startISO && settled.endISO
+        ? DateTime.fromISO(settled.endISO).diff(DateTime.fromISO(settled.startISO), "seconds").seconds
+        : undefined;
+      let windowSeconds = kNewEventWindowSeconds;
+      let centerMs = center.toMillis();
+      if (settledSeconds !== undefined && settledSeconds <= kNewEventViewSeconds) {
+        windowSeconds = Math.max(settledSeconds * kNewEventWindowSeconds / kNewEventViewSeconds,
+          kMinEventWindowSeconds);
+        // The view stays put, so a click near its side moves the window in until it is all on screen.
+        const halfWindowMs = windowSeconds * 500;
+        const viewStartMs = DateTime.fromISO(settled.startISO!).toMillis();
+        const viewEndMs = DateTime.fromISO(settled.endISO!).toMillis();
+        centerMs = Math.min(Math.max(centerMs, viewStartMs + halfWindowMs), viewEndMs - halfWindowMs);
+      } else {
+        const range = self.zoomedRange(kNewEventViewSeconds, center);
+        if (range) self.animateViewRange(range.start, range.end);
+      }
+      const dataStartMs = dataStartTime.toMillis();
+      const dataEndMs = dataEndTime.toMillis();
+      const halfMs = windowSeconds * 500;
+      let startMs = Math.max(centerMs - halfMs, dataStartMs);
+      let endMs = Math.min(centerMs + halfMs, dataEndMs);
+      // Cut short by an edge of the data, it grows on the other side to the minimum.
+      const minMs = kMinEventWindowSeconds * 1000;
+      if (endMs - startMs < minMs) {
+        if (startMs === dataStartMs) endMs = Math.min(startMs + minMs, dataEndMs);
+        else startMs = Math.max(endMs - minMs, dataStartMs);
+      }
+      self.pendingEvent = { startMs, endMs };
     },
     startCreatingEvent() {
       self.stopPlacingMarker();

@@ -102,3 +102,15 @@
     display: block;
   }
 }
+
+// Spans the graph, measuring where its labels fall; the labels themselves sit above it.
+.event-labels {
+  inset: 0;
+  isolation: isolate;
+  pointer-events: none;
+  position: absolute;
+
+  .event-label-button {
+    pointer-events: auto;
+  }
+}

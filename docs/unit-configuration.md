@@ -590,7 +590,8 @@ Common toolbar framework.
   of the view and moves focus to it. Disabled while the tile has no data, and while a marker
   within the loaded data exists.
 - `add-event`: Toggle event creation; the next click on the graph opens a 90-second event window
-  in a 6-minute view, with a type picker and Save Event. Escape, a second press, View All, Prev,
+  in a 6-minute view, with a type picker and Save Event. A view of 6 minutes or less is kept, with
+  a window a quarter as wide (at least half a second). Escape, a second press, View All, Prev,
   Next or an event's number cancels it unsaved. Activated from the keyboard it opens the window in
   the middle of the view and moves focus to the picker.
   Disabled while the tile has no data.

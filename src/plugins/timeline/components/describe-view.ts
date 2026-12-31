@@ -1,7 +1,9 @@
 import { DateTime } from "luxon";
 
-export function formatTime(time: DateTime) {
-  return time.toUTC().toLocaleString(DateTime.DATETIME_MED_WITH_SECONDS);
+/** `tenths` is for a view close enough that whole seconds would read two different times as one. */
+export function formatTime(time: DateTime, tenths = false) {
+  return time.toUTC().toLocaleString(
+    { ...DateTime.DATETIME_MED_WITH_SECONDS, ...(tenths && { fractionalSecondDigits: 1 }) });
 }
 
 export const kEventCreationCancelled = "Event creation cancelled.";

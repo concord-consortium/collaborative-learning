@@ -222,7 +222,7 @@ describe("PendingEventOverlay", () => {
       const { content } = renderOverlay();
       pressOnHandle("Event end", "Home");
       const { startMs, endMs } = content.pendingEvent!;
-      expect(endMs - startMs).toBe(1000);
+      expect(endMs - startMs).toBe(500);
     });
 
     // The tile treats ArrowUp from inside it as a way out, so the handle has to keep its keys.
@@ -242,6 +242,18 @@ describe("PendingEventOverlay", () => {
       fireEvent.keyDown(screen.getByRole("slider", { name: "Event end" }), { key: "ArrowUp" });
       expect(onTileKeyDown).not.toHaveBeenCalled();
     });
+  });
+
+  it("reads the edges' times to the tenth of a second in a close view, so they differ", () => {
+    const { content } = renderOverlay({ pending: false });
+    act(() => {
+      content.zoomToSeconds(2, center);
+      content.startCreatingEvent();
+      content.beginPendingEvent(center);
+    });
+    const text = (name: string) => screen.getByRole("slider", { name }).getAttribute("aria-valuetext");
+    expect(text("Event start")).toContain(":59.7");
+    expect(text("Event end")).toContain(":00.2");
   });
 
   it("writes a dragged edge to the model only when the drag ends", () => {
@@ -362,7 +374,7 @@ describe("PendingEventOverlay", () => {
     stubOverlayRect(container);
     dragTo("Event start", 375, 950);
     const { startMs, endMs } = content.pendingEvent!;
-    expect(endMs - startMs).toBe(1000);
+    expect(endMs - startMs).toBe(500);
   });
 
   it("leaves no drag behind when the event goes away mid-drag", () => {

@@ -21,12 +21,16 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
 import { TimelineContentModel } from "../models/timeline-content";
-import { EventOverlay } from "./event-overlay";
+import { EventOverlay, fanLabelCenters } from "./event-overlay";
 import { HiddenEventTypesContext } from "./hidden-event-types-context";
 
 // The timeline tile needs to be registered so TileModel.create
 // knows it is a supported tile type
 import "../timeline-registration";
+
+// jsdom has no layout, so the overlay's width comes from here.
+let mockWidth: number | undefined;
+jest.mock("react-resize-detector", () => ({ useResizeDetector: () => ({ width: mockWidth }) }));
 
 jest.mock("../../../models/tiles/tile-environment", () => ({
   ...jest.requireActual("../../../models/tiles/tile-environment"),
@@ -40,8 +44,10 @@ describe("EventOverlay", () => {
   const dataEnd = DateTime.fromISO("2026-02-05T00:00:00.000Z");
   const day = (n: number) => dataStart.plus({ hours: n * 24 });
 
+  let dataSet: ReturnType<typeof DataSet.create>;
+
   beforeEach(() => {
-    const dataSet = DataSet.create();
+    dataSet = DataSet.create();
     addAttributeToDataSet(dataSet, { name: "windowStart" });
     addAttributeToDataSet(dataSet, { name: "windowEnd" });
     addAttributeToDataSet(dataSet, { name: "eventType" });
@@ -67,6 +73,7 @@ describe("EventOverlay", () => {
 
   afterEach(() => {
     mockedGetSharedModelManager.mockReset();
+    mockWidth = undefined;
   });
 
   function renderOverlay(readOnly = false, hiddenTypes: string[] = [], creating = false) {
@@ -95,6 +102,52 @@ describe("EventOverlay", () => {
     const buttons = container.querySelectorAll(".event-label-button");
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toHaveTextContent("2");
+  });
+
+  it("fans labels that would be drawn on one spot, keeping their shapes under them", () => {
+    mockWidth = 1000;
+    addCasesToDataSet(dataSet, [
+      { windowStart: day(1).toISO()!, windowEnd: day(1.5).toISO()!, eventType: "Noise" }
+    ]);
+    const { container } = renderOverlay();
+    const lefts = (selector: string) =>
+      Array.from(container.querySelectorAll<HTMLElement>(selector)).map(el => el.style.left);
+    expect(lefts(".event-label-button").sort())
+      .toEqual(["62.5%", "calc(31.25% + 2.5px)", "calc(31.25% - 2.5px)"].sort());
+    expect(lefts(".event-label-shape")).toEqual(lefts(".event-label-button"));
+    // The right one of the pair is on top, so the left one keeps its sliver.
+    const zOf = (left: string) => Number(Array.from(container.querySelectorAll<HTMLElement>(".event-label-button"))
+      .find(el => el.style.left === left)!.style.zIndex);
+    expect(zOf("calc(31.25% + 2.5px)")).toBeGreaterThan(zOf("calc(31.25% - 2.5px)"));
+  });
+
+  describe("stacks fanned labels", () => {
+    // A short event just left of the middle of event 2, which starts before it.
+    const renderEnclosed = () => {
+      mockWidth = 1000;
+      addCasesToDataSet(dataSet, [
+        { windowStart: day(2.4).toISO()!, windowEnd: day(2.596).toISO()!, eventType: "Noise" }
+      ]);
+      const result = renderOverlay();
+      const zOf = (number: string) => Number(Array.from(
+        result.container.querySelectorAll<HTMLElement>(".event-label-button"))
+        .find(el => el.textContent === number)!.style.zIndex);
+      return { ...result, zOf };
+    };
+
+    it("by position, the one further right on top, whatever the events' order", () => {
+      const { zOf } = renderEnclosed();
+      expect(zOf("2")).toBeGreaterThan(zOf("3"));
+    });
+
+    it("with the selected label on top of them all", () => {
+      const { content, zOf } = renderEnclosed();
+      act(() => {
+        content.selectEvent(2);
+        content.setViewRange(dataStart, dataEnd);
+      });
+      expect(zOf("3")).toBeGreaterThan(zOf("2"));
+    });
   });
 
   it("labels each event with its number and its type's shape, centered on the event", () => {
@@ -206,5 +259,65 @@ describe("EventOverlay", () => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, kAnnounceDelayMs + 10)); });
       expect(container.querySelector("[aria-live='polite']")).toHaveTextContent("Event 1 deleted.");
     });
+  });
+});
+
+describe("fanLabelCenters", () => {
+  const fan = (centers: number[]) => fanLabelCenters(centers, 1000);
+
+  it("leaves labels 5px or more apart where they are", () => {
+    expect(fan([10, 50, 100])).toEqual([10, 50, 100]);
+  });
+
+  it("fans labels on one spot 5px apart, centered on it", () => {
+    expect(fan([100, 100, 100])).toEqual([95, 100, 105]);
+  });
+
+  it("fans by position, returning centers in the order given", () => {
+    expect(fan([102, 100])).toEqual([103.5, 98.5]);
+  });
+
+  // Two events with one midpoint differ by rounding that changes sign as the view moves.
+  it("keeps event order for centers that differ only by rounding", () => {
+    expect(fan([100 + 1e-12, 100])[0]).toBeLessThan(fan([100 + 1e-12, 100])[1]);
+    expect(fan([100, 100 + 1e-12])[0]).toBeLessThan(fan([100, 100 + 1e-12])[1]);
+  });
+
+  it("centers each cluster on its own", () => {
+    expect(fan([50, 50, 70, 70])).toEqual([47.5, 52.5, 67.5, 72.5]);
+  });
+
+  it("fans a cluster to one side rather than slide it closer than 5px to the one before", () => {
+    expect(fan([50, 55, 55])).toEqual([50, 55, 60]);
+    expect(fan([500, 505, 505, 505, 505, 505])).toEqual([500, 505, 510, 515, 520, 525]);
+  });
+
+  // However many events share a spot, as they can across a long recording.
+  it("shows five labels of a crowd and stacks the rest", () => {
+    const placed = fan(Array(100).fill(500));
+    expect(new Set(placed).size).toBe(5);
+    expect(Math.min(...placed)).toBe(490);
+    expect(Math.max(...placed)).toBe(510);
+  });
+
+  it("stacks a label on the one before rather than fan it by less than 5px", () => {
+    expect(fan([500, 500, 500, 500, 500, 501])).toEqual([490, 495, 500, 505, 510, 510]);
+  });
+
+  it("keeps a cluster at either side of the plot inside it", () => {
+    expect(fan([0, 0, 0])).toEqual([0, 5, 10]);
+    expect(fan([1000, 1000, 1000])).toEqual([990, 995, 1000]);
+    expect(Math.max(...fan(Array(100).fill(0)))).toBe(20);
+    expect(Math.min(...fan(Array(100).fill(1000)))).toBe(980);
+  });
+
+  it("moves the labels before a cluster at the right side along with it, keeping them 5px apart", () => {
+    expect(fan([995, 1000, 1000])).toEqual([990, 995, 1000]);
+    expect(fan([994, 1000, 1000, 1000])).toEqual([985, 990, 995, 1000]);
+    expect(fan([990, 995, 999, 999])).toEqual([985, 990, 995, 1000]);
+  });
+
+  it("stacks at the left side of a plot too narrow to fan in", () => {
+    expect(fanLabelCenters([0, 5, 10, 10], 10)).toEqual([0, 0, 5, 10]);
   });
 });
