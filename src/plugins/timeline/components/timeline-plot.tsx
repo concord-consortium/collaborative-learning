@@ -6,6 +6,7 @@ import { kTileIdAttr, kTileSelector } from "../../../components/tiles/tile-dom";
 import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useTimelineContent } from "../hooks/use-timeline-content";
 import { describeEventStarted, describeView, formatTime, kEventCreationCancelled } from "./describe-view";
+import { useHiddenEventTypes } from "./hidden-event-types-context";
 import { focusFirstContentControl } from "./timeline-content-controls";
 
 import "./timeline-plot.scss";
@@ -38,6 +39,7 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
   const [isDragging, setIsDragging] = useState(false);
   const [isShiftDown, setIsShiftDown] = useState(false);
   const { announcerRef, announce } = useLiveAnnouncer();
+  const hiddenEventTypes = useHiddenEventTypes();
 
   // Save a drag that is still in progress when the plot goes away or becomes read-only. Removing
   // the plot's element sends its lost pointer capture to the document, not to the plot.
@@ -189,6 +191,16 @@ export const TimelinePlot = observer(function TimelinePlot({ children }: IProps)
     if (content.isPlacingMarker) {
       content.setMarkerTime(time);
       announce(`Marker placed at ${formatTime(time)}.`);
+      return;
+    }
+    // A click on an event's band selects it, as its number label does, rather than zooming. Inside the
+    // event already selected it zooms, so a student can look closer at it.
+    // A band's borders draw it at least 2px wide, so a brief event reaches past its own end.
+    const slopMs = 2 * (content.viewRangeMs ?? 0) / e.currentTarget.getBoundingClientRect().width;
+    const event = e.shiftKey ? undefined : content.eventAt(time, hiddenEventTypes.types, slopMs);
+    if (event && event.caseId !== content.pickedEvent?.caseId) {
+      content.selectEvent(event.index);
+      announce(`${content.selectedEventLabel} selected.`);
       return;
     }
     if (e.shiftKey && !content.canZoomOut) {

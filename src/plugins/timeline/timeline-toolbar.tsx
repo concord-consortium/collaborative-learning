@@ -9,9 +9,11 @@ import { useLiveAnnouncer } from "../../hooks/use-live-announcer";
 import { useTileModelContext } from "../../components/tiles/hooks/use-tile-model-context";
 import { tileSelector } from "../../components/tiles/tile-dom";
 import { useTimelineContent } from "./hooks/use-timeline-content";
+import { useDeleteSelectedEvent } from "./hooks/use-delete-selected-event";
 import { describeEventStarted, formatTime, kEventCreationCancelled } from "./components/describe-view";
 import { kMarkerStemTestId } from "./components/time-marker-overlay";
 import { kPendingEventTypeHeaderSelector } from "./components/pending-event-overlay";
+import { useHiddenEventTypes } from "./components/hidden-event-types-context";
 
 import ZoomInIcon from "./assets/toolbar/zoom-in-icon.svg";
 import ZoomOutIcon from "./assets/toolbar/zoom-out-icon.svg";
@@ -20,6 +22,7 @@ import PanLeftIcon from "./assets/toolbar/pan-left-icon.svg";
 import AddMarkerIcon from "./assets/toolbar/add-marker-icon.svg";
 // Unoptimized: svgo shortens the mask id to one that other inlined icons also use.
 import AddEventIcon from "./assets/toolbar/add-event-icon.nosvgo.svg";
+import DeleteIcon from "../../assets/icons/delete/delete-selection-icon.svg";
 
 const ZoomInButton = observer(function ZoomInButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
@@ -53,13 +56,22 @@ const ZoomOutButton = observer(function ZoomOutButton({ name }: IToolbarButtonCo
 
 const ViewAllButton = observer(function ViewAllButton({ name }: IToolbarButtonComponentProps) {
   const content = useTimelineContent();
+  const { announcerRef, announce } = useLiveAnnouncer();
+
+  const handleClick = () => {
+    if (content?.isCreatingEvent) announce(kEventCreationCancelled);
+    content?.fitToData();
+  };
 
   return (
     <TileToolbarButton
       name={name}
       title="View All"
-      onClick={() => content?.fitToData()}
-      disabled={!content?.canFitToData}
+      onClick={handleClick}
+      // Also how to leave an event being created or let go of a selection, even with the whole range
+      // in view.
+      disabled={!content?.canFitToData && !content?.isCreatingEvent && !content?.pickedEvent}
+      extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
     >
       <ZoomToFitIcon/>
     </TileToolbarButton>
@@ -160,6 +172,8 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
   // Starting an event is a pointer gesture, so from the keyboard open one at the middle of the view
   // and hand focus to its type picker, as Add Time Marker does with its stem.
   const startFromKeyboard = () => {
+    // From where a running animation is going, not the frame it is on.
+    content?.settleViewAnimation();
     const time = content?.viewPctToTime(50);
     if (!time) return;
     content.startCreatingEvent();
@@ -197,6 +211,36 @@ const AddEventButton = observer(function AddEventButton({ name }: IToolbarButton
   );
 });
 
+const DeleteButton = observer(function DeleteButton({ name }: IToolbarButtonComponentProps) {
+  const content = useTimelineContent();
+  const hiddenEventTypes = useHiddenEventTypes();
+  const { announcerRef, announce } = useLiveAnnouncer();
+  const showConfirm = useDeleteSelectedEvent(announce);
+
+  // An event being created isn't saved yet, so there is nothing to confirm.
+  const handleClick = () => {
+    if (content?.pendingEvent) {
+      content.cancelEventCreation();
+      announce(kEventCreationCancelled);
+    } else {
+      showConfirm();
+    }
+  };
+
+  return (
+    <TileToolbarButton
+      name={name}
+      title="Delete"
+      onClick={handleClick}
+      disabled={!content?.pendingEvent && !content?.canDeleteSelectedEvent(hiddenEventTypes.types)}
+      disabledMessage="No event selected in view"
+      extraContent={<div ref={announcerRef} className="visually-hidden" aria-live="polite" />}
+    >
+      <DeleteIcon/>
+    </TileToolbarButton>
+  );
+});
+
 registerTileToolbarButtons("timeline",
 [
   {
@@ -210,5 +254,6 @@ registerTileToolbarButtons("timeline",
   { name: "add-marker", component: AddMarkerButton },
   { name: "add-event", component: AddEventButton },
   { name: "pan-left", component: PanLeftButton },
-  { name: "pan-right", component: PanRightButton }
+  { name: "pan-right", component: PanRightButton },
+  { name: "delete", component: DeleteButton }
 ]);

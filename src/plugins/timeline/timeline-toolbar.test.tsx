@@ -1,6 +1,7 @@
 import React from "react";
-import { act, render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { Provider } from "mobx-react";
+import Modal from "react-modal";
 import { ModalProvider } from "react-modal-hook";
 import { DateTime } from "luxon";
 
@@ -16,7 +17,15 @@ import { kMarkerStemTestId } from "./components/time-marker-overlay";
 import { TimelineContentModel, TimelineContentModelType, defaultTimelineContent } from "./models/timeline-content";
 import { kTimelineTileType } from "./timeline-types";
 import { SharedSeismogram } from "../shared-seismogram/shared-seismogram";
+import { createEventsDataSet, isEventDeleted } from "../shared-seismogram/events-table";
+import { addCasesToDataSet } from "../../models/data/data-set";
+import { SharedDataSet } from "../../models/shared/shared-data-set";
+import { LogEventName } from "../../lib/logger-types";
+import { logTileChangeEvent } from "../../models/tiles/log/log-tile-change-event";
+import { HiddenEventTypesContext } from "./components/hidden-event-types-context";
 import "./timeline-toolbar";
+
+jest.mock("../../models/tiles/log/log-tile-change-event", () => ({ logTileChangeEvent: jest.fn() }));
 
 jest.mock("../../models/tiles/tile-environment", () => ({
   getSharedModelManager: jest.fn()
@@ -48,7 +57,7 @@ function withNoSharedModels() {
   } as any);
 }
 
-function renderToolbarButton(content: TimelineContentModelType, buttonName = "add-marker") {
+function renderToolbarButton(content: TimelineContentModelType, buttonName = "add-marker", hiddenTypes: string[] = []) {
   const info = getToolbarButtonInfo("timeline", buttonName);
   if (!info) throw new Error(`Toolbar button '${buttonName}' is not registered for tileType 'timeline'`);
   const Component = info.component;
@@ -59,7 +68,9 @@ function renderToolbarButton(content: TimelineContentModelType, buttonName = "ad
     <ModalProvider>
       <Provider stores={stores}>
         <TileModelContext.Provider value={model}>
-          <Component name={buttonName} />
+          <HiddenEventTypesContext.Provider value={{ types: hiddenTypes, toggle: jest.fn() }}>
+            <Component name={buttonName} />
+          </HiddenEventTypesContext.Provider>
         </TileModelContext.Provider>
       </Provider>
     </ModalProvider>
@@ -286,6 +297,17 @@ describe("Timeline toolbar — Add Event button", () => {
     expect((startMs + endMs) / 2).toBe(content.viewPctToTime(50)!.toMillis());
   });
 
+  it("starts from the keyboard in the middle of where a moving view is going", () => {
+    const content = renderButton();
+    const to = { start: dataStart.plus({ hours: 2 }), end: dataStart.plus({ hours: 4 }) };
+    act(() => content.animateViewRange(to.start, to.end));
+
+    fireEvent.click(button(), { detail: 0 });
+
+    const { startMs, endMs } = content.pendingEvent!;
+    expect((startMs + endMs) / 2).toBe(dataStart.plus({ hours: 3 }).toMillis());
+  });
+
   it("turns marker placement off when armed", () => {
     const content = renderButton();
     content.startPlacingMarker();
@@ -293,5 +315,146 @@ describe("Timeline toolbar — Add Event button", () => {
     fireEvent.click(button(), { detail: 1 });
 
     expect(content.isPlacingMarker).toBe(false);
+  });
+});
+
+describe("Timeline toolbar — Delete and View All buttons", () => {
+  const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
+  const dataEnd = DateTime.fromISO("2026-02-02T00:00:00.000Z");
+
+  // The dialog portals into the body and hides the app element, which can't be the body itself.
+  beforeEach(() => {
+    const appElt = document.createElement("div");
+    document.body.append(appElt);
+    Modal.setAppElement(appElt);
+  });
+
+  afterEach(() => {
+    mockedGetSharedModelManager.mockReset();
+    (logTileChangeEvent as jest.Mock).mockReset();
+  });
+
+  function withEvents(select = true) {
+    const eventsTable = SharedDataSet.create({ dataSet: createEventsDataSet() });
+    addCasesToDataSet(eventsTable.dataSet, [
+      { eventType: "Earthquake", windowStart: "2026-02-01T01:00:00.000Z", windowEnd: "2026-02-01T01:01:00.000Z",
+        modelLabel: "SeismicML" },
+      { eventType: "Noise", windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z",
+        modelLabel: "SeismicML" }
+    ]);
+    mockedGetSharedModelManager.mockReturnValue({
+      isReady: true,
+      getTileSharedModelsByType: (_self: any, type: any) =>
+        type === SharedSeismogram ? [{ station: {}, startTime: dataStart, endTime: dataEnd }]
+        : type === SharedDataSet ? [eventsTable] : [],
+    } as any);
+    const content = defaultTimelineContent();
+    content.fitToData();
+    if (select) content.selectEvent(0);
+    return { content, dataSet: eventsTable.dataSet };
+  }
+
+  const deleteButton = () => screen.getByRole("button", { name: "Delete" });
+  // react-modal finishes opening in a requestAnimationFrame, which jsdom backs with a timer.
+  const openDialog = async () => {
+    fireEvent.click(deleteButton());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    return screen.getByRole("dialog", { name: "Delete Event" });
+  };
+
+  it("is off with no events, or none picked, and on once an event is selected", () => {
+    withNoSharedModels();
+    const { unmount } = renderToolbarButton(defaultTimelineContent(), "delete");
+    expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
+    unmount();
+    const { content } = withEvents(false);
+    renderToolbarButton(content, "delete");
+    expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
+    act(() => content.selectEvent(0));
+    expect(deleteButton()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("is off when the selected event's type is switched off in this pane", () => {
+    const { content } = withEvents();
+    content.selectEvent(1);
+    renderToolbarButton(content, "delete", ["Noise"]);
+    expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("cancels an event being created, with no dialog", () => {
+    const { content } = withEvents();
+    content.startCreatingEvent();
+    renderToolbarButton(content, "delete");
+    expect(deleteButton()).toHaveAttribute("aria-disabled", "true");
+    act(() => { content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z")); });
+    fireEvent.click(deleteButton());
+    expect(content.pendingEvent).toBeUndefined();
+    expect(content.isCreatingEvent).toBe(false);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("View All stays on at the full range to let go of a selection", () => {
+    const { content } = withEvents(false);
+    renderToolbarButton(content, "view-all");
+    const viewAll = screen.getByRole("button", { name: "View All" });
+    expect(viewAll).toHaveAttribute("aria-disabled", "true");
+    // As when an event padded for view covers the whole recording.
+    act(() => { content.selectEvent(0); content.setViewRange(dataStart, dataEnd); });
+    expect(content.pickedEvent).toBeDefined();
+    expect(viewAll).not.toHaveAttribute("aria-disabled");
+    fireEvent.click(viewAll);
+    expect(content.pickedEvent).toBeUndefined();
+  });
+
+  it("View All cancels an event being created, and says so", () => {
+    jest.useFakeTimers();
+    try {
+      const { content } = withEvents(false);
+      content.startCreatingEvent();
+      const { container } = renderToolbarButton(content, "view-all");
+      act(() => { content.beginPendingEvent(DateTime.fromISO("2026-02-01T12:00:00.000Z")); });
+      fireEvent.click(screen.getByRole("button", { name: "View All" }));
+      act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
+      expect(content.pendingEvent).toBeUndefined();
+      expect(content.isCreatingEvent).toBe(false);
+      expect(container.querySelector("[aria-live='polite']")).toHaveTextContent("Event creation cancelled.");
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("asks before deleting, and Cancel keeps the event", async () => {
+    const { content } = withEvents();
+    renderToolbarButton(content, "delete");
+    const dialog = await openDialog();
+    expect(dialog).toHaveTextContent("You are about to delete Event 1. Are you sure?");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(content.events).toHaveLength(2);
+  });
+
+  it("keeps the event when the dialog is closed with Escape", async () => {
+    const { content } = withEvents();
+    renderToolbarButton(content, "delete");
+    const dialog = await openDialog();
+    fireEvent.keyDown(dialog, { key: "Escape", keyCode: 27 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(content.events).toHaveLength(2);
+  });
+
+  it("deletes the selected event on Delete Event, and logs it", async () => {
+    const { content, dataSet } = withEvents();
+    content.selectEvent(1);
+    const noiseId = content.selectedEvent!.caseId;
+    renderToolbarButton(content, "delete");
+    await openDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Event" }));
+    expect(isEventDeleted(dataSet, noiseId)).toBe(true);
+    expect(logTileChangeEvent).toHaveBeenCalledWith(LogEventName.TIMELINE_TOOL_CHANGE, expect.objectContaining({
+      operation: "deleteEvent",
+      change: {
+        source: "model", caseId: noiseId, eventType: "Noise",
+        windowStart: "2026-02-01T02:00:00.000Z", windowEnd: "2026-02-01T02:01:00.000Z"
+      }
+    }));
   });
 });

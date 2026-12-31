@@ -1,5 +1,5 @@
 import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet, newCaseId } from "../../models/data/data-set";
-import { addEventNumberColumn } from "./event-number-column";
+import { addEventNumberColumn, kDeletedAtAttrName, skipDeletedEventsInNumbering } from "./event-number-column";
 
 export type EventSource = "model" | "student";
 
@@ -56,4 +56,19 @@ export function addStudentEvent(dataSet: IDataSet, fields: IStudentEventFields):
   }]);
   addEventNumberColumn(dataSet);
   return caseId;
+}
+
+export function isEventDeleted(dataSet: IDataSet, caseId: string) {
+  const attr = dataSet.attrFromName(kDeletedAtAttrName);
+  return !!attr && !!dataSet.getStrValue(caseId, attr.id);
+}
+
+/** A table gets the `deletedAt` column with its first delete, as it gets the student columns. */
+export function deleteEvent(dataSet: IDataSet, caseId: string, atMs: number) {
+  if (!dataSet.attrFromName(kDeletedAtAttrName)) {
+    addAttributeToDataSet(dataSet, { name: kDeletedAtAttrName });
+  }
+  // Outside the `if`: a linked Table can have added the column before any delete.
+  skipDeletedEventsInNumbering(dataSet);
+  dataSet.setCaseValues([{ __id__: caseId, [kDeletedAtAttrName]: new Date(atMs).toISOString() }]);
 }
