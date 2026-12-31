@@ -17,6 +17,9 @@ import {
 } from "../../../../shared/seismic/seismic-types";
 import { DayDownloadService, DONE, SeismicDownloadService } from "./seismic-download-service";
 
+/** The longest that computing and uploading one day's tiles is expected to take: ten minutes. */
+const UPLOAD_ALLOWANCE_SECONDS = 600;
+
 export interface ProcessEnvelopeOptions {
   stationData: StationData;
   /** Unix seconds; caller guarantees day-aligned bounds. */
@@ -117,9 +120,13 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         if (day === DONE) break;
         onDayDownloaded?.(day, downloadService.bytesForDay(day));
 
-        // A settled day's tiles count as final from their upload time. A file the download failed
-        // to replace may be incomplete, so leave the day for a later run.
-        if (downloadService.usedEarlierFile(day) && isSettledResult(dayRange(day).end, downloadStartedAtSec)) {
+        // A tile counts as final if its upload time says its day had settled (see tileCoversDay).
+        // The day's file may be incomplete if the download failed to replace it, or if the day
+        // hadn't settled when the download chose which saved files to use. Tiles from such a
+        // file mustn't get an upload time that late, so leave the day for a later run.
+        const dayEnd = dayRange(day).end;
+        const fromSettledFile = isSettledResult(dayEnd, downloadStartedAtSec) && !downloadService.usedEarlierFile(day);
+        if (!fromSettledFile && isSettledResult(dayEnd, Date.now() / 1000 + UPLOAD_ALLOWANCE_SECONDS)) {
           skippedDays++;
           updateProgress();
           continue;

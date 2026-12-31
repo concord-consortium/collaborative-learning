@@ -3,6 +3,7 @@ import {
   AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS, NO_DATA_SENTINEL, POINTS_PER_TILE
 } from "../../../../shared/seismic/envelopes/envelope-config";
 import { SETTLED_DAY_FILES_START_SEC } from "../../../../shared/seismic/envelopes/envelope-coverage";
+import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../../../shared/seismic/seismic-day";
 import { ChannelMetadata, EnvelopeTileData, RawSegment, StationData, TimeRange }
   from "../../../../shared/seismic/seismic-types";
@@ -103,6 +104,27 @@ describe("processEnvelopeCoverage", () => {
 
     expect(options.uploadTile).not.toHaveBeenCalled();
     expect(result).toMatchObject({ processedDays: 0, skippedDays: 1, totalDays: 1 });
+  });
+
+  it("uploads nothing for a day that settles between the start of its download and its upload", async () => {
+    const recentDay = dayIndex(utcDay(2027, 3, 1));
+    const settledAt = dayRange(recentDay).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([recentDay]);
+    // The day's file may be an unsettled one still within its reuse time when the download starts.
+    const now = jest.spyOn(Date, "now").mockReturnValue((settledAt - 1) * 1000);
+    const ensureRange = downloadService.ensureRange.getMockImplementation()!;
+    downloadService.ensureRange.mockImplementation(params => {
+      ensureRange(params);
+      now.mockReturnValue(settledAt * 1000);
+    });
+    try {
+      const result = await processEnvelopeCoverage({ ...options, downloadService, range: dayRange(recentDay) });
+      expect(options.uploadTile).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ processedDays: 0, skippedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("uploads an unsettled day's tiles even from a file that couldn't be downloaded again", async () => {
