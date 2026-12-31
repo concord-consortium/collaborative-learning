@@ -9,7 +9,7 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
   const model = useWaveRunnerContent();
   const {
     hasStationData, sharedSeismogram, startDateISO, endDateISO, isRunning, isPaused, isDayInProgress,
-    isLoadingData, eventsDataSet, runError, loadDataError, chunksProcessed, chunksTotal
+    isLoadingData, eventsDataSet, runError, loadDataError, chunksProcessed, chunksTotal, runStatusPrefix
   } = model;
   const currentDay = `day ${chunksTotal ? Math.min(chunksProcessed + 1, chunksTotal) : chunksProcessed + 1}`
     + ` of ${chunksTotal || "?"}`;
@@ -19,9 +19,9 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
   function runStateMessage() {
     if (isRunning) {
       if (!isPaused) return "";
-      return isDayInProgress ? `Pausing after ${currentDay}...` : "Pausing...";
+      return isDayInProgress ? `${runStatusPrefix}Pausing after ${currentDay}...` : `${runStatusPrefix}Pausing...`;
     }
-    if (isPaused) return `Model paused at day ${chunksProcessed} of ${chunksTotal}. Run to continue.`;
+    if (isPaused) return `${runStatusPrefix}Model paused at day ${chunksProcessed} of ${chunksTotal}. Run to continue.`;
     return eventsDataSet ? "Run complete." : "";
   }
 
@@ -34,7 +34,7 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
   const error = loadDataError || runError;
   const statusMessage = error
     || (isLoadingData && `Loading data: day ${model.loadDaysDone + 1} of ${model.loadDaysTotal || "?"}...`)
-    || (isRunning && !isPaused && `Processing ${currentDay}...`)
+    || (isRunning && !isPaused && `${runStatusPrefix}Processing ${currentDay}...`)
     || runStateMessage()
     || (isConfigured ? "Ready to run the model." : "Set up data then run the model.");
 

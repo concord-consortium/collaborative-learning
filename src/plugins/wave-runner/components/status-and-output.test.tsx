@@ -158,4 +158,43 @@ describe("StatusAndOutput status line priority", () => {
     renderStatus(content);
     expect(screen.getByText("Error loading data: offline")).toBeInTheDocument();
   });
+
+  describe("naming the model being run", () => {
+    const quakeUrl = "https://models.example.com/v1/quake-v1/metadata.json";
+    const trafficUrl = "https://models.example.com/v1/traffic-v1/metadata.json";
+
+    function runningContent(urls: string[], state: Partial<WaveRunnerContentModelType>) {
+      const content = WaveRunnerContentModel.create({
+        station, selectedModelUrls: Object.fromEntries(urls.map(url => [url, true]))
+      });
+      return withVolatileState(content, { chunksProcessed: 2, chunksTotal: 5, ...state });
+    }
+
+    it.each([
+      ["one model selected", [quakeUrl]],
+      ["two models selected", [quakeUrl, trafficUrl]],
+    ])("puts the model's name before the progress, with %s", (_case, urls) => {
+      renderStatus(runningContent(urls, { isRunning: true, currentModelUrl: quakeUrl }));
+      expect(screen.getByText("quake-v1: Processing day 3 of 5...")).toBeInTheDocument();
+    });
+
+    it("names the model that is pausing, to screen readers too", () => {
+      renderStatus(runningContent([quakeUrl, trafficUrl],
+        { isRunning: true, isPaused: true, isDayInProgress: true, currentModelUrl: trafficUrl }));
+      expect(screen.getByText("traffic-v1: Pausing after day 3 of 5...", { selector: ".status-line" }))
+        .toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("traffic-v1: Pausing after day 3 of 5...");
+    });
+
+    it("names the model a paused run stopped on", () => {
+      renderStatus(runningContent([quakeUrl, trafficUrl], { isPaused: true, currentModelUrl: trafficUrl }));
+      expect(screen.getByText("traffic-v1: Model paused at day 2 of 5. Run to continue.",
+        { selector: ".status-line" })).toBeInTheDocument();
+    });
+
+    it("does not name a model before a run", () => {
+      renderStatus(runningContent([quakeUrl], {}));
+      expect(screen.getByText("Ready to run the model.")).toBeInTheDocument();
+    });
+  });
 });
