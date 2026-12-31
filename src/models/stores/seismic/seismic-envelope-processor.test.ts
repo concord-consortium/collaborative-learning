@@ -139,6 +139,47 @@ describe("processEnvelopeCoverage", () => {
     expect(result).toMatchObject({ processedDays: 1, skippedDays: 0, totalDays: 1 });
   });
 
+  it("stops uploading a day's tiles if the day settles partway through", async () => {
+    // A day index divisible by 35, so the day starts on an L2 tile boundary.
+    const recentDay = 35 * Math.ceil(dayIndex(utcDay(2027, 3, 1)) / 35);
+    const recentRange = dayRange(recentDay);
+    const settledAt = recentRange.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const options = makeOptions();
+    const l2TileDuration = getTileDuration(FINEST_LEVEL);
+    options.parseDay.mockReturnValue([
+      constantSegment(recentRange.start, [0.01]), constantSegment(recentRange.start + l2TileDuration, [0.02]),
+    ]);
+    // An hour before the day settles when the run starts; settled once the first tile is up.
+    const now = jest.spyOn(Date, "now").mockReturnValue((settledAt - 3600) * 1000);
+    options.uploadTile.mockImplementation(async () => { now.mockReturnValue(settledAt * 1000); });
+    try {
+      const result = await processEnvelopeCoverage({
+        ...options, downloadService: makeFakeDownloadService([recentDay]), range: recentRange,
+      });
+      expect(options.uploadTile).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ uploadedTiles: 1, processedDays: 0, skippedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("uploads the tiles a day shares with its neighbors before the ones wholly inside it", async () => {
+    const options = makeOptions();
+    const l2TileDuration = getTileDuration(FINEST_LEVEL);
+    // The day's first L2 tile is inside it; its third runs past midnight into the next day.
+    options.parseDay.mockReturnValue([
+      constantSegment(dayStart, [0.01]), constantSegment(dayStart + 2 * l2TileDuration, [0.02]),
+    ]);
+
+    await processEnvelopeCoverage(options);
+
+    const l2Tile0 = getTileIndex(dayStart, FINEST_LEVEL);
+    const l2Uploads = options.uploadTile.mock.calls.filter(call => call[0] === FINEST_LEVEL).map(call => call[1]);
+    expect(l2Uploads).toEqual([l2Tile0 + 2, l2Tile0]);
+    // The coarser tiles span several days, so they are never the last.
+    expect(options.uploadTile.mock.calls.at(-1)!.slice(0, 2)).toEqual([FINEST_LEVEL, l2Tile0]);
+  });
+
   it("processes a missing day and uploads its tiles with correct contents", async () => {
     const options = makeOptions();
     // Four L2 windows at the start of the day: 0.01, spike window, 0.02, 0.02 ...

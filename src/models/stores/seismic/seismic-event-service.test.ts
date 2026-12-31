@@ -244,6 +244,19 @@ describe("loadEvents", () => {
   });
 });
 
+describe("loadEvents with the same event in both collections", () => {
+  it("returns the settled copy only", async () => {
+    // The settled events were saved, but the settled coverage that replaces the provisional
+    // ones wasn't.
+    const t0 = COVERAGE_EPOCH * 1000;
+    await writeEvents(stationData, model, [{ ...makeEvent(t0), confidence: 0.6 }, makeEvent(t0 + 60000)], false);
+    await writeEvents(stationData, model, [{ ...makeEvent(t0), confidence: 0.8 }], true);
+
+    const events = await loadEvents(stationData, model, msRange(t0, t0 + 120000));
+    expect(events.map(e => [e.windowStart, e.confidence])).toEqual([[t0, 0.8], [t0 + 60000, 0.9]]);
+  });
+});
+
 describe("getUncoveredRanges", () => {
   it("returns the full range when nothing is covered", async () => {
     const range: TimeRange = { start: COVERAGE_EPOCH, end: COVERAGE_EPOCH + 6 * WINDOW_DURATION_S };

@@ -139,7 +139,11 @@ export async function loadEvents(
     return !isTimeCovered(settledCoverage, startSec)
       && provisionalResultStands(dayRange(dayIndex(startSec)).end, nowSec);
   });
-  return [...standing, ...settled].sort((a, b) => a.windowStart - b.windowStart);
+  // Both collections can hold the same event, when a day's settled events were saved but its
+  // settled coverage wasn't. The settled copy is the one to keep.
+  const byId = new Map<string, SeismicEvent>();
+  for (const event of [...standing, ...settled]) byId.set(eventDocId(event), event);
+  return [...byId.values()].sort((a, b) => a.windowStart - b.windowStart);
 }
 
 /** Load one events collection's events with windowStart in `range`, paging through large result sets. */

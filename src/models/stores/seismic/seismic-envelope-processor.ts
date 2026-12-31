@@ -9,6 +9,7 @@ import {
 import {
   createPipelineState, flushTiles, processL2Point
 } from "../../../../shared/seismic/envelopes/envelope-pipeline";
+import { getTileTimeRange } from "../../../../shared/seismic/envelopes/tile-addressing";
 import { fetchStationMetadata } from "../../../../shared/seismic/earthscope-client";
 import { isSettledResult } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
@@ -17,7 +18,7 @@ import {
 } from "../../../../shared/seismic/seismic-types";
 import { DayDownloadService, DONE, SeismicDownloadService } from "./seismic-download-service";
 
-/** The longest that computing and uploading one day's tiles is expected to take: ten minutes. */
+/** The longest that uploading one tile, or computing a day's tiles, is expected to take: ten minutes. */
 const UPLOAD_ALLOWANCE_SECONDS = 600;
 
 export interface ProcessEnvelopeOptions {
@@ -90,12 +91,28 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
   const pending: { level: number; tileIndex: number; tile: EnvelopeTileData }[] = [];
   const queueTile = (level: number, tileIndex: number, tile: EnvelopeTileData) =>
     pending.push({ level, tileIndex, tile });
-  const uploadPending = async () => {
-    for (const { level, tileIndex, tile } of pending.splice(0)) {
+  // Uploads a day's queued tiles, stopping when `mustStop` says so before a tile. Returns whether
+  // all were uploaded.
+  // The day's finest-level tiles that lie wholly inside it go last. A day counts as covered by
+  // its tiles' upload times, and a tile shared with a neighboring day also gets a new time from
+  // that day's run. If this run fails partway, an inside tile is then left with its old time, so
+  // the day stays missing until its own run completes.
+  const uploadPending = async (day: number, mustStop: () => boolean) => {
+    const { start, end } = dayRange(day);
+    const isInsideDay = (level: number, tileIndex: number) => {
+      if (level !== FINEST_LEVEL) return false;
+      const tileRange = getTileTimeRange(level, tileIndex);
+      return tileRange.start >= start && tileRange.end <= end;
+    };
+    const dayTiles = pending.splice(0)
+      .sort((a, b) => Number(isInsideDay(a.level, a.tileIndex)) - Number(isInsideDay(b.level, b.tileIndex)));
+    for (const { level, tileIndex, tile } of dayTiles) {
+      if (mustStop()) return false;
       await uploadTile(level, tileIndex, tile);
       uploadedTiles++;
       onTileUploaded?.(level, tileIndex);
     }
+    return true;
   };
 
   // Download just the missing spans, processing each day as it lands. Days may arrive
@@ -123,10 +140,13 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         // A tile counts as final if its upload time says its day had settled (see tileCoversDay).
         // The day's file may be incomplete if the download failed to replace it, or if the day
         // hadn't settled when the download chose which saved files to use. Tiles from such a
-        // file mustn't get an upload time that late, so leave the day for a later run.
+        // file mustn't get an upload time that late, so leave the day for a later run. This is
+        // checked again before each upload, since the run can be suspended at any point.
         const dayEnd = dayRange(day).end;
         const fromSettledFile = isSettledResult(dayEnd, downloadStartedAtSec) && !downloadService.usedEarlierFile(day);
-        if (!fromSettledFile && isSettledResult(dayEnd, Date.now() / 1000 + UPLOAD_ALLOWANCE_SECONDS)) {
+        const uploadWouldReadAsSettled = () =>
+          !fromSettledFile && isSettledResult(dayEnd, Date.now() / 1000 + UPLOAD_ALLOWANCE_SECONDS);
+        if (uploadWouldReadAsSettled()) {
           skippedDays++;
           updateProgress();
           continue;
@@ -162,8 +182,8 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         // stranded in memory when a later upload fails or the tab closes, and it lets a midnight-straddling
         // L2 window get both adjacent days' contributions merged in S3 instead of last-write-wins.
         flushTiles(state, queueTile, true);
-        await uploadPending();
-        processedDays++;
+        if (await uploadPending(day, uploadWouldReadAsSettled)) processedDays++;
+        else skippedDays++;
         updateProgress();
       }
 
