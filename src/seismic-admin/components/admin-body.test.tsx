@@ -12,7 +12,8 @@ function makeStore() {
   const store = new SeismicAdminStore({
     cache: {
       listStations: async () => [stationA, stationB],
-      scanCachedDays: async () => new Set<number>([1, 2, 3]),
+      // Files for days 1-3, written long after those days ended
+      dayWrittenAt: async (_station: unknown, day: number) => day >= 1 && day <= 3 ? 30 * 86400 : null,
       stationRawBytes: async () => 1536,
       deleteDaysInRange: async () => {},
     } as any,

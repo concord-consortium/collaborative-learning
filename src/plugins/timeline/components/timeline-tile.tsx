@@ -7,11 +7,13 @@ import { BasicEditableTileTitle } from "../../../components/tiles/basic-editable
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { TileToolbar } from "../../../components/toolbar/tile-toolbar";
 import { ClueTileAccessibilityBridge } from "../../../hooks/use-clue-accessibility";
+import { useLiveAnnouncer } from "../../../hooks/use-live-announcer";
 import { useStores } from "../../../hooks/use-stores";
 import { userSelectTile } from "../../../models/stores/ui";
 import { getEditableTitleElement } from "../../../utilities/dom-utils";
 import { hasSelectionModifier } from "../../../utilities/event-utils";
 import { useTimelineContent } from "../hooks/use-timeline-content";
+import { describeEventSelected } from "./describe-view";
 import { HiddenEventTypesContext, usePaneHiddenEventTypes } from "./hidden-event-types-context";
 import { Timeline } from "./timeline";
 import { getContentControls } from "./timeline-content-controls";
@@ -61,13 +63,17 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
     if (content.isCreatingEvent) content.cancelEventCreation();
   }, [content, content.isPlacingMarker, content.isCreatingEvent, isSelected, readOnly]);
 
+  const { announcerRef, announce } = useLiveAnnouncer();
   const handleSelectEvent = (e: React.MouseEvent<HTMLButtonElement>, direction: "prev" | "next") => {
     const hadFocus = e.currentTarget === document.activeElement;
+    // Moving to another event drops an unsaved one, as Escape does.
+    const wasCreating = content.isCreatingEvent;
     if (direction === "prev") {
       content.selectPrevEvent(hiddenEventTypes.types);
     } else {
       content.selectNextEvent(hiddenEventTypes.types);
     }
+    announce(describeEventSelected(content, wasCreating));
     const staysEnabled = direction === "prev"
       ? content.canSelectPrev(hiddenEventTypes.types) : content.canSelectNext(hiddenEventTypes.types);
     if (hadFocus && !staysEnabled) refocusContentRef.current = true;
@@ -123,21 +129,22 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
       </div>
       <div className="timeline-container" ref={timelineContainerRef}>
         <div className="event-row">
+          {/* A read-only copy shares this model, so it must not drop the editable pane's unsaved event. */}
           <button
             className="timeline-button prev-button"
-            disabled={!content.canSelectPrev(hiddenEventTypes.types)}
+            disabled={!content.canSelectPrev(hiddenEventTypes.types) || (readOnly && content.isCreatingEvent)}
             onClick={e => handleSelectEvent(e, "prev")}
           >
             <ScrollArrowIcon /><span>Prev</span>
           </button>
+          <div className="event-label">{content.eventPositionLabel}</div>
           <button
             className="timeline-button next-button"
-            disabled={!content.canSelectNext(hiddenEventTypes.types)}
+            disabled={!content.canSelectNext(hiddenEventTypes.types) || (readOnly && content.isCreatingEvent)}
             onClick={e => handleSelectEvent(e, "next")}
           >
             <span>Next</span><ScrollArrowIcon style={{ transform: "rotate(180deg)" }} />
           </button>
-          <div className="event-label">{content.selectedEventLabel}</div>
         </div>
         <Timeline />
         <TimelineKey />
@@ -165,6 +172,7 @@ export const TimelineComponent: React.FC<ITileProps> = observer(function Timelin
           }}
         />
       )}
+      <div ref={announcerRef} className="visually-hidden" aria-live="polite" />
     </div>
     </HiddenEventTypesContext.Provider>
   );

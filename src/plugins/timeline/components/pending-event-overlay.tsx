@@ -24,6 +24,8 @@ export const kPendingEventTypeHeaderSelector = ".pending-event-type .header";
 const kKeyboardStepFraction = 0.02;
 const kKeyboardLargeStepFraction = 0.2;
 const kMinGapMs = kMinEventWindowSeconds * 1000;
+// Below this view, edge times are announced to the tenth of a second.
+const kTenthsViewSeconds = 60;
 const kSaveFailedMessage = "Couldn't save the event.";
 const kMissingColumnsMessage =
   "Couldn't save the event: its table needs the windowStart, windowEnd and eventType columns.";
@@ -104,12 +106,14 @@ export const PendingEventOverlay = observer(function PendingEventOverlay() {
     if (dragRef.current?.pointerId === e.pointerId) setDrag(undefined);
   };
 
+  // Close enough that an event's two edges can fall within one second.
+  const closeView = (content.viewRangeSeconds ?? Infinity) < kTenthsViewSeconds;
   const handleProps = (edge: Edge, edgeMs?: number, edgePct?: number) => ({
     "aria-label": edge === "start" ? "Event start" : "Event end",
     "aria-valuemin": 0,
     "aria-valuemax": 100,
     "aria-valuenow": Math.round(clampPct(edgePct ?? 0)),
-    "aria-valuetext": edgeMs !== undefined ? formatTime(DateTime.fromMillis(edgeMs)) : undefined,
+    "aria-valuetext": edgeMs !== undefined ? formatTime(DateTime.fromMillis(edgeMs), closeView) : undefined,
     role: "slider",
     tabIndex: 0,
     onPointerDown: (e: React.PointerEvent) => {

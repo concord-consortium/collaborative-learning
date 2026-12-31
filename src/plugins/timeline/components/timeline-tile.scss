@@ -28,12 +28,10 @@
       justify-content: center;
       position: relative;
 
-      button + button {
-        margin-left: 76px;
-      }
-
+      // Wide enough for "Event 999 of 999", so stepping through events doesn't move Prev and Next.
       .event-label {
-        position: absolute;
+        min-width: 112px;
+        text-align: center;
       }
 
       .timeline-button {

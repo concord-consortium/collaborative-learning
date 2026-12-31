@@ -43,4 +43,36 @@ context("Flowchart tile", () => {
     tile().find("[data-testid=flowchart-hover-box]").should("have.attr", "stroke", "#bbdd00");
     shapes().first().should("have.css", "cursor", "default");
   });
+
+  it("zooms from the toolbar, and adds a shape in view after zooming in", () => {
+    beforeTest();
+    const viewport = () => tile().find(".react-flow__viewport");
+    const clickTimes = (name, times) => {
+      for (let i = 0; i < times; i++) toolbarButton(name).click();
+    };
+    toolbarButton("fit-all").should("have.attr", "aria-disabled", "true");
+
+    clickTimes("zoom-in", 3);
+    viewport().should("have.attr", "style").and("contain", "scale(1.3)");
+    clickTimes("zoom-out", 3);
+    viewport().should("have.attr", "style").and("contain", "scale(1)");
+
+    clickTimes("zoom-in", 10);
+    toolbarButton("zoom-in").should("have.attr", "aria-disabled", "true");
+    viewport().should("have.attr", "style").and("contain", "scale(2)");
+
+    // Zoomed in on the middle, the spot new shapes went to before is out of view.
+    toolbarButton("rectangle").click();
+    tile().find(".flowchart-canvas").then($canvas => {
+      const canvas = $canvas[0].getBoundingClientRect();
+      shapes().first().then($shape => {
+        const shape = $shape[0].getBoundingClientRect();
+        expect(shape.left).to.be.at.least(canvas.left);
+        expect(shape.top).to.be.at.least(canvas.top);
+        expect(shape.right).to.be.at.most(canvas.right);
+        expect(shape.bottom).to.be.at.most(canvas.bottom);
+      });
+    });
+    toolbarButton("fit-all").should("not.have.attr", "aria-disabled");
+  });
 });

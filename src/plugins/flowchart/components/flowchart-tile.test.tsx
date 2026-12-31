@@ -5,9 +5,10 @@ import React from "react";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { specStores } from "../../../models/stores/spec-stores";
 import { TileModel } from "../../../models/tiles/tile-model";
-import { FlowchartArrows } from "../flowchart-types";
+import { FlowchartArrows, kFlowchartMinZoom } from "../flowchart-types";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
+import { mockReactFlowLayout, stubReactFlowMeasuring } from "../../../test/react-flow-layout";
 
 // Registers the Flowchart type, so TileModel.create accepts Flowchart content.
 import "../flowchart-registration";
@@ -20,31 +21,7 @@ jest.mock("../../../components/tiles/hooks/use-measure-text", () => ({
   measureText: (text: string) => text.length * 10
 }));
 
-// React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
-// DOMMatrixReadOnly. jsdom has no DOMMatrixReadOnly, and this ResizeObserver reports as soon as
-// it observes, so shapes are measured right away. Both stay for the whole file.
-(window as any).DOMMatrixReadOnly = class { m22 = 1; };
-(window as any).ResizeObserver = class {
-  constructor(private report: (entries: { target: Element }[]) => void) {}
-  observe(target: Element) { this.report([{ target }]); }
-  unobserve() { /* nothing to stop */ }
-  disconnect() { /* nothing to stop */ }
-};
-
-/**
- * jsdom has no layout, so give the canvas a 400 by 300 size and each shape 120 by 60. React Flow
- * reads sizes from offsetWidth/offsetHeight and the canvas's place on the page from
- * getBoundingClientRect. The afterEach below removes the mocks.
- */
-function mockLayout() {
-  const isShape = (el: HTMLElement) => el.classList.contains("react-flow__node");
-  jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
-    { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
-  jest.spyOn(HTMLElement.prototype, "offsetWidth", "get")
-    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 120 : 400; });
-  jest.spyOn(HTMLElement.prototype, "offsetHeight", "get")
-    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 60 : 300; });
-}
+stubReactFlowMeasuring();
 
 // The tile toolbar reads the app's stores.
 const stores = specStores();
@@ -176,7 +153,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects the shapes a box dragged on the empty canvas covers, replacing the selection", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const { pane } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
       press(pane(), 0, 0);
@@ -186,7 +163,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects a shape the box only partly covers", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const { pane } = renderTile();
       press(pane(), 0, 0);
       move(pane(), 60, 40);
@@ -243,7 +220,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("draws a band in the hover color under a wire, or its label, under the pointer", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wireId = addLabeledWire();
       const { container } = renderTile();
       enter(wireElt(container, wireId));
@@ -260,7 +237,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("keeps a wire's band when the pointer moves from its label onto the wire", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wireId = addLabeledWire();
       const { container } = renderTile();
       const label = container.querySelector(".flowchart-wire-label")!;
@@ -279,7 +256,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("doesn't band a selected wire", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wireId = addLabeledWire();
       content.setSelectedIds([wireId]);
       const { container } = renderTile();
@@ -345,11 +322,10 @@ describe("FlowchartToolComponent", () => {
       expect(event.defaultPrevented).toBe(false);
     });
 
-    it("are ignored outside the canvas and on the controls inside it", () => {
+    it("are ignored outside the canvas", () => {
       const { container } = renderTile();
       act(() => { content.setSelectedIds([rectId]); });
       keyDown(container.querySelector(".title-area")!, "Backspace");
-      keyDown(container.querySelector(".react-flow__controls-zoomin")!, "Delete");
       expect(content.nodes.size).toBe(2);
     });
 
@@ -395,12 +371,11 @@ describe("FlowchartToolComponent", () => {
     };
     const textBox = () => document.querySelector<HTMLElement>(".flowchart-label-editor");
 
-    it("reaches each shape, through the shapes the tile gives the focus trap, and not the zoom controls", () => {
-      const { node, container, contentElement } = renderWithApi();
+    it("reaches each shape, through the shapes the tile gives the focus trap", () => {
+      const { node, contentElement } = renderWithApi();
       expect(node(rectId)).toHaveAttribute("tabindex", "0");
       expect(node(diamondId)).toHaveAttribute("tabindex", "0");
       expect(contentElement()).toContainElement(node(rectId));
-      expect(contentElement()).not.toContainElement(container.querySelector(".react-flow__controls"));
     });
 
     it("gives the focus trap no content when there are no shapes", () => {
@@ -459,7 +434,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("gives focus to a wire placed from the keyboard, so Enter edits its label", () => {
-      mockLayout();
+      mockReactFlowLayout();
       content.setWireTool("end");
       const { container, node } = renderTile();
       const point = (id: string, which: string) =>
@@ -526,7 +501,7 @@ describe("FlowchartToolComponent", () => {
         outId = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "end").id;
         backId = content.addWire({ node: diamondId, point: "bottom" }, { node: rectId, point: "bottom" }, "end").id;
         content.setWireLabel(outId, "yes");
-        mockLayout();
+        mockReactFlowLayout();
       });
       const renderWires = (props: Partial<ITileProps> = {}) => {
         const result = renderWithApi(props);
@@ -902,7 +877,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     const renderForEditing = (props: Partial<ITileProps> = {}) => {
-      mockLayout();
+      mockReactFlowLayout();
       const result = renderTile(props);
       const { container } = result;
       const wire = (id: string) => container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
@@ -1042,7 +1017,7 @@ describe("FlowchartToolComponent", () => {
     };
 
     it("draws each wire, with its arrowheads", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
       const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
@@ -1060,7 +1035,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("draws a wire's label, and nothing for a wire without one", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const labeled = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none");
       content.setWireLabel(labeled.id, "yes");
@@ -1070,7 +1045,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("centers a wire's label on the wire, and puts a loop's label past the loop, away from the shape", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const loop = content.addWire({ node: rectId, point: "bottom" }, { node: rectId, point: "bottom" }, "none");
       content.setWireLabel(wire.id, "yes");
@@ -1091,7 +1066,7 @@ describe("FlowchartToolComponent", () => {
       ["bottom", "-50%, 0%"],
       ["left", "-100%, -50%"]
     ] as const)("lines up a %s loop's label on the side away from the shape", (side, align) => {
-      mockLayout();
+      mockReactFlowLayout();
       const loop = content.addWire({ node: rectId, point: side }, { node: rectId, point: side }, "none");
       content.setWireLabel(loop.id, "again");
       const { container } = renderTile();
@@ -1175,7 +1150,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects a clicked wire, and deletes it with the Delete key", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const { container, canvas } = renderTile();
       act(() => { fireEvent.click(wireElt(container, wire.id)!); });
@@ -1186,7 +1161,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("lets only a selected wire's ends be dragged, and not while a wire tool is in use", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const { container } = renderTile();
       const endHandles = () => wireElt(container, wire.id)!.querySelectorAll(".react-flow__edgeupdater");
@@ -1426,18 +1401,28 @@ describe("FlowchartToolComponent", () => {
   });
 
   describe("view", () => {
-    beforeEach(() => mockLayout());
+    beforeEach(() => mockReactFlowLayout());
 
     // The view's pan and zoom, from the viewport's transform: [x, y, zoom].
     const viewOf = (container: HTMLElement) => {
       const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
-      return transform.match(/-?[\d.]+/g)!.map(Number);
+      return transform.match(/-?\d[\d.]*(e-?\d+)?/g)!.map(Number);
+    };
+    // Expects every shape, at its mocked 120 by 60, to lie inside the canvas with `margin` to spare.
+    const expectAllInView = (container: HTMLElement, canvas = { width: 400, height: 300 }, margin = 0) => {
+      const [x, y, zoom] = viewOf(container);
+      const edge = margin * zoom - 0.001;
+      content.nodeList.forEach(node => {
+        expect(node.x * zoom + x).toBeGreaterThanOrEqual(edge);
+        expect(node.y * zoom + y).toBeGreaterThanOrEqual(edge);
+        expect((node.x + 120) * zoom + x).toBeLessThanOrEqual(canvas.width - edge);
+        expect((node.y + 60) * zoom + y).toBeLessThanOrEqual(canvas.height - edge);
+      });
     };
 
-    it("has zoom and fit-view controls, also in a read-only copy", () => {
-      const { container } = renderTile({ readOnly: true });
-      ["zoomin", "zoomout", "fitview"].forEach(control =>
-        expect(container.querySelector(`.react-flow__controls-${control}`)).toBeInTheDocument());
+    it("draws no zoom controls on the canvas", () => {
+      const { container } = renderTile();
+      expect(container.querySelector(".react-flow__controls")).toBeNull();
     });
 
     it("starts at the top left at full size when every shape is in view", () => {
@@ -1450,6 +1435,8 @@ describe("FlowchartToolComponent", () => {
       const { container } = renderTile();
       const [, , zoom] = viewOf(container);
       expect(zoom).toBeLessThan(1);
+      // Room for a loop on an outer shape.
+      expectAllInView(container, undefined, 50);
     });
 
     it("doesn't zoom in past full size when it fits the view on load", () => {
@@ -1470,21 +1457,42 @@ describe("FlowchartToolComponent", () => {
       expect(viewOf(container)).toEqual([0, 0, 1]);
     });
 
-    it("doesn't zoom in past full size when the fit-view button is clicked", () => {
-      act(() => { content.deleteNodes([rectId]); });
-      const { container } = renderTile();
-      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
-      const [, , zoom] = viewOf(container);
-      expect(zoom).toBe(1);
-    });
+    describe("in a read-only copy", () => {
+      it("fits every shape without zooming in past full size, and draws no zoom controls", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 140, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        const [, , zoom] = viewOf(container);
+        expect(zoom).toBe(1);
+        expect(container.querySelector(".react-flow__controls")).toBeNull();
+      });
 
-    it("fits shapes spread far apart when the fit-view button is clicked", () => {
-      const { container } = renderTile();
-      // Over 1500px apart, which needs a zoom well below React Flow's default minimum of 0.5.
-      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
-      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
-      const [, , zoom] = viewOf(container);
-      expect(zoom).toBeLessThan(0.5);
+      it("fits the view again when a shape moves out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        expectAllInView(container);
+      });
+
+      it("fits the view again when a shape is added out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.addNode("rectangle", { x: 1500, y: 900 }); });
+        expectAllInView(container);
+      });
+
+      it("fits shapes spread too far apart for the toolbar's minimum zoom", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 20000, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        expect(viewOf(container)[2]).toBeLessThan(kFlowchartMinZoom);
+        expectAllInView(container);
+      });
+
+      it("fits the view again when the canvas changes size", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        const canvas = { width: 200, height: 150 };
+        mockReactFlowLayout(canvas);
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        expectAllInView(container, canvas);
+      });
     });
   });
 });
