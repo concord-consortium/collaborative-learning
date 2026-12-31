@@ -1,4 +1,5 @@
 import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
+import { usedFields } from "../ai-summarizer-utils";
 import { drawingToTable } from "./drawing-to-table";
 
 // There is an alternative drawing tile handler in `ai-summarizer.ts` that outputs the SVG of the
@@ -10,10 +11,8 @@ export function handleDrawingTile({ tile }: TileHandlerParams): string|undefined
   try {
     return drawingToTable(tile.model.content);
   } catch (error) {
-    // Whatever is wrong with this drawing, it must cost the reader this tile and no more. Nothing
-    // guards the handler loop in tileSummary, so anything thrown here propagates all the way out of
-    // documentSummarizer and the whole document's summary is lost — every other tile with it. The
-    // shapes a stored drawing can take are not worth enumerating; failing to one sentence is.
+    // Caught here rather than in tileSummary, whose fallback would dump the drawing's properties.
+    // The shapes a stored drawing can take are not worth enumerating; failing to one sentence is.
     console.error("Error summarizing drawing tile:", error, tile);
     return "This tile contains a malformed drawing.";
   }
@@ -39,10 +38,9 @@ export function describeDrawingObject(
 function variableChipPhrase(object: any, variables: NormalizedVariable[]): string {
   const variable = variables.find(candidate => candidate.id === object.variableId);
   const name = variable?.displayName || variable?.name || object.variableId || object.id;
-  const value = variable?.value !== undefined
-    ? ` (${variable.value}${variable.unit ? ` ${variable.unit}` : ""})`
-    : "";
-  return `the variable chip for ${name}${value}`;
+  const { value, unit } = variable ? usedFields(variable) : {};
+  const amount = value !== undefined ? ` (${value}${unit ? ` ${unit}` : ""})` : "";
+  return `the variable chip for ${name}${amount}`;
 }
 
 // Grouping moves a shape into its group's own `objects` array without changing its id, and the

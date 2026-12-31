@@ -1,8 +1,8 @@
 import { slateToMarkdown } from "../../slate-to-markdown";
-import { AnnotationDescriberParams, TileHandlerParams } from "../ai-summarizer-types";
-import { genericObjectPhrase } from "../ai-summarizer-utils";
+import { AnnotationDescriberParams, NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
+import { genericObjectPhrase, usedFields } from "../ai-summarizer-utils";
 
-export function handleTextTile({ tile, options }: TileHandlerParams): string|undefined {
+export function handleTextTile({ tile, options, variables = [] }: TileHandlerParams): string|undefined {
   const content: any = tile.model.content;
   if (content.type !== "Text") { return undefined; }
   let textFormat = "Markdown";
@@ -10,7 +10,7 @@ export function handleTextTile({ tile, options }: TileHandlerParams): string|und
   switch (content.format) {
     case "slate":
       try {
-        result = slateToMarkdown(content.text);
+        result = slateToMarkdown(content.text, { variableChip: id => variableChipText(id, variables) });
       } catch (error) {
         console.error("Error deserializing slate content:", error);
         result = content.text;
@@ -32,6 +32,13 @@ export function handleTextTile({ tile, options }: TileHandlerParams): string|und
       `\n\n\`\`\`text\n${result || ""}\n\`\`\``;
 }
 
+/** A chip shows its variable's name; the id ties it to the same variable in other tiles. */
+function variableChipText(id: string, variables: NormalizedVariable[]) {
+  const variable = variables.find(v => v.id === id);
+  const name = variable?.displayName || variable?.name;
+  return name ? `[variable ${name} (${id})]` : `[variable ${id}]`;
+}
+
 // The two kinds of thing a text tile lets a sparrow point at. Both strings are the client's: the
 // highlights plugin's format and the shared-variables plugin's chip format.
 const kHighlightType = "highlight";
@@ -50,10 +57,9 @@ export function describeTextObject(
     const variable = variables.find(candidate => candidate.id === objectId);
     if (!variable) { return undefined; }
     const name = variable.displayName || variable.name || objectId;
-    const value = variable.value !== undefined
-      ? ` (${variable.value}${variable.unit ? ` ${variable.unit}` : ""})`
-      : "";
-    return `the variable chip for ${name}${value}`;
+    const { value, unit } = usedFields(variable);
+    const amount = value !== undefined ? ` (${value}${unit ? ` ${unit}` : ""})` : "";
+    return `the variable chip for ${name}${amount}`;
   }
 
   return genericObjectPhrase(objectType, objectId);
