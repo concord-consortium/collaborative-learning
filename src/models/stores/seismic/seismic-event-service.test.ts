@@ -222,7 +222,7 @@ describe("loadEvents", () => {
     const all = Array.from({ length: 5 }, (_, i) => makeEvent(1710720000000 + i * 60000));
     await writeEvents(stationData, model, all, false);
 
-    const events = await loadEvents(stationData, model, msRange(1710720000000, 1710725000000), 2);
+    const events = await loadEvents(stationData, model, msRange(1710720000000, 1710725000000), undefined, 2);
     expect(events).toHaveLength(5);
     expect(events.map(e => e.windowStart)).toEqual(all.map(e => e.windowStart));
   });
@@ -276,6 +276,16 @@ describe("getUncoveredRanges", () => {
       await markCovered(stationData, model, day, false);
       await markCovered(stationData, model, day, true);
       expect(await getUncoveredRanges(stationData, model, day, settledAt)).toEqual([]);
+    });
+
+    it("loads the day's provisional events until it settles, and not after", async () => {
+      // Once the day is due for processing again, its old events must not be mixed with the new.
+      const event = makeEvent(day.start * 1000 + 3600000);
+      await writeEvents(stationData, model, [event], false);
+      await markCovered(stationData, model, day, false);
+      const loadAt = (nowSec: number) => loadEvents(stationData, model, day, nowSec);
+      expect((await loadAt(settledAt - 1)).map(e => e.windowStart)).toEqual([event.windowStart]);
+      expect(await loadAt(settledAt)).toEqual([]);
     });
   });
 

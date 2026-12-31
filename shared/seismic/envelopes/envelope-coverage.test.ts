@@ -88,6 +88,13 @@ describe("tileCoversDay", () => {
     expect(tileCoversDay(SETTLED_DAY_FILES_START_SEC, oldDayEnd, now)).toBe(true);
   });
 
+  it("counts every tile until upload times start to decide, so that no day is processed twice", () => {
+    const oldDayEnd = dayRange(dayIndex(utcDay(2026, 6, 1))).end;
+    const uploadedAt = SETTLED_DAY_FILES_START_SEC - SECONDS_PER_DAY;
+    expect(tileCoversDay(uploadedAt, oldDayEnd, SETTLED_DAY_FILES_START_SEC - 1)).toBe(true);
+    expect(tileCoversDay(uploadedAt, oldDayEnd, SETTLED_DAY_FILES_START_SEC)).toBe(false);
+  });
+
   it("counts any tile for a day that settled before data was first copied", () => {
     const oldDayEnd = dayRange(dayIndex(utcDay(2025, 6, 1))).end;
     expect(tileCoversDay(0, oldDayEnd, utcDay(2027, 2, 1))).toBe(true);

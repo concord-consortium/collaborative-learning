@@ -10,7 +10,8 @@ import {
   createPipelineState, flushTiles, processL2Point
 } from "../../../../shared/seismic/envelopes/envelope-pipeline";
 import { fetchStationMetadata } from "../../../../shared/seismic/earthscope-client";
-import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
+import { isSettledResult } from "../../../../shared/seismic/raw-data-settle";
+import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import {
   ChannelMetadata, EnvelopeTileData, RawSegment, StationData, StationId, TimeRange
 } from "../../../../shared/seismic/seismic-types";
@@ -106,6 +107,7 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
     for (const span of spans) {
       // ensureRange resets the service, so each span is fully drained before the next starts.
       // endSec is inclusive: the day containing it is downloaded (matches the downloader's daysInRange).
+      const downloadStartedAtSec = Date.now() / 1000;
       downloadService.ensureRange({
         ...stationData, startSec: span.startDay * SECONDS_PER_DAY, endSec: span.endDay * SECONDS_PER_DAY, proxy
       });
@@ -114,6 +116,14 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         const day = await downloadService.nextReadyDay();
         if (day === DONE) break;
         onDayDownloaded?.(day, downloadService.bytesForDay(day));
+
+        // A settled day's tiles count as final from their upload time. A file the download failed
+        // to replace may be incomplete, so leave the day for a later run.
+        if (downloadService.usedEarlierFile(day) && isSettledResult(dayRange(day).end, downloadStartedAtSec)) {
+          skippedDays++;
+          updateProgress();
+          continue;
+        }
 
         const buffer = await downloadService.readDay(day);
         if (!buffer) {

@@ -174,6 +174,36 @@ describe("processUncoveredRanges", () => {
     });
   });
 
+  describe("when a settled day's results may still come from unsettled data", () => {
+    const feb1SettledSec = dayRange(feb1Day).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const feb1Range = { start: feb1Sec, end: feb1Sec + SECONDS_PER_DAY };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("saves them as provisional if the day's file couldn't be downloaded again", async () => {
+      jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec + SECONDS_PER_DAY) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      fakeService.usedEarlierFile.mockImplementation(day => day === feb1Day);
+      await processUncoveredRanges({ ...makeOptions(fakeService), uncovered: [feb1Range] });
+
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+    });
+
+    it("saves them as provisional if the day settled only after its download started", async () => {
+      const now = jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec - 1) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      // The run takes a day, so the day has settled by the time its results are saved.
+      const ensureRange = fakeService.ensureRange.getMockImplementation()!;
+      fakeService.ensureRange.mockImplementation(params => {
+        ensureRange(params);
+        now.mockReturnValue((feb1SettledSec + SECONDS_PER_DAY) * 1000);
+      });
+      await processUncoveredRanges({ ...makeOptions(fakeService), uncovered: [feb1Range] });
+
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+    });
+  });
+
   it("marks empty days covered without writing events, and skips errored days entirely", async () => {
     // Feb 1 has data, Feb 2 is empty, Feb 3 errors
     const fakeService = makeFakeDownloadService([feb1Day]);

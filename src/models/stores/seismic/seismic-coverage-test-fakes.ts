@@ -25,6 +25,7 @@ export function makeFakeDownloadService(days: number[]) {
     nextReadyDay: jest.fn(async () => pending.shift() ?? DONE),
     readDay: jest.fn(async (): Promise<ArrayBuffer | null> => new ArrayBuffer(8)),
     bytesForDay: jest.fn((_day: number) => 0),
+    usedEarlierFile: jest.fn((_day: number) => false),
     cancel: jest.fn(),
     erroredDays: [] as number[],
     emptyDays: [] as number[],

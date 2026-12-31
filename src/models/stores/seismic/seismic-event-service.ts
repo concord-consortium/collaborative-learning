@@ -6,6 +6,8 @@ import {
   groupWindowsByChunk, isTimeCovered, setWindowBits
 } from "../../../../shared/seismic/models/event-database";
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
+import { provisionalResultStands } from "../../../../shared/seismic/raw-data-settle";
+import { dayIndex, dayRange } from "../../../../shared/seismic/seismic-day";
 import { StationData, TimeRange } from "../../../../shared/seismic/seismic-types";
 import { encodeLocation, getStationPrefix } from "../../../../shared/seismic/station-addressing";
 
@@ -121,17 +123,23 @@ export async function writeEvents(
 /**
  * Load stored events with windowStart in `range`, ordered by windowStart. Settled events replace
  * provisional ones: a provisional event is left out when its window has settled coverage, whether
- * or not the settled run found it again.
+ * or not the settled run found it again. It is also left out when its day's provisional result
+ * no longer stands, since getUncoveredRanges then reports the day as due for processing and the
+ * new results must not be mixed with the old.
  */
 export async function loadEvents(
-  stationData: StationData, model: string, range: TimeRange, pageSize = 500
+  stationData: StationData, model: string, range: TimeRange, nowSec = Date.now() / 1000, pageSize = 500
 ): Promise<SeismicEvent[]> {
   const [provisional, settled, settledCoverage] = await Promise.all([
     loadEventsFrom(eventsPath(stationData, model, false), range, pageSize),
     loadEventsFrom(eventsPath(stationData, model, true), range, pageSize),
     fetchCoverage(stationData, model, range, true),
   ]);
-  const standing = provisional.filter(event => !isTimeCovered(settledCoverage, event.windowStart / 1000));
+  const standing = provisional.filter(event => {
+    const startSec = event.windowStart / 1000;
+    return !isTimeCovered(settledCoverage, startSec)
+      && provisionalResultStands(dayRange(dayIndex(startSec)).end, nowSec);
+  });
   return [...standing, ...settled].sort((a, b) => a.windowStart - b.windowStart);
 }
 

@@ -9,7 +9,8 @@ export type ReadyDay = number | typeof DONE;
 /** The subset of SeismicDownloadService the coverage/envelope processors use;
  *  tests inject fakes against it. */
 export type DayDownloadService = Pick<SeismicDownloadService,
-  "ensureRange" | "nextReadyDay" | "readDay" | "cancel" | "emptyDays" | "erroredDays" | "bytesForDay">;
+  "ensureRange" | "nextReadyDay" | "readDay" | "cancel" | "emptyDays" | "erroredDays" | "bytesForDay"
+  | "usedEarlierFile">;
 
 function defaultRunner(): DownloadRunner {
   return (params, onEvent, cancel) => {
@@ -33,6 +34,7 @@ export class SeismicDownloadService {
   private readyQueue: number[] = [];
   // Byte size of each freshly-written day, for callers that report disk usage as it grows.
   private bytesByDay = new Map<number, number>();
+  private earlierFileDays = new Set<number>();
   private waiters: Array<(day: ReadyDay) => void> = [];
   private finished = false;
   private cancelFn: (() => void) | null = null;
@@ -40,10 +42,11 @@ export class SeismicDownloadService {
   private cache = createOpfsCache();
 
   constructor(private runner: DownloadRunner = defaultRunner()) {
-    // `cache` and `bytesByDay` shouldn't be observable. But they're private, and therefore absent from the public
-    // `keyof this` the annotations map is typed against. So they must be explicitly added to the type below.
-    makeAutoObservable<SeismicDownloadService, "cache" | "bytesByDay">(this,
-      { erroredDays: false, emptyDays: false, cache: false, bytesByDay: false },
+    // `cache`, `bytesByDay` and `earlierFileDays` shouldn't be observable. But they're private, and therefore absent
+    // from the public `keyof this` the annotations map is typed against. So they must be explicitly added to the
+    // type below.
+    makeAutoObservable<SeismicDownloadService, "cache" | "bytesByDay" | "earlierFileDays">(this,
+      { erroredDays: false, emptyDays: false, cache: false, bytesByDay: false, earlierFileDays: false },
       { autoBind: true });
   }
 
@@ -69,6 +72,14 @@ export class SeismicDownloadService {
     return this.bytesByDay.get(day) ?? 0;
   }
 
+  /**
+   * Whether a ready day's file is one that was due to be downloaded again, used because that
+   * failed. Results computed from it can't be final, however old the day is.
+   */
+  usedEarlierFile(day: number): boolean {
+    return this.earlierFileDays.has(day);
+  }
+
   /** Read a downloaded day's raw miniSEED bytes from OPFS. Null if not present. */
   readDay(day: number): Promise<ArrayBuffer | null> {
     if (!this.station) return Promise.resolve(null);
@@ -90,6 +101,7 @@ export class SeismicDownloadService {
         case "dayWritten":
           // Record the size before pushing, since pushReady may resolve a waiter synchronously.
           if (event.bytes !== undefined) this.bytesByDay.set(event.day, event.bytes);
+          if (event.earlierFile) this.earlierFileDays.add(event.day);
           this.pushReady(event.day);
           break;
         case "dayEmpty":
@@ -131,6 +143,7 @@ export class SeismicDownloadService {
     this.finished = false;
     this.readyQueue = [];
     this.bytesByDay.clear();
+    this.earlierFileDays.clear();
     this.waiters = [];
     this.erroredDays.length = 0;
     this.emptyDays.length = 0;

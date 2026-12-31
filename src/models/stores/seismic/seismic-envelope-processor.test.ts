@@ -2,6 +2,7 @@ import { quantize } from "../../../../shared/seismic/envelopes/envelope-codec";
 import {
   AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS, NO_DATA_SENTINEL, POINTS_PER_TILE
 } from "../../../../shared/seismic/envelopes/envelope-config";
+import { SETTLED_DAY_FILES_START_SEC } from "../../../../shared/seismic/envelopes/envelope-coverage";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../../../shared/seismic/seismic-day";
 import { ChannelMetadata, EnvelopeTileData, RawSegment, StationData, TimeRange }
   from "../../../../shared/seismic/seismic-types";
@@ -83,9 +84,37 @@ describe("processEnvelopeCoverage", () => {
       getTileIndicesForViewport(recentRange.start, recentRange.end, FINEST_LEVEL),
       recentRange.end + SECONDS_PER_DAY));
 
-    const result = await processEnvelopeCoverage({ ...options, range: recentRange });
+    const now = jest.spyOn(Date, "now").mockReturnValue(SETTLED_DAY_FILES_START_SEC * 1000);
+    try {
+      const result = await processEnvelopeCoverage({ ...options, range: recentRange });
+      expect(result).toMatchObject({ processedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
+  });
 
-    expect(result).toMatchObject({ processedDays: 1, totalDays: 1 });
+  it("uploads nothing for a settled day whose file couldn't be downloaded again", async () => {
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([day]);
+    downloadService.usedEarlierFile.mockReturnValue(true);
+    options.downloadService = downloadService;
+
+    const result = await processEnvelopeCoverage(options);
+
+    expect(options.uploadTile).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ processedDays: 0, skippedDays: 1, totalDays: 1 });
+  });
+
+  it("uploads an unsettled day's tiles even from a file that couldn't be downloaded again", async () => {
+    const recentDay = dayIndex(Date.now() / 1000) - 2;
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([recentDay]);
+    downloadService.usedEarlierFile.mockReturnValue(true);
+    options.downloadService = downloadService;
+
+    const result = await processEnvelopeCoverage({ ...options, range: dayRange(recentDay) });
+
+    expect(result).toMatchObject({ processedDays: 1, skippedDays: 0, totalDays: 1 });
   });
 
   it("processes a missing day and uploads its tiles with correct contents", async () => {

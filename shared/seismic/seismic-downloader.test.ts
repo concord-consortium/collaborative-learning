@@ -129,7 +129,7 @@ describe("downloadRange", () => {
 
       expect(fetchRaw).toHaveBeenCalledTimes(2);
       expect(events).toEqual([
-        { type: "dayWritten", day: d30 },
+        { type: "dayWritten", day: d30, earlierFile: true },
         { type: "progress", completed: 1, total: 1 },
         { type: "done" },
       ]);
@@ -146,7 +146,7 @@ describe("downloadRange", () => {
 
       expect(writeDayChunk).not.toHaveBeenCalled();
       expect(events).toEqual([
-        { type: "dayWritten", day: d30 },
+        { type: "dayWritten", day: d30, earlierFile: true },
         { type: "progress", completed: 1, total: 1 },
         { type: "done" },
       ]);

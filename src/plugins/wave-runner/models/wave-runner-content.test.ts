@@ -505,6 +505,7 @@ describe("WaveRunnerContent", () => {
         nextReadyDay: jest.fn(async () => (i < days.length ? days[i++] : DONE)),
         readDay: jest.fn(async () => new ArrayBuffer(8)),
         bytesForDay: jest.fn(() => 0),
+        usedEarlierFile: jest.fn(() => false),
         cancel: jest.fn(),
         erroredDays: [],
         emptyDays: [],
@@ -600,8 +601,11 @@ describe("WaveRunnerContent", () => {
         await content.runModel();
 
         expect(loadEvents).toHaveBeenCalledTimes(1);
-        expect(loadEvents).toHaveBeenCalledWith(expect.anything(), "placeholder-v1",
-          { start: feb1Sec, end: feb1Sec + 3 * SECONDS_PER_DAY });
+        const range = { start: feb1Sec, end: feb1Sec + 3 * SECONDS_PER_DAY };
+        expect(loadEvents).toHaveBeenCalledWith(expect.anything(), "placeholder-v1", range, expect.any(Number));
+        // Both are given the same time, so they agree on which days' provisional results stand.
+        const nowSec = (loadEvents as jest.Mock).mock.calls[0][3];
+        expect(getUncoveredRanges).toHaveBeenCalledWith(expect.anything(), "placeholder-v1", range, nowSec);
         expect(content.runError).toBeNull();
         expect(content.eventsDataSet?.dataSet.cases).toHaveLength(2);
       });

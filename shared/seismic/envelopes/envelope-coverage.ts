@@ -11,18 +11,22 @@ type ListFetchFn = (url: string) => Promise<Pick<Response, "ok" | "status" | "te
 export type EnvelopeTileUploads = Map<number, number>;
 
 /**
- * Tiles uploaded before this may have been computed from a day file that was saved before its
- * data settled and kept from then on, so their upload time says nothing about their data. From
- * this time on, clients download such a file again before using it.
+ * When upload times start to decide whether a tile counts. A tile uploaded before this may have
+ * been computed from a day file that was saved before its data settled and kept from then on, so
+ * its upload time says nothing about its data. This must be no earlier than the time by which
+ * every client in use downloads such a file again before using it; a later time only delays the
+ * replacement of those tiles.
  */
 export const SETTLED_DAY_FILES_START_SEC = utcDay(2027, 1, 31);
 
 /**
- * Whether a tile uploaded at `uploadedAtSec` counts toward covering a day at `nowSec`. Like any
- * result, it stands while the day's data is unsettled and is due to be replaced after that,
- * unless it was itself uploaded from settled data.
+ * Whether a tile uploaded at `uploadedAtSec` counts toward covering a day at `nowSec`. Until
+ * SETTLED_DAY_FILES_START_SEC every tile counts, because one uploaded then to replace it would
+ * not be trusted either. From then on, like any result, a tile stands while the day's data is
+ * unsettled and is due to be replaced after that, unless it was itself uploaded from settled data.
  */
 export function tileCoversDay(uploadedAtSec: number, dayEndSec: number, nowSec: number) {
+  if (nowSec < SETTLED_DAY_FILES_START_SEC) return true;
   return provisionalResultStands(dayEndSec, nowSec)
     || (uploadedAtSec >= SETTLED_DAY_FILES_START_SEC && isSettledResult(dayEndSec, uploadedAtSec));
 }

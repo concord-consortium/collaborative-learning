@@ -91,15 +91,15 @@ Data can reach EarthScope days after it was recorded, so a day processed soon af
 | **Provisional** | `events` | `coverage` |
 | **Settled** | `settledEvents` | `settledCoverage` |
 
-A result is settled if it was computed from settled data: at least a week after the day ended (`RAW_DATA_SETTLE_SECONDS`), plus the hour for which a day file saved before then may still be reused (`isSettledResult` in [raw-data-settle.ts](../../shared/seismic/raw-data-settle.ts)). `saveDayResults` decides this when it saves a day, and writes the day's events and coverage to one place or the other. A day with no data is saved the same way, since its data may only be late.
+A result is settled if it was computed from settled data: at least a week after the day ended (`RAW_DATA_SETTLE_SECONDS`), plus the hour for which a day file saved before then may still be reused (`isSettledResult` in [raw-data-settle.ts](../../shared/seismic/raw-data-settle.ts)). The time that counts is when the download started, since that is when it chose which saved day files to use. A day whose file was due to be downloaded again, and was used only because that failed, is never settled. `processUncoveredRanges` decides this for each day, and writes the day's events and coverage to one place or the other. A day with no data is saved the same way, since its data may only be late.
 
 Reading combines the two (`currentCoverage`, `loadEvents`):
 
 - **A settled window is covered for good.** Its events come from `settledEvents` only. Provisional events in that window are left out, including ones the settled run didn't find again, so nothing has to be deleted.
-- **A provisional window is covered while its day is unsettled.** Its events come from `events`. Once the day settles, the window reads as uncovered, so the next run that includes the day processes it once more and saves settled results.
+- **A provisional window is covered while its day is unsettled.** Its events come from `events`. Once the day settles, the window reads as uncovered and its provisional events are no longer loaded, so the next run that includes the day processes it once more, shows only the new results, and saves them as settled.
 - **A provisional window whose day settled before any raw data was copied (`FIRST_RAW_COPY_SEC`) is also covered for good.** Its data was complete whenever it was processed.
 
-So a recent day is processed at most twice: once when first used, and once after it settles. Two students may both process a settled day at the same moment; the writes are idempotent, so this costs only a second download.
+So a recent day is normally processed twice at most: once when first used, and once after it settles. It is processed again if that later download fails. Two students may both process a settled day at the same moment; the writes are idempotent, so this costs only a second download.
 
 Everything written before the two were separated is in `events` and `coverage`, and so is provisional. Nothing recorded when a day was processed, and its day file could have been saved earlier still, so those results are trusted only for days that settled before `FIRST_RAW_COPY_SEC`. The others are processed again the next time they are used. Clients released before the separation write only `events` and `coverage`, so they can't mark anything settled.
 
