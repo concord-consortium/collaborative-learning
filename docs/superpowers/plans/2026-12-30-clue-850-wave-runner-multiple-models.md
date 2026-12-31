@@ -227,7 +227,7 @@ Replace the test `"has no model selected initially"` with:
 ```ts
   it("has no model selected initially", () => {
     const content = WaveRunnerContentModel.create();
-    expect(content.selectedModelUrls.size).toBe(0);
+    expect(content.hasSelectedModels).toBe(false);
     expect(content.selectedModels).toEqual([]);
   });
 ```
@@ -247,10 +247,11 @@ Add a new `describe` inside `describe("WaveRunnerContent", ...)`:
       const content = setupTileWithModels();
       content.toggleModel(kModelA.metadataUrl);
       expect(content.selectedModelUrls.has(kModelA.metadataUrl)).toBe(true);
+      expect(content.hasSelectedModels).toBe(true);
 
       content.toggleModel(kModelA.metadataUrl);
       expect(content.selectedModelUrls.has(kModelA.metadataUrl)).toBe(false);
-      expect(content.selectedModelUrls.size).toBe(0);
+      expect(content.hasSelectedModels).toBe(false);
     });
 
     it("lists the selected models in the unit's order, not the order chosen", () => {
@@ -318,7 +319,7 @@ Replace the whole `describe("ensureModelMetadata", ...)` block with:
 
       expect(metadata.id).toBe("compact-v1");
       expect(metadata.weightsUrl).toBe("https://models.example.com/v1/compact-v1/weights.json");
-      expect(content.selectedModelUrls.size).toBe(0);
+      expect(content.hasSelectedModels).toBe(false);
     });
 
     it("rejects when the fetch fails", async () => {
@@ -456,6 +457,10 @@ In `.volatile`, remove `selectedModelMetadata` and `modelLoadError` and add:
 In the second `.views` block (the one with `hasStationData`), add:
 
 ```ts
+    /** Whether any model is selected. */
+    get hasSelectedModels() {
+      return self.selectedModelUrls.size > 0;
+    },
     /**
      * The selected models, in the order they run and are listed: the unit's `models` order, then
      * any selected model the unit no longer lists.
@@ -595,13 +600,13 @@ registerTileContentInfo({
 `src/plugins/wave-runner/wave-runner-toolbar.tsx`, in `RunButton`:
 
 ```ts
-  const disabled = content.isLoadingData || content.selectedModelUrls.size === 0 || !!content.eventsDataSet;
+  const disabled = content.isLoadingData || !content.hasSelectedModels || !!content.eventsDataSet;
 ```
 
 `src/plugins/wave-runner/components/status-and-output.tsx`:
 
 ```ts
-  const isConfigured = !!model.station && model.selectedModelUrls.size > 0;
+  const isConfigured = !!model.station && model.hasSelectedModels;
 ```
 
 `src/plugins/wave-runner/components/data-setup.tsx` — the minimum to compile; Task 7 finishes it:
@@ -609,7 +614,7 @@ registerTileContentInfo({
 ```ts
   // Auto-set default model on mount
   useEffect(() => {
-    if (content.selectedModelUrls.size === 0 && modelConfigs?.length && defaultModelIndex != null) {
+    if (!content.hasSelectedModels && modelConfigs?.length && defaultModelIndex != null) {
       const defaultModel = modelConfigs[defaultModelIndex];
       if (defaultModel) {
         content.toggleModel(defaultModel.metadataUrl);
@@ -619,10 +624,9 @@ registerTileContentInfo({
 ```
 
 ```ts
-  const hasSelectedModel = content.selectedModelUrls.size > 0;
   const modelPlaceholder = (modelConfigs ?? []).length === 0
     ? "No models configured"
-    : (hasSelectedModel ? undefined : "Choose a model");
+    : (content.hasSelectedModels ? undefined : "Choose a model");
 ```
 
 ```ts
@@ -634,7 +638,7 @@ registerTileContentInfo({
   }));
 ```
 
-and in the Model `CustomSelect`, `"is-placeholder": !hasSelectedModel`.
+and in the Model `CustomSelect`, `"is-placeholder": !content.hasSelectedModels`.
 
 - [ ] **Step 7: Run the tests and see them pass**
 
@@ -1637,7 +1641,7 @@ describe("DataSetup model dropdown", () => {
 
     fireEvent.click(modelOption(container, "Traffic Model"));
 
-    expect(content.selectedModelUrls.size).toBe(0);
+    expect(content.hasSelectedModels).toBe(false);
     expect(modelHeader(container)).toHaveTextContent("Choose a model");
   });
 
@@ -1650,7 +1654,7 @@ describe("DataSetup model dropdown", () => {
     fireEvent.click(modelHeader(container));
     fireEvent.click(modelOption(container, "retired-v1"));
 
-    expect(content.selectedModelUrls.size).toBe(0);
+    expect(content.hasSelectedModels).toBe(false);
   });
 });
 ```
@@ -1665,7 +1669,7 @@ nothing to act on or the header shows one label; the orphan test finds no `retir
 
 - [ ] **Step 3: Implement**
 
-In `data-setup.tsx`, replace the `hasSelectedModel` / `modelPlaceholder` block and the
+In `data-setup.tsx`, replace the `modelPlaceholder` block and the
 `modelItems` block from Task 2 with:
 
 ```tsx
@@ -1678,10 +1682,9 @@ In `data-setup.tsx`, replace the `hasSelectedModel` / `modelPlaceholder` block a
     return [...configured, ...unlisted];
   }, [modelConfigs, content.selectedModels]);
 
-  const hasSelectedModel = content.selectedModelUrls.size > 0;
   const modelPlaceholder = modelOptions.length === 0
     ? "No models configured"
-    : (hasSelectedModel ? undefined : "Choose a model");
+    : (content.hasSelectedModels ? undefined : "Choose a model");
 ```
 
 ```tsx
@@ -1705,7 +1708,7 @@ Add `multiSelect` to the Model `CustomSelect`:
 
 ```tsx
           <CustomSelect
-            className={classNames("wave-runner-dropdown", { "is-placeholder": !hasSelectedModel })}
+            className={classNames("wave-runner-dropdown", { "is-placeholder": !content.hasSelectedModels })}
             dataTestId="wave-runner-model"
             items={modelItems}
             title={modelPlaceholder}

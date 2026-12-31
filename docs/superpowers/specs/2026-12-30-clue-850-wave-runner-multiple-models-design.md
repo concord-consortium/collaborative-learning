@@ -214,6 +214,9 @@ run stops:
 
 ### Other readers of the selection
 
+Code that only needs to know whether anything is selected reads a `hasSelectedModels` view on the
+content model rather than the size of `selectedModelUrls`.
+
 - `wave-runner-toolbar.tsx`: Run is disabled when no model is selected.
 - `status-and-output.tsx`: the graph area counts as configured when a station and at least one
   model are chosen.
