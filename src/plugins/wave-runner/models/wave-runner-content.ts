@@ -12,7 +12,7 @@ import {
 import { processUncoveredRanges } from "../../../models/stores/seismic/seismic-coverage-processor";
 import { processEnvelopeCoverage } from "../../../models/stores/seismic/seismic-envelope-processor";
 import { getUncoveredRanges, loadEvents } from "../../../models/stores/seismic/seismic-event-service";
-import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
+import { DetectedEvent, ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
 import { addCasesToDataSet } from "../../../models/data/data-set";
 import { addEventNumberColumn } from "../../shared-seismogram/event-number-column";
 import { createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
@@ -79,7 +79,7 @@ export const WaveRunnerContentModel = TileContentModel
     loadDaysDone: 0,
     loadDaysTotal: 0,
     loadDataError: null as string | null,
-    detectedEvents: [] as SeismicEvent[],
+    detectedEvents: [] as DetectedEvent[],
     // Fetched metadata by URL.
     modelMetadata: new Map<string, ModelMetadata>(),
     // The model a run is on, or was on when it paused.
@@ -244,13 +244,15 @@ export const WaveRunnerContentModel = TileContentModel
       self.loadDaysDone = done;
       self.loadDaysTotal = total;
     },
-    addDetectedEvents(events: SeismicEvent[]) {
-      const seen = new Set(self.detectedEvents.map(eventDocId));
-      const fresh = events.filter(evt => {
-        const key = eventDocId(evt);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
+    addDetectedEvents(modelUrl: string, events: SeismicEvent[]) {
+      const key = (url: string, evt: SeismicEvent) => `${url}|${eventDocId(evt)}`;
+      const seen = new Set(self.detectedEvents.map(evt => key(evt.modelUrl, evt)));
+      const fresh: DetectedEvent[] = [];
+      events.forEach(evt => {
+        const eventKey = key(modelUrl, evt);
+        if (seen.has(eventKey)) return;
+        seen.add(eventKey);
+        fresh.push({ ...evt, modelUrl });
       });
       self.detectedEvents = [...self.detectedEvents, ...fresh];
     },
@@ -294,13 +296,13 @@ export const WaveRunnerContentModel = TileContentModel
     recordDetectedEvents() {
       const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (dataSet) {
-        const modelLabel = self.selectedModels[0]?.label ?? "";
+        const labels = new Map(self.selectedModels.map(model => [model.metadataUrl, model.label]));
         addCasesToDataSet(dataSet, self.detectedEvents.map(evt => ({
           windowStart: new Date(evt.windowStart).toISOString(),
           windowEnd: new Date(evt.windowEnd).toISOString(),
           [kEventTypeAttributeName]: evt.eventType,
           confidence: evt.confidence,
-          modelLabel,
+          modelLabel: labels.get(evt.modelUrl) ?? modelLabelFromUrl(evt.modelUrl),
         })));
         // Adding it is all the Wave Runner ever does about the numbers: the formula keeps them in
         // step afterwards, including when a linked table it knows nothing about edits the events.
@@ -371,7 +373,7 @@ export const WaveRunnerContentModel = TileContentModel
         try {
           const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec);
           if (!isAlive(self)) return;
-          self.addDetectedEvents(prior);
+          self.addDetectedEvents(model.metadataUrl, prior);
           uncovered = yield getUncoveredRanges(station, modelId, rangeSec);
         } catch (err) {
           console.warn("Seismic event database unavailable; processing the full range:", err);
@@ -383,7 +385,7 @@ export const WaveRunnerContentModel = TileContentModel
         const rangeDays = (rangeSec.end - rangeSec.start) / SECONDS_PER_DAY;
         const days: Awaited<ReturnType<typeof processUncoveredRanges>> = yield processUncoveredRanges({
           stationData: station, metadata, range: rangeSec, uncovered,
-          onEvents: events => isAlive(self) && self.addDetectedEvents(events),
+          onEvents: events => isAlive(self) && self.addDetectedEvents(model.metadataUrl, events),
           onProgress: (progress, total) =>
             isAlive(self) && self.updateChunkProgress(rangeDays - total + progress, rangeDays),
           onDayDownloaded: () => isAlive(self) && self.startDay(),

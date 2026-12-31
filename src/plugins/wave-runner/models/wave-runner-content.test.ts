@@ -333,20 +333,49 @@ describe("WaveRunnerContent", () => {
     expect(parsed.selectedModelUrls).toEqual({ "https://example.com/model/metadata.json": true });
   });
 
-  it("addDetectedEvents drops events duplicating an existing windowStart+eventType", () => {
-    const content = WaveRunnerContentModel.create();
-    const evt = { windowStart: 1710720000000, windowEnd: 1710720060000, eventType: "earthquake", confidence: 0.9 };
-    content.addDetectedEvents([evt]);
-    content.addDetectedEvents([{ ...evt, confidence: 0.8 }, { ...evt, eventType: "traffic" }]);
-    expect(content.detectedEvents).toHaveLength(2);
-    expect(content.detectedEvents.map((e: any) => e.eventType)).toEqual(["earthquake", "traffic"]);
+  describe("addDetectedEvents", () => {
+    const evt = { windowStart: 1710720000000, windowEnd: 1710720060000, eventType: "traffic", confidence: 0.9 };
+
+    it("drops a model's repeat of an event it already found", () => {
+      const content = WaveRunnerContentModel.create();
+      content.addDetectedEvents(kModelA.metadataUrl, [evt]);
+      content.addDetectedEvents(kModelA.metadataUrl, [{ ...evt, confidence: 0.8 }, { ...evt, eventType: "train" }]);
+      expect(content.detectedEvents.map(e => e.eventType)).toEqual(["traffic", "train"]);
+    });
+
+    it("keeps the same event type in the same window from two models", () => {
+      const content = WaveRunnerContentModel.create();
+      content.addDetectedEvents(kModelA.metadataUrl, [evt]);
+      content.addDetectedEvents(kModelB.metadataUrl, [evt]);
+      expect(content.detectedEvents.map(e => e.modelUrl)).toEqual([kModelA.metadataUrl, kModelB.metadataUrl]);
+    });
+  });
+
+  it("labels each recorded event with the model that found it", () => {
+    jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: true, json: () => Promise.resolve({ ...mockCompactMetadata }),
+    } as Response);
+    const content = setupTileWithModels();
+    content.toggleModel(kModelA.metadataUrl);
+    content.toggleModel(kModelB.metadataUrl);
+    const evt = { windowStart: Date.UTC(2026, 1, 1, 1), windowEnd: Date.UTC(2026, 1, 1, 2),
+      eventType: "traffic", confidence: 0.8 };
+    content.addDetectedEvents(kModelA.metadataUrl, [evt]);
+    content.addDetectedEvents(kModelB.metadataUrl, [evt]);
+
+    content.recordDetectedEvents();
+
+    const dataSet = content.eventsDataSet!.dataSet;
+    const labelAttr = dataSet.attrFromName("modelLabel")!;
+    expect(dataSet.cases.map(c => dataSet.getStrValue(c.__id__, labelAttr.id)))
+      .toEqual(["Earthquake Model", "Traffic Model"]);
   });
 
   // Where the column comes from is the Wave Runner's only part in this. What the numbers are, and
   // how they keep up with a linked table's edits, belong to the formula and are tested with it.
   it("gives the events dataset its Event Number column when it records a run", () => {
     const content = setupTileInDocument();
-    content.addDetectedEvents([
+    content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [
       { windowStart: Date.UTC(2026, 1, 1, 1), windowEnd: Date.UTC(2026, 1, 1, 2),
         eventType: "avalanche", confidence: 0.8 }
     ]);
@@ -379,7 +408,7 @@ describe("WaveRunnerContent", () => {
 
     it("reads the events dataset when no run is in progress", () => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [
         makeEvent(1, "earthquake"), makeEvent(2, "traffic"), makeEvent(3, "earthquake")
       ]);
       content.recordDetectedEvents();
@@ -390,7 +419,7 @@ describe("WaveRunnerContent", () => {
 
     it("does not include blank types", () => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [
         makeEvent(1, "earthquake"), makeEvent(2, ""), makeEvent(3, "earthquake")
       ]);
       content.recordDetectedEvents();
@@ -401,7 +430,7 @@ describe("WaveRunnerContent", () => {
 
     it("counts only the model's events, not those a student added from a Timeline", () => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([makeEvent(1, "earthquake")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(1, "earthquake")]);
       content.recordDetectedEvents();
       addStudentEvent(content.eventsDataSet!.dataSet, {
         windowStartMs: Date.UTC(2026, 1, 1, 5), windowEndMs: Date.UTC(2026, 1, 1, 5, 1), eventType: "Traffic",
@@ -414,9 +443,9 @@ describe("WaveRunnerContent", () => {
 
     it("ignores detected events that haven't been recorded when no run is in progress", () => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([makeEvent(1, "earthquake")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(1, "earthquake")]);
       content.recordDetectedEvents();
-      content.addDetectedEvents([makeEvent(2, "traffic"), makeEvent(3, "avalanche")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(2, "traffic"), makeEvent(3, "avalanche")]);
 
       expect(content.eventsFound).toBe(1);
       expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
@@ -431,13 +460,13 @@ describe("WaveRunnerContent", () => {
       ["paused", { isPaused: true }],
     ])("reads the run's detected events, not the dataset, while %s", (_label, state) => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([makeEvent(1, "earthquake")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(1, "earthquake")]);
       content.recordDetectedEvents();
       expect(content.eventsFound).toBe(1);
       expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
 
       setRunState(content, state);
-      content.addDetectedEvents([
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [
         makeEvent(2, "traffic"), makeEvent(3, "avalanche"), makeEvent(4, "traffic")
       ]);
 
@@ -448,7 +477,7 @@ describe("WaveRunnerContent", () => {
     it("does not include blank events while running", () => {
       const content = setupTileInDocument();
       setRunState(content, { isRunning: true });
-      content.addDetectedEvents([makeEvent(1, "earthquake"), makeEvent(2, "")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(1, "earthquake"), makeEvent(2, "")]);
 
       expect(content.eventsFound).toBe(2);
       expect(content.eventTypesFound).toEqual(new Set(["earthquake"]));
@@ -456,7 +485,7 @@ describe("WaveRunnerContent", () => {
 
     it("reports zero events and no categories while a run has found nothing yet", () => {
       const content = setupTileInDocument();
-      content.addDetectedEvents([makeEvent(1, "earthquake")]);
+      content.addDetectedEvents(PLACEHOLDER_MODEL_URL, [makeEvent(1, "earthquake")]);
       content.recordDetectedEvents();
       setRunState(content, { isRunning: true });
 
