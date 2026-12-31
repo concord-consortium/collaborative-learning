@@ -6,7 +6,8 @@ import { decodeLocation, encodeLocation, getStationPrefix, parseStationPrefix } 
 export interface SeismicCache {
   writeDayChunk(station: StationData, day: number, bytes: ArrayBuffer): Promise<void>;
   readDayChunk(station: StationData, day: number): Promise<ArrayBuffer | null>;
-  scanCachedDays(station: StationData, startDay: number, endDay: number): Promise<Set<number>>;
+  /** When a day's file was written, in Unix seconds. Null if there is no file, or it's empty. */
+  dayWrittenAt(station: StationData, day: number): Promise<number | null>;
   listStations(): Promise<StationData[]>;
   stationRawBytes(station: StationData, startDay: number, endDay: number): Promise<number>;
   deleteDaysInRange(station: StationData, startDay: number, endDay: number): Promise<void>;
@@ -66,20 +67,18 @@ export function createOpfsCache(
       }
     },
 
-    async scanCachedDays(station, startDay, endDay) {
-      const cached = new Set<number>();
+    async dayWrittenAt(station, day) {
       const options = { create: false };
-      for (let day = startDay; day <= endDay; day++) {
-        try {
-          const dir = await channelYearDir(station, day, options);
-          const handle = await dir.getFileHandle(fileName(day), options);
-          // An interrupted writeDayChunk leaves an empty file; treat it as missing so it's re-downloaded.
-          if ((await handle.getFile()).size > 0) cached.add(day);
-        } catch (err) {
-          if (!isNotFound(err)) throw err;
-        }
+      try {
+        const dir = await channelYearDir(station, day, options);
+        const handle = await dir.getFileHandle(fileName(day), options);
+        const file = await handle.getFile();
+        // An interrupted writeDayChunk leaves an empty file
+        return file.size > 0 ? file.lastModified / 1000 : null;
+      } catch (err) {
+        if (isNotFound(err)) return null;
+        throw err;
       }
-      return cached;
     },
 
     async listStations() {

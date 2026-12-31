@@ -21,8 +21,7 @@ export function handleDrawingTileLabels({ tile }: TileHandlerParams): string|und
   try {
     return summarizeLabels(tile.model.content);
   } catch (error) {
-    // Same failure contract as handleDrawingTile: nothing guards the handler loop in tileSummary,
-    // so an uncaught error here would take down the whole document's summary, not just this tile.
+    // Same failure contract as handleDrawingTile.
     console.error("Error summarizing drawing tile labels:", error, tile);
     return "This tile contains a malformed drawing.";
   }

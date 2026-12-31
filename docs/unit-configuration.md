@@ -210,9 +210,9 @@ These properties are configurable at the unit, investigation, or problem levels 
 
 `chatTutorPrompts`: (object) Optional per-unit AI chat tutor prompt overrides: `replaceGenericPrompt` swaps out the server's built-in generic tutor prompt; `appendToGenericPrompt` is added after the (possibly replaced) generic prompt.
 
-`chatTutorHighlights`: (boolean) Whether the tutor may render buttons that highlight an object in the student's document. Separate from `chatTutorEnabled`: a unit can have the tutor without the pointing behavior. Turning it on is necessary but not sufficient: the tutor produces the references those buttons need when the unit's prompt asks it to, via `chatTutorPrompts.appendToGenericPrompt`. With the flag on and no such instruction, replies will rarely have anything to show. Unset behaves as false. Not yet exposed in the authoring UI, so it is set in the curriculum JSON.
+`chatTutorHighlights`: (boolean) Whether the tutor may render buttons that highlight an object in the student's document. Separate from `chatTutorEnabled`: a unit can have the tutor without the pointing behavior. Turning it on is necessary but not sufficient: under `openai`, the tutor produces the references those buttons need when the unit's prompt asks it to, via `chatTutorPrompts.appendToGenericPrompt`. With the flag on and no such instruction, replies will rarely have anything to show. Under `foreverlearning`, which never receives the prompt overrides, the legacy tutor's highlights come from its response packet, and the Learn-based tutor chooses its own, each button showing only while the Dataflow node it points at still exists in the student's document. Unset behaves as false. Not yet exposed in the authoring UI, so it is set in the curriculum JSON.
 
-`chatTutorProvider`: ("openai" | "foreverlearning") Which AI backend is selected for this unit's tutor turns. Both `openai` and `foreverlearning` are implemented, and the value selects which one answers. The choice is read from a conversation's **first** message and then held on the conversation: a later message naming a different backend is ignored, because a conversation's backend-specific state (an OpenAI conversation id, a ForeverLearning session id) means nothing to the other one. Unset uses `openai`, the default. The `chatProvider` URL param overrides this property so a single session can be flipped for testing without re-authoring; an unrecognized URL param value falls back to the unit config, and an unrecognized unit config value falls back to the default. Switching providers starts a fresh conversation rather than continuing the existing one, because a conversation's backend-specific state cannot transfer. `chatTutorPrompts` still starts a fresh conversation when edited, but it only has an effect under `openai`: `foreverlearning` installs no generic prompt for an override to replace, so the overrides are not sent to it at all. Not exposed in the authoring UI, so it is set in the curriculum JSON.
+`chatTutorProvider`: ("openai" | "foreverlearning") Which AI backend is selected for this unit's tutor turns. Both `openai` and `foreverlearning` are implemented, and the value selects which one answers. The choice is read from a conversation's **first** message and then held on the conversation: a later message naming a different backend is ignored, because a conversation's backend-specific state (an OpenAI conversation id, a ForeverLearning session id) means nothing to the other one. A `foreverlearning` conversation may be answered by either of ForeverLearning's two tutors, the legacy tutor or the Learn-based one; which one a new conversation starts on is a runtime switch in Firestore, not a unit setting (see "Two ForeverLearning tutors" in [fl-integration.md](fl-integration.md)). Unset uses `openai`, the default. The `chatProvider` URL param overrides this property so a single session can be flipped for testing without re-authoring; an unrecognized URL param value falls back to the unit config, and an unrecognized unit config value falls back to the default. Switching providers starts a fresh conversation rather than continuing the existing one, because a conversation's backend-specific state cannot transfer. `chatTutorPrompts` still starts a fresh conversation when edited, but it only has an effect under `openai`: `foreverlearning` installs no generic prompt for an override to replace, so the overrides are not sent to it at all. Not exposed in the authoring UI, so it is set in the curriculum JSON.
 
 `classSummaryPrompts`: (object) Optional overrides for the prompt that summarizes **student** work in the Class Summary a teacher sees in the Sort Work tab: `replaceStudentPrompt` swaps out the built-in instruction, and `appendToStudentPrompt` is added after the (possibly replaced) instruction. Either or both may be set. The "Teacher work summary" half of that panel always uses its built-in prompt, and the system prompt — including the curriculum instructions every AI feature receives — is not authorable here. Like other config this merges bottom-up, but a whole block wins: a problem-level `classSummaryPrompts` replaces the unit's outright rather than combining field by field, so a problem that only wants to add a sentence must restate the unit's replacement alongside it. Edit it on the **Class Summary** page under Configuration for the unit, and in the Class Summary section of a problem's **Container Configuration** page for one problem.
 
@@ -454,11 +454,15 @@ In addition, if shared variables are configured in unit, it supports additional 
 
 Common toolbar framework. Default buttons:
 
-- `rectangle`: adds a rectangle
-- `diamond`: adds a diamond
+- `select`: mode for selecting and moving shapes and wires; on by default and after anything is added
+- `rectangle`: adds a rectangle, down from the top left of the part of the flowchart in view
+- `diamond`: adds a diamond, the same way
 - `wire`: mode for connecting shapes with wires that have no arrowheads
 - `wire-end-arrow`: mode for connecting shapes with wires that have an arrowhead at the end
 - `wire-both-arrows`: mode for connecting shapes with wires that have arrowheads at both ends
+- `zoom-in`: zooms in one step. Disabled at maximum zoom.
+- `zoom-out`: zooms out one step. Disabled at minimum zoom.
+- `fit-all`: fits every shape in view, never zooming in past full size. Disabled with no shapes.
 - `delete`: deletes the selected shapes and wires
 
 #### Geometry (Coordinate Grid)
@@ -585,6 +589,17 @@ Common toolbar framework.
   Escape or a second press cancels. Activated from the keyboard it places the marker in the middle
   of the view and moves focus to it. Disabled while the tile has no data, and while a marker
   within the loaded data exists.
+- `add-event`: Toggle event creation; the next click on the graph opens a 90-second event window
+  in a 6-minute view, with a type picker and Save Event. A view of 6 minutes or less is kept, with
+  a window a quarter as wide (at least half a second). Escape, a second press, View All, Prev,
+  Next or an event's number cancels it unsaved. Activated from the keyboard it opens the window in
+  the middle of the view and moves focus to the picker.
+  Disabled while the tile has no data.
+- `delete`: Delete the selected event after a confirmation, or cancel an event whose window is open.
+  A deleted event stays in the events table with its `deletedAt` set, and the document's Undo brings
+  it back. Disabled when no event is selected, the selected event is out of view or its type is
+  switched off, and while Add Event is on with no window opened yet. The trash can on the selected
+  event deletes it too, whether or not the toolbar includes `delete`.
 
 Defaults:
 
@@ -593,6 +608,7 @@ Defaults:
 - `["data-set-view", "BarGraph"]`
 - `|`
 - `add-marker`
+- `add-event`
 - `|`
 - `zoom-in`
 - `zoom-out`
@@ -600,6 +616,8 @@ Defaults:
 - `|`
 - `pan-left`
 - `pan-right`
+- `|`
+- `delete`
 
 #### Wave Runner
 

@@ -18,10 +18,40 @@ const chatResult = (turns: ChatTurn[]): UseChatResult => ({
 });
 
 describe("Chat highlight buttons", () => {
+  it("hides unavailable targets without changing the surviving button's target index", () => {
+    const onHighlightToggle = jest.fn();
+    const view = render(<Chat enableHighlights chat={chatResult([turn])} onHighlightToggle={onHighlightToggle} />);
+    view.rerender(<Chat enableHighlights chat={chatResult([turn])} onHighlightToggle={onHighlightToggle}
+      isHighlightAvailable={h => h.objectId === "nodeB"} />);
+    expect(screen.queryByRole("button", { name: /the block that reads the sensor/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /the live output/ }));
+    expect(onHighlightToggle).toHaveBeenCalledWith("t1", 1);
+  });
+  it("withdraws the hover preview of a button hidden under the pointer", () => {
+    const onHighlightHover = jest.fn();
+    const view = render(<Chat enableHighlights chat={chatResult([turn])} onHighlightHover={onHighlightHover} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: /the block that reads the sensor/ }));
+    expect(onHighlightHover).toHaveBeenLastCalledWith("t1", 0, true);
+    view.rerender(<Chat enableHighlights chat={chatResult([turn])} onHighlightHover={onHighlightHover}
+      isHighlightAvailable={h => h.objectId === "nodeB"} />);
+    expect(onHighlightHover).toHaveBeenLastCalledWith("t1", 0, false);
+  });
   it("renders one button per highlight, labelled by the model's words", () => {
     render(<Chat enableHighlights chat={chatResult([turn])} />);
     expect(screen.getByRole("button", { name: /the block that reads the sensor/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /the live output/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["an object", "the device block"],
+    ["an instruction", "Inspect Sensor 1"],
+    ["a role and a name", "Combines: Math 1"],
+  ])("shows a label worded as %s exactly as the tutor wrote it", (_case, label) => {
+    const worded: ChatTurn = { id: "t3", sender: "assistant", text: "Look.",
+      highlights: [{ tileId: "tileA", objectId: "nodeA", label }] };
+    render(<Chat enableHighlights chat={chatResult([worded])} activeHighlightKey="t3:0" />);
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent(`Highlighted: ${label}`);
   });
 
   it("renders no buttons for a turn without highlights", () => {
@@ -87,7 +117,7 @@ describe("Chat highlight buttons", () => {
   // the label persists.
   it("announces the pinned highlight, and clears on release", () => {
     const { rerender } = render(<Chat enableHighlights chat={chatResult([turn])} activeHighlightKey="t1:1" />);
-    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("Highlighting the live output");
+    expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("Highlighted: the live output");
 
     rerender(<Chat enableHighlights chat={chatResult([turn])} />);
     expect(screen.getByTestId("chat-highlight-live")).toHaveTextContent("");

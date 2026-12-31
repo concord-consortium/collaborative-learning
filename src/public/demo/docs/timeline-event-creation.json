@@ -1,0 +1,98 @@
+{
+  "rowMap": {
+    "timelineRow": {
+      "id": "timelineRow",
+      "height": 460,
+      "isSectionHeader": false,
+      "tiles": [{"tileId": "timelineCreationTile"}]
+    }
+  },
+  "rowOrder": ["timelineRow"],
+  "tileMap": {
+    "timelineCreationTile": {
+      "id": "timelineCreationTile",
+      "content": {
+        "type": "Timeline",
+        "viewStartTimeISO": "2026-02-17T00:00:00.000Z",
+        "viewEndTimeISO": "2026-02-18T00:00:00.000Z"
+      }
+    }
+  },
+  "sharedModelMap": {
+    "timelineCreationDataSet": {
+      "sharedModel": {
+        "type": "SharedDataSet",
+        "id": "timelineCreationDataSet",
+        "providerId": "timelineCreationTile",
+        "dataSet": {
+          "id": "timelineCreationEvents",
+          "name": "Timeline Creation Events",
+          "attributes": [
+            {
+              "id": "timelineCreationAttrStart",
+              "clientKey": "",
+              "name": "windowStart",
+              "hidden": false,
+              "units": "",
+              "formula": {},
+              "values": [
+                "2026-02-17T02:00:00.000Z",
+                "2026-02-17T07:00:00.000Z",
+                "2026-02-17T17:00:00.000Z"
+              ],
+              "title": ""
+            },
+            {
+              "id": "timelineCreationAttrEnd",
+              "clientKey": "",
+              "name": "windowEnd",
+              "hidden": false,
+              "units": "",
+              "formula": {},
+              "values": [
+                "2026-02-17T03:30:00.000Z",
+                "2026-02-17T08:30:00.000Z",
+                "2026-02-17T18:30:00.000Z"
+              ],
+              "title": ""
+            },
+            {
+              "id": "timelineCreationAttrType",
+              "clientKey": "",
+              "name": "eventType",
+              "hidden": false,
+              "units": "",
+              "formula": {},
+              "values": ["Earthquake", "Noise", "Earthquake"],
+              "title": ""
+            }
+          ],
+          "cases": [
+            {"__id__": "timelineCreationCase0"},
+            {"__id__": "timelineCreationCase1"},
+            {"__id__": "timelineCreationCase2"}
+          ]
+        }
+      },
+      "tiles": ["timelineCreationTile"]
+    },
+    "timelineCreationSeismogram": {
+      "sharedModel": {
+        "type": "SharedSeismogram",
+        "id": "timelineCreationSeismogram",
+        "providerId": "timelineCreationTile",
+        "station": {
+          "network": "AK",
+          "station": "RF528",
+          "location": "",
+          "channel": "HNZ",
+          "label": "RF528 (Clark Middle School)"
+        },
+        "startTimeISO": "2026-02-17T00:00:00.000Z",
+        "endTimeISO": "2026-02-18T00:00:00.000Z"
+      },
+      "tiles": ["timelineCreationTile"]
+    }
+  },
+  "annotations": {}
+}

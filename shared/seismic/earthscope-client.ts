@@ -1,3 +1,4 @@
+import { isSettledCopy } from "./raw-data-settle";
 import { MILLISECONDS_PER_DAY, utcDay } from "./seismic-day";
 import { ChannelMetadata, StationId, StationQuery, TimeRange } from "./seismic-types";
 
@@ -33,6 +34,8 @@ export function getLocalBaseUrl(): string | null {
 
 export interface EarthscopeOptions {
   baseUrl?: string | null;
+  /** How raw data requests use the browser's cache. Only the proxy honors this, not the local or mock modes. */
+  cache?: RequestCache;
   proxy?: boolean;
   signal?: AbortSignal;
 }
@@ -61,6 +64,26 @@ const MOCK_FILES: MockFile[] = [
   { url: `${S3_BASE}/2026_02_05_00_00_00-2026_02_06_00_00_00_anchorage_airport.mseed`,
     startSec: utcDay(2026, 2, 5), endSec: utcDay(2026, 2, 6) },
 ];
+
+/**
+ * The proxy path and the form of the times for a request whose range ends at `endTime`.
+ *
+ * CloudFront keeps the `cached` path's replies for a year and shares them among all users, so a
+ * range that may still change goes to the `live` path, which it keeps for only a few minutes.
+ *
+ * The two paths share CloudFront's stored replies, so a `cached` request could receive a reply
+ * stored by a `live` request for the same URL. To keep their URLs apart, `live` requests send
+ * times with milliseconds and `cached` requests send them without. This relies on the times
+ * being whole seconds, which they are for the days and chunks the app requests.
+ */
+function proxyRequest(endTime: string) {
+  const settled = isSettledCopy(new Date(endTime).getTime() / 1000, Date.now() / 1000);
+  const withMilliseconds = (time: string) => new Date(time).toISOString();
+  return {
+    path: `/earthscope/${settled ? "cached" : "live"}`,
+    formatTime: (time: string) => settled ? withMilliseconds(time).replace(".000Z", "Z") : withMilliseconds(time)
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -127,12 +150,19 @@ async function fetchFromProxy(
 ): Promise<Response> {
   const { channel, endTime, location, network, startTime, station } = query;
   const base = options?.baseUrl ?? CLOUDFRONT_PROXY_URL;
+  const { path, formatTime } = proxyRequest(endTime);
   const params = new URLSearchParams({
     net: network, sta: station, cha: channel, loc: location || "--",
-    start: startTime, end: endTime,
+    start: formatTime(startTime), end: formatTime(endTime),
   });
-  const url = `${base}/earthscope/cached/dataselect/1/query?${params}`;
-  const response = await fetch(url, { signal: options?.signal });
+  const { cache, signal } = options ?? {};
+  const url = `${base}${path}/dataselect/1/query?${params}`;
+  let response = await fetch(url, { cache, signal });
+  if (!response.ok && cache === "force-cache") {
+    // The browser also stores error responses, and "force-cache" would return the same one every
+    // time. "reload" asks the server again and replaces the stored response.
+    response = await fetch(url, { cache: "reload", signal });
+  }
   if (!response.ok) {
     throw new Error(`dataselect ${response.status}: ${response.statusText}`);
   }
@@ -210,8 +240,6 @@ function parseStationText(text: string): ChannelMetadata[] {
   return channels;
 }
 
-const AVAILABILITY_PATH = "/earthscope/cached/availability/1/query";
-
 /**
  * Fetch the time ranges for which data actually exists for a station/channel.
  *
@@ -241,12 +269,14 @@ export async function fetchAvailability(
     return fullRange();
   }
   const base = options?.baseUrl ?? CLOUDFRONT_PROXY_URL;
-  const params = new URLSearchParams({
-    net: network, sta: station, cha: channel, loc: location || "--",
-    start: startTime, end: endTime, format: "text",
-  });
   try {
-    const response = await fetch(`${base}${AVAILABILITY_PATH}?${params}`, { signal: options?.signal });
+    const { path, formatTime } = proxyRequest(endTime);
+    const params = new URLSearchParams({
+      net: network, sta: station, cha: channel, loc: location || "--",
+      start: formatTime(startTime), end: formatTime(endTime), format: "text",
+    });
+    const url = `${base}${path}/availability/1/query?${params}`;
+    const response = await fetch(url, { signal: options?.signal });
     if (!response.ok) {
       throw new Error(`availability ${response.status}: ${response.statusText}`);
     }

@@ -1,7 +1,7 @@
 import {
   kFlowchartLabelLineHeight, kFlowchartLabelPadding, labelBox, layoutLabel, layoutWireLabel, normalizeLabel, wrapLabel
 } from "./flowchart-label";
-import { kFlowchartMinSize } from "./flowchart-types";
+import { kFlowchartShapeInfo } from "./flowchart-types";
 
 // Every character is 10 pixels wide, so widths are easy to work out.
 const measure = (text: string) => text.length * 10;
@@ -55,20 +55,20 @@ describe("flowchart labels", () => {
   describe("layoutLabel", () => {
     it("leaves a shape with no label at its minimum size", () => {
       expect(layoutLabel("rectangle", "", measure))
-        .toEqual({ lines: [], size: kFlowchartMinSize.rectangle });
-      expect(layoutLabel("diamond", "  ", measure).size).toEqual(kFlowchartMinSize.diamond);
+        .toEqual({ lines: [], size: kFlowchartShapeInfo.rectangle.minSize });
+      expect(layoutLabel("diamond", "  ", measure).size).toEqual(kFlowchartShapeInfo.diamond.minSize);
     });
 
     it("keeps a rectangle at its minimum size for a short label", () => {
-      expect(layoutLabel("rectangle", "Start", measure).size).toEqual(kFlowchartMinSize.rectangle);
+      expect(layoutLabel("rectangle", "Start", measure).size).toEqual(kFlowchartShapeInfo.rectangle.minSize);
     });
 
     it("widens a rectangle to fit one line, then wraps at the maximum width", () => {
       expect(layoutLabel("rectangle", "Read the sensor", measure).size)
-        .toEqual({ width: 150 + 2 * kFlowchartLabelPadding, height: kFlowchartMinSize.rectangle.height });
+        .toEqual({ width: 150 + 2 * kFlowchartLabelPadding, height: kFlowchartShapeInfo.rectangle.minSize.height });
       expect(layoutLabel("rectangle", "Read the sensor value from pin seven", measure)).toEqual({
         lines: ["Read the sensor value", "from pin seven"],
-        size: { width: 210 + 2 * kFlowchartLabelPadding, height: kFlowchartMinSize.rectangle.height }
+        size: { width: 210 + 2 * kFlowchartLabelPadding, height: kFlowchartShapeInfo.rectangle.minSize.height }
       });
     });
 

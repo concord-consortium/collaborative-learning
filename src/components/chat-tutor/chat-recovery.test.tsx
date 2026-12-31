@@ -2,7 +2,9 @@ import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Chat, buildChatTranscript } from "./chat";
 import { UseChatResult } from "./use-chat";
-import { ChatDelivery, deliveryMessage, kContinuedMessage, kNewSessionMessage } from "../../../shared/chat-delivery";
+import {
+  ChatDelivery, deliveryMessage, kContinuedMessage, kNewSessionMessage, kPausedMessage, kPolicyBlockedMessage
+} from "../../../shared/chat-delivery";
 import { turnFromDoc } from "./turn-from-doc";
 import { kMaxChatMessageChars } from "../../../shared/chat-message";
 
@@ -25,6 +27,17 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: label }));
   await waitFor(() => expect(chat.recover).toHaveBeenCalledWith(action));
   expect(chat.sendMessage).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["DEVELOPER_POLICY_BLOCKED", kPolicyBlockedMessage], ["DEVELOPER_MISUSE_COOLDOWN", kPausedMessage],
+  ["DEVELOPER_MISUSE_REVIEW_REQUIRED", kPausedMessage],
+])("explains a message refused with %s and still offers Continue", (code, line) => {
+  const chat = makeChat("failed");
+  render(<Chat chat={{ ...chat, delivery: { ...chat.delivery!, code } }} />);
+  expect(screen.getAllByText(line).length).toBeGreaterThan(0);
+  expect(screen.queryByText(deliveryMessage("failed"))).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Continue conversation" })).toBeInTheDocument();
 });
 
 it("keeps focus in the composer and refuses to submit while a reply is pending", () => {

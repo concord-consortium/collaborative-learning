@@ -265,6 +265,38 @@ it("lets a failure before any reservation be retried, and the retry dispatches o
   expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
 });
 
+it("keeps a Retry working when the process dies the moment a retried request is saved", async () => {
+  const f = await fixture();
+  beforeNextRead = async () => {
+    throw Error("Transient read failure");
+  };
+  await expect(processAndDrain(f.ctx())).rejects.toThrow("Transient read failure");
+  // From the commit that saves the request, no later write lands.
+  const reservationRef = (await f.reservation()).ref;
+  const runTransaction = db.runTransaction.bind(db); const batch = db.batch.bind(db);
+  let dead = false;
+  const spies = [
+    jest.spyOn(db, "runTransaction").mockImplementation(async (update, options) => {
+      if (dead) throw Error("Process died");
+      const result = await runTransaction(update, options);
+      dead = (await reservationRef.get()).exists;
+      return result;
+    }),
+    jest.spyOn(db, "batch").mockImplementation(() => {
+      if (dead) throw Error("Process died");
+      return batch();
+    }),
+  ];
+  try {
+    await expect(processAndDrain(await f.retryCtx())).rejects.toThrow("Process died");
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
+  }
+  await processAndDrain(await f.retryCtx());
+  expect(await f.assistants()).toHaveLength(1); expect(generations).toBe(1);
+  expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
+});
+
 it("does not record an FL delivery for a message stamped foreverlearning in an OpenAI conversation", async () => {
   const f = await fixture({provider: "openai"});
   await expect(processAndDrain(f.ctx())).rejects.toThrow("Wrong backend");
@@ -426,4 +458,30 @@ it("recognizes a committed local batch after its acknowledgement is lost", async
   expect(await f.assistants()).toHaveLength(1); expect(generations).toBe(1);
   expect((await f.parentRef.get()).get("delivery")).toBeUndefined();
   expect((await (await f.reservation()).ref.get()).exists).toBe(false);
+});
+
+it("hands the next message off after a reply whose acknowledgement is lost", async () => {
+  const f = await fixture(); let spy: jest.SpyInstance | undefined; let lost = false;
+  const next = f.messagesCol.doc("second");
+  await next.set({...owner, kind: "user", provider: "foreverlearning", text: "Next question",
+    activityContext: {task_prompt: "Original task"}, createdAt: Timestamp.fromMillis(Date.now() + 1000)});
+  cleanupPaths.push(createTurnPersistence(next, (await next.get()).data()!).ref.path);
+  try {
+    await processAndDrain({...f.ctx(async (config, args) => {
+      const result = await flChat(config, args);
+      if (lost) return result;
+      lost = true;
+      const batch = db.batch(); const commit = batch.commit.bind(batch);
+      jest.spyOn(batch, "commit").mockImplementationOnce(async () => {
+        await commit(); throw Error("Acknowledgement lost");
+      });
+      spy = jest.spyOn(db, "batch").mockReturnValueOnce(batch);
+      return result;
+    }), handOffLaterTurns: true});
+  } finally {
+    spy?.mockRestore();
+  }
+  expect(generations).toBe(1);
+  expect((await next.get()).get("drainHandedOffAt")).toBeInstanceOf(Timestamp);
+  expect((await f.parentRef.get()).get("status")).toBe("idle");
 });

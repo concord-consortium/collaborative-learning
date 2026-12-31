@@ -8,6 +8,9 @@ export interface ChatDelivery {
   code: string;
   requestId?: string;
 }
+// How long one tutor invocation may spend calling Learn. By then the server has written the reply or
+// recorded a delivery failure, which the panel shows.
+export const kLearnNetworkBudgetMs = 120_000;
 export const kNewSessionMessage = "A new conversation has started. Earlier messages remain in this history.";
 export const kContinuedMessage = "You chose to continue. Ada is ready for your next message.";
 export function recoveryAction(state: DeliveryState): RecoveryAction | undefined {
@@ -16,7 +19,15 @@ export function recoveryAction(state: DeliveryState): RecoveryAction | undefined
   if (state === "closed") return "new_session";
   return undefined;
 }
-export function deliveryMessage(state: DeliveryState): string {
+// Learn refusal codes with their own student line; Functions always records them as failed.
+export const kPolicyBlockedCode = "DEVELOPER_POLICY_BLOCKED";
+export const kMisusePauseCodes = ["DEVELOPER_MISUSE_COOLDOWN", "DEVELOPER_MISUSE_REVIEW_REQUIRED"] as const;
+export const kPolicyBlockedMessage = "I can't help with that message. Try asking another way.";
+export const kPausedMessage = "The tutor is paused for now. Tell your teacher.";
+
+export function deliveryMessage(state: DeliveryState, code?: string): string {
+  if (state === "failed" && code === kPolicyBlockedCode) return kPolicyBlockedMessage;
+  if (state === "failed" && (kMisusePauseCodes as readonly string[]).includes(code ?? "")) return kPausedMessage;
   switch (state) {
     case "failed":
       return "Ada could not complete this message. It is saved here. Continue when you are ready to move on.";

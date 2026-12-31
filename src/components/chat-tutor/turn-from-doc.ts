@@ -1,4 +1,5 @@
 import { isTutorHighlight } from "../../../shared/chat-tutor-highlight";
+import { isSafetyLevel } from "../../../shared/chat-tutor-safety";
 import { ChatTurn, TutorHighlight } from "./transport";
 
 // The server validates before writing, so this is defense in depth rather than the primary gate. It
@@ -6,7 +7,8 @@ import { ChatTurn, TutorHighlight } from "./transport";
 function readHighlights(value: unknown): TutorHighlight[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const highlights = value.filter(isTutorHighlight)
-    .map(h => ({ tileId: h.tileId, objectId: h.objectId, label: h.label }));
+    .map(h => ({ tileId: h.tileId, objectId: h.objectId, label: h.label,
+      ...(h.documentId !== undefined ? { documentId: h.documentId, basisRevision: h.basisRevision } : {}) }));
   return highlights.length > 0 ? highlights : undefined;
 }
 
@@ -31,6 +33,7 @@ export function turnFromDoc(id: string, data: any, hasPendingWrites: boolean): C
     const highlights = readHighlights(data.highlights);
     const turn: ChatTurn = { id, sender: "assistant", text: data.userText };
     if (highlights) turn.highlights = highlights;
+    if (isSafetyLevel(data.safetyLevel)) turn.safetyLevel = data.safetyLevel;
     return turn;
   }
   return undefined;

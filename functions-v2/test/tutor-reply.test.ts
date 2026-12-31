@@ -98,4 +98,10 @@ describe("buildAssistantDoc", () => {
     const doc = buildAssistantDoc({assistantText: "hi", parentUpdate: {}}, owner);
     expect("highlights" in doc).toBe(false);
   });
+
+  it("carries the safety level when the provider reports one, and omits it otherwise", () => {
+    const doc = buildAssistantDoc({assistantText: "hi", safetyLevel: "critical", parentUpdate: {}}, owner);
+    expect(doc.safetyLevel).toBe("critical");
+    expect("safetyLevel" in buildAssistantDoc({assistantText: "hi", parentUpdate: {}}, owner)).toBe(false);
+  });
 });

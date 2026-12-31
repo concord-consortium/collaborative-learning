@@ -16,6 +16,12 @@
       border-color: map-get($colors, select);
     }
   }
+
+  // White against the black graph, so the selected event stands out whatever its color.
+  &.selected {
+    border-width: 2px;
+    box-shadow: 0 0 0 1px white;
+  }
 }
 
 .event-label-shape {
@@ -56,5 +62,55 @@
         background-color: map-get($colors, select);
       }
     }
+  }
+
+  &:disabled {
+    cursor: default;
+  }
+
+  &.selected {
+    box-shadow: inset 0 0 0 2px #121212, 0 0 0 2px white;
+    // Black rather than #121212, which falls just short of 4.5:1 on purple's select color.
+    color: black;
+    font-weight: bold;
+
+    @each $word, $colors in $event-colors {
+      &.#{$word}-event {
+        background-color: map-get($colors, select);
+      }
+    }
+  }
+}
+
+// Inside the selected event's top right corner. It overhangs to the left of a band narrower than itself.
+.event-delete-button {
+  background: none;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  padding: 0;
+  position: absolute;
+  top: 3px;
+  transform: translateX(calc(-100% - 3px));
+
+  &:hover {
+    filter: brightness(0.9);
+  }
+
+  svg {
+    display: block;
+  }
+}
+
+// Spans the graph, measuring where its labels fall; the labels themselves sit above it.
+.event-labels {
+  inset: 0;
+  isolation: isolate;
+  pointer-events: none;
+  position: absolute;
+
+  .event-label-button {
+    pointer-events: auto;
   }
 }

@@ -24,7 +24,7 @@ export interface ProcessEnvelopeOptions {
   onProgress?: (done: number, total: number) => void;
   /** Fires after each successful upload; finest-level events drive the live timeline fill. */
   onTileUploaded?: (level: number, tileIndex: number) => void;
-  /** Fires as each missing day's raw data lands in OPFS; bytes is 0 for already-cached days. */
+  /** Fires as each missing day's raw data lands in OPFS; bytes is 0 when a day's saved file was used. */
   onDayDownloaded?: (day: number, bytes: number) => void;
   /** Forwarded to the download service's raw-data fetches. */
   proxy?: boolean;

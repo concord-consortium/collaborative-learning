@@ -24,4 +24,6 @@ export interface IHighlightContentModel extends IAnyStateTreeNode {
   clearHoveredHighlightRefIfOwn(source: string | undefined): void;
   togglePinnedHighlightRef(ref: HighlightReference, source?: string): void;
   clearPinnedHighlightRefIfOwn(source: string | undefined): void;
+  /** The content of one tile, so a source can check that its target still exists. */
+  getTileContent(tileId: string): { type: string } | undefined;
 }

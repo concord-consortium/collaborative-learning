@@ -36,17 +36,30 @@ export function generateMarkdownTable(headers: string[], rows: string[][]): stri
   return [headerRow, separatorRow, ...dataRows].join("\n");
 }
 
+/**
+ * The stored fields that apply to a variable: its expression if it has inputs, otherwise its value
+ * and unit. The document keeps the others when inputs are connected or removed, so they can be stale.
+ */
+export function usedFields(
+  { inputs, expression, value, unit }: NormalizedVariable
+): Pick<NormalizedVariable, "expression" | "value" | "unit"> {
+  return inputs?.length ? { expression } : { value, unit };
+}
+
 const variableHeaders = ["id", "Name", "Display Name", "Description", "Expression", "Value", "Unit"];
 export function generateVariablesMarkdownTable(variables: NormalizedVariable[]) {
-  return generateMarkdownTable(variableHeaders, variables.map(variable => [
-    variable.id || "",
-    variable.name || "",
-    variable.displayName || "",
-    variable.description || "",
-    variable.expression || "",
-    variable.value !== undefined ? `${variable.value}` : "",
-    variable.unit || ""
-  ]));
+  return generateMarkdownTable(variableHeaders, variables.map(variable => {
+    const { expression, value, unit } = usedFields(variable);
+    return [
+      variable.id || "",
+      variable.name || "",
+      variable.displayName || "",
+      variable.description || "",
+      expression || "",
+      value !== undefined ? `${value}` : "",
+      unit || ""
+    ];
+  }));
 }
 
 const attributeHeaders = ["id", "Name", "Formula"];

@@ -1,47 +1,27 @@
-import { act, fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { Provider } from "mobx-react";
-import { applySnapshot, getSnapshot } from "mobx-state-tree";
+import { applyPatch, applySnapshot, getSnapshot } from "mobx-state-tree";
 import React from "react";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { specStores } from "../../../models/stores/spec-stores";
 import { TileModel } from "../../../models/tiles/tile-model";
-import { FlowchartArrows } from "../flowchart-types";
+import { FlowchartArrows, kFlowchartMinZoom } from "../flowchart-types";
 import { defaultFlowchartContent, FlowchartContentModelType } from "../models/flowchart-content";
 import { FlowchartToolComponent } from "./flowchart-tile";
+import { mockReactFlowLayout, stubReactFlowMeasuring } from "../../../test/react-flow-layout";
 
 // Registers the Flowchart type, so TileModel.create accepts Flowchart content.
 import "../flowchart-registration";
+
+// These tiles aren't in a document, so the real logger would warn about each one.
+jest.mock("../flowchart-logging", () => ({ logFlowchartEvent: jest.fn() }));
 
 // jsdom can't measure text, so labels are measured at 10 pixels a character.
 jest.mock("../../../components/tiles/hooks/use-measure-text", () => ({
   measureText: (text: string) => text.length * 10
 }));
 
-// React Flow measures a shape when a ResizeObserver reports it, reading the zoom with
-// DOMMatrixReadOnly. jsdom has no DOMMatrixReadOnly, and this ResizeObserver reports as soon as
-// it observes, so shapes are measured right away. Both stay for the whole file.
-(window as any).DOMMatrixReadOnly = class { m22 = 1; };
-(window as any).ResizeObserver = class {
-  constructor(private report: (entries: { target: Element }[]) => void) {}
-  observe(target: Element) { this.report([{ target }]); }
-  unobserve() { /* nothing to stop */ }
-  disconnect() { /* nothing to stop */ }
-};
-
-/**
- * jsdom has no layout, so give the canvas a 400 by 300 size and each shape 120 by 60. React Flow
- * reads sizes from offsetWidth/offsetHeight and the canvas's place on the page from
- * getBoundingClientRect. The afterEach below removes the mocks.
- */
-function mockLayout() {
-  const isShape = (el: HTMLElement) => el.classList.contains("react-flow__node");
-  jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
-    { x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 300, width: 400, height: 300 } as DOMRect);
-  jest.spyOn(HTMLElement.prototype, "offsetWidth", "get")
-    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 120 : 400; });
-  jest.spyOn(HTMLElement.prototype, "offsetHeight", "get")
-    .mockImplementation(function(this: HTMLElement) { return isShape(this) ? 60 : 300; });
-}
+stubReactFlowMeasuring();
 
 // The tile toolbar reads the app's stores.
 const stores = specStores();
@@ -106,6 +86,7 @@ describe("FlowchartToolComponent", () => {
     return {
       ...result,
       shape: (id: string) => container.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement,
+      node: (id: string) => container.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"] .flowchart-node`)!,
       shapeCount: () => container.querySelectorAll(".react-flow__node").length,
       pane: () => container.querySelector(".react-flow__pane")!,
       canvas: () => container.querySelector(".flowchart-canvas")!
@@ -172,7 +153,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects the shapes a box dragged on the empty canvas covers, replacing the selection", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const { pane } = renderTile();
       act(() => { content.setSelectedIds([diamondId]); });
       press(pane(), 0, 0);
@@ -182,7 +163,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects a shape the box only partly covers", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const { pane } = renderTile();
       press(pane(), 0, 0);
       move(pane(), 60, 40);
@@ -198,6 +179,89 @@ describe("FlowchartToolComponent", () => {
       stores.ui.setSelectedTileId("another-tile");
       withKey("Shift", () => click(shape(rectId), { shiftKey: true }));
       expect(stores.ui.selectedTileIds).toEqual([model.id]);
+    });
+  });
+
+  describe("hover", () => {
+    const hoverBoxes = (container: HTMLElement) => container.querySelectorAll("[data-testid=flowchart-hover-box]");
+    const hoverBands = (container: HTMLElement) => container.querySelectorAll("[data-testid=flowchart-wire-hover]");
+    const enter = (el: Element) => act(() => { fireEvent.mouseEnter(el); });
+    const leave = (el: Element) => act(() => { fireEvent.mouseLeave(el); });
+    const addLabeledWire = () => {
+      const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
+      content.setWireLabel(wire.id, "yes");
+      return wire.id;
+    };
+    const wireElt = (container: HTMLElement, id: string) =>
+      container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
+
+    it("rings a shape under the pointer in the hover color, until the pointer leaves", () => {
+      const { container, shape } = renderTile();
+      enter(shape(rectId));
+      expect(hoverBoxes(container)).toHaveLength(1);
+      expect(hoverBoxes(container)[0]).toHaveAttribute("stroke", "#bbdd00");
+      leave(shape(rectId));
+      expect(hoverBoxes(container)).toHaveLength(0);
+    });
+
+    it("doesn't ring a selected shape, or any shape while a wire tool is in use", () => {
+      const { container, shape } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      enter(shape(rectId));
+      expect(hoverBoxes(container)).toHaveLength(0);
+      act(() => { content.setSelectedIds([]); content.setWireTool("none"); });
+      expect(hoverBoxes(container)).toHaveLength(0);
+    });
+
+    it("doesn't ring shapes in a read-only copy", () => {
+      const { container, shape } = renderTile({ readOnly: true });
+      enter(shape(rectId));
+      expect(hoverBoxes(container)).toHaveLength(0);
+    });
+
+    it("draws a band in the hover color under a wire, or its label, under the pointer", () => {
+      mockReactFlowLayout();
+      const wireId = addLabeledWire();
+      const { container } = renderTile();
+      enter(wireElt(container, wireId));
+      expect(hoverBands(container)).toHaveLength(1);
+      expect(hoverBands(container)[0]).toHaveAttribute("stroke", "#bbdd00");
+      leave(wireElt(container, wireId));
+      expect(hoverBands(container)).toHaveLength(0);
+
+      const label = container.querySelector(".flowchart-wire-label")!;
+      enter(label);
+      expect(hoverBands(container)).toHaveLength(1);
+      leave(label);
+      expect(hoverBands(container)).toHaveLength(0);
+    });
+
+    it("keeps a wire's band when the pointer moves from its label onto the wire", () => {
+      mockReactFlowLayout();
+      const wireId = addLabeledWire();
+      const { container } = renderTile();
+      const label = container.querySelector(".flowchart-wire-label")!;
+      enter(label);
+      const path = wireElt(container, wireId).querySelector(".react-flow__edge-path")!;
+      act(() => { fireEvent.mouseOut(label, { relatedTarget: path }); });
+      expect(hoverBands(container)).toHaveLength(1);
+    });
+
+    it("doesn't ring a shape while a label is being edited", () => {
+      const { container, shape } = renderTile();
+      act(() => { fireEvent.doubleClick(shape(rectId)); });
+      expect(container.querySelector(".flowchart-label-editor")).toBeInTheDocument();
+      enter(shape(diamondId));
+      expect(hoverBoxes(container)).toHaveLength(0);
+    });
+
+    it("doesn't band a selected wire", () => {
+      mockReactFlowLayout();
+      const wireId = addLabeledWire();
+      content.setSelectedIds([wireId]);
+      const { container } = renderTile();
+      enter(wireElt(container, wireId));
+      expect(hoverBands(container)).toHaveLength(0);
     });
   });
 
@@ -258,12 +322,408 @@ describe("FlowchartToolComponent", () => {
       expect(event.defaultPrevented).toBe(false);
     });
 
-    it("are ignored outside the canvas and on the controls inside it", () => {
+    it("are ignored outside the canvas", () => {
       const { container } = renderTile();
       act(() => { content.setSelectedIds([rectId]); });
       keyDown(container.querySelector(".title-area")!, "Backspace");
-      keyDown(container.querySelector(".react-flow__controls-zoomin")!, "Delete");
       expect(content.nodes.size).toBe(2);
+    });
+
+    it("work on a shape that has focus, and pass focus to the next shape, or else the one before", () => {
+      const thirdId = content.addNode("rectangle", { x: 400, y: 20 }).id;
+      const { node } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      node(diamondId).focus();
+      keyDown(node(diamondId), "Delete");
+      expect(content.nodeList.map(n => n.id)).toEqual([rectId, thirdId]);
+      expect(node(thirdId)).toHaveFocus();
+      act(() => { content.setSelectedIds([thirdId]); });
+      keyDown(node(thirdId), "Delete");
+      expect(node(rectId)).toHaveFocus();
+    });
+
+    it("leave focus on a shape that wasn't deleted, and on the canvas when no shape is left", () => {
+      const { node, canvas } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      node(rectId).focus();
+      keyDown(node(rectId), "Delete");
+      expect(node(rectId)).toHaveFocus();
+      act(() => { content.setSelectedIds([rectId]); });
+      keyDown(node(rectId), "Delete");
+      expect(canvas()).toHaveFocus();
+    });
+
+    it("pass focus on when the focused shape is removed another way, such as by undo", () => {
+      const { node } = renderTile();
+      node(rectId).focus();
+      act(() => { content.deleteNodes([rectId]); });
+      expect(node(diamondId)).toHaveFocus();
+    });
+  });
+
+  describe("keyboard access", () => {
+    const renderWithApi = (props: Partial<ITileProps> = {}) => {
+      const onRegisterTileApi = jest.fn();
+      const result = renderTile({ onRegisterTileApi, ...props });
+      // The content element the tile gives the focus trap, if any.
+      const contentElement = () => onRegisterTileApi.mock.calls[0]?.[0].getFocusableElements?.()?.contentElement;
+      return { ...result, onRegisterTileApi, contentElement };
+    };
+    const textBox = () => document.querySelector<HTMLElement>(".flowchart-label-editor");
+
+    it("reaches each shape, through the shapes the tile gives the focus trap", () => {
+      const { node, contentElement } = renderWithApi();
+      expect(node(rectId)).toHaveAttribute("tabindex", "0");
+      expect(node(diamondId)).toHaveAttribute("tabindex", "0");
+      expect(contentElement()).toContainElement(node(rectId));
+    });
+
+    it("gives the focus trap no content when there are no shapes", () => {
+      content.deleteNodes([rectId, diamondId]);
+      const { contentElement } = renderWithApi();
+      expect(contentElement()).toBeUndefined();
+    });
+
+    it("reaches each point instead of the shapes while a wire tool is in use", () => {
+      content.setWireTool("end");
+      const { node, contentElement } = renderWithApi();
+      expect(node(rectId)).not.toHaveAttribute("tabindex");
+      const points = Array.from(node(rectId).querySelectorAll(".flowchart-point"));
+      expect(points.map(p => p.getAttribute("data-handleid"))).toEqual(["top", "right", "bottom", "left"]);
+      points.forEach(p => expect(p).toHaveAttribute("tabindex", "0"));
+      expect(contentElement()).toContainElement(points[0] as HTMLElement);
+    });
+
+    it("skips the points while no wire tool is in use", () => {
+      const { node } = renderTile();
+      node(rectId).querySelectorAll(".flowchart-point").forEach(p => {
+        expect(p).toHaveAttribute("tabindex", "-1");
+        expect(p).not.toHaveAttribute("role");
+      });
+    });
+
+    it("names each point by its side and shape for a screen reader, and says whether a wire starts there", () => {
+      content.setWireTool("end");
+      const { node, container } = renderTile();
+      const top = node(rectId).querySelector(".flowchart-point[data-handleid='top']")!;
+      expect(top).toHaveAttribute("role", "button");
+      expect(top).toHaveAttribute("aria-label", "Top point of Rectangle (empty)");
+      expect(top).toHaveAttribute("aria-pressed", "false");
+      act(() => { fireEvent.click(top); });
+      expect(container.querySelector(".flowchart-point.wire-start")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("places a wire with Enter or Space on two points, and leaves other keys and modifiers alone", () => {
+      content.setWireTool("end");
+      const { node } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      expect(keyDown(point(rectId, "right"), "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
+      expect(content.hasSelection).toBe(false);
+      expect(keyDown(point(rectId, "right"), "a").defaultPrevented).toBe(false);
+      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "false");
+      expect(keyDown(point(rectId, "right"), "Enter").defaultPrevented).toBe(true);
+      expect(point(rectId, "right")).toHaveAttribute("aria-pressed", "true");
+      // Holding Enter down doesn't finish the wire as a loop.
+      expect(keyDown(point(rectId, "right"), "Enter", { repeat: true }).defaultPrevented).toBe(true);
+      expect(content.wires.size).toBe(0);
+      expect(keyDown(point(diamondId, "left"), " ").defaultPrevented).toBe(true);
+      expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
+        .toEqual([[rectId, "right", diamondId, "left", "end"]]);
+      expect(content.wireTool).toBeUndefined();
+    });
+
+    it("gives focus to a wire placed from the keyboard, so Enter edits its label", () => {
+      mockReactFlowLayout();
+      content.setWireTool("end");
+      const { container, node } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      act(() => point(rectId, "right").focus());
+      keyDown(point(rectId, "right"), "Enter");
+      act(() => point(diamondId, "left").focus());
+      keyDown(point(diamondId, "left"), "Enter");
+      const wireId = content.wireList[0].id;
+      expect(container.querySelector(`.flowchart-wire[data-wireid="${wireId}"]`)).toHaveFocus();
+      keyDown(document.activeElement!, "Enter");
+      expect(container.querySelector("[aria-label='Wire label']")).toBeInTheDocument();
+    });
+
+    it("Escape on a point cancels a started wire, then puts the tool away and gives focus to the point's shape", () => {
+      content.setWireTool("end");
+      const { node } = renderTile();
+      const right = node(rectId).querySelector<HTMLElement>(".flowchart-point[data-handleid='right']")!;
+      right.focus();
+      keyDown(right, "Enter");
+      expect(keyDown(right, "Escape").defaultPrevented).toBe(true);
+      expect(right).toHaveAttribute("aria-pressed", "false");
+      expect(content.wireTool).toBe("end");
+      keyDown(right, "Escape");
+      expect(content.wireTool).toBeUndefined();
+      expect(node(rectId)).toHaveFocus();
+    });
+
+    it("tells a screen reader when a wire is connected or cancelled", async () => {
+      content.setWireTool("end");
+      const { node, container } = renderTile();
+      const point = (id: string, which: string) =>
+        node(id).querySelector<HTMLElement>(`.flowchart-point[data-handleid='${which}']`)!;
+      const liveRegion = container.querySelector("[aria-live='polite']");
+      keyDown(point(rectId, "right"), "Enter");
+      keyDown(point(diamondId, "left"), "Enter");
+      await waitFor(() => expect(liveRegion).toHaveTextContent("Connected Rectangle (empty) to Diamond (empty)"));
+      act(() => content.setWireTool("end"));
+      keyDown(point(rectId, "top"), "Enter");
+      keyDown(point(rectId, "top"), "Escape");
+      await waitFor(() => expect(liveRegion).toHaveTextContent("Cancelled wire"));
+    });
+
+    it("leaves Escape on a point in another flowchart tile to that tile", () => {
+      content.setWireTool("end");
+      const otherContent = defaultFlowchartContent();
+      const otherShapeId = otherContent.addNode("rectangle").id;
+      otherContent.setWireTool("end");
+      const { node } = renderTile();
+      const other = renderTile({ model: TileModel.create({ content: otherContent }) });
+      const otherPoint = other.node(otherShapeId).querySelector<HTMLElement>(".flowchart-point[data-handleid='top']")!;
+      keyDown(node(rectId).querySelector(".flowchart-point[data-handleid='right']")!, "Enter");
+      keyDown(otherPoint, "Escape");
+      expect(otherContent.wireTool).toBeUndefined();
+      expect(content.wireTool).toBe("end");
+      const start = node(rectId).querySelector(".flowchart-point[data-handleid='right']");
+      expect(start).toHaveAttribute("aria-pressed", "true");
+    });
+
+    describe("wires", () => {
+      let outId: string;
+      let backId: string;
+      beforeEach(() => {
+        outId = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "end").id;
+        backId = content.addWire({ node: diamondId, point: "bottom" }, { node: rectId, point: "bottom" }, "end").id;
+        content.setWireLabel(outId, "yes");
+        mockReactFlowLayout();
+      });
+      const renderWires = (props: Partial<ITileProps> = {}) => {
+        const result = renderWithApi(props);
+        const api = () => result.onRegisterTileApi.mock.calls[0][0].getFocusableElements();
+        const wire = (id: string) =>
+          result.container.querySelector<HTMLElement>(`.flowchart-wire[data-wireid="${id}"]`)!;
+        // Presses Tab in the content slot, as the tile's focus trap does, and returns what has focus.
+        const tab = (reverse = false) => {
+          const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey: reverse, cancelable: true });
+          let handled = "";
+          act(() => { handled = api().tabHandlers.content(event, reverse); });
+          return handled === "handled" ? document.activeElement : handled;
+        };
+        return { ...result, api, wire, tab };
+      };
+
+      it("reaches each shape followed by the wires that leave it, in both directions", () => {
+        const { node, wire, api, tab, contentElement } = renderWires();
+        expect(contentElement()).toContainElement(wire(outId));
+        act(() => { api().focusContent({ entryMode: "forward" }); });
+        expect(node(rectId)).toHaveFocus();
+        expect(tab()).toBe(wire(outId));
+        expect(tab()).toBe(node(diamondId));
+        expect(tab()).toBe(wire(backId));
+        expect(tab()).toBe("exit");
+        expect(tab(true)).toBe(node(diamondId));
+        act(() => { api().focusContent({ entryMode: "reverse" }); });
+        expect(wire(backId)).toHaveFocus();
+      });
+
+      it("goes on from the shape or wire whose label is being edited", () => {
+        const { node, wire, tab } = renderWires();
+        act(() => { content.setSelectedIds([rectId]); });
+        node(rectId).focus();
+        keyDown(node(rectId), "Enter");
+        expect(document.querySelector(".flowchart-label-editor")).toHaveFocus();
+        expect(tab()).toBe(wire(outId));
+        act(() => { content.setSelectedIds([outId]); });
+        keyDown(wire(outId), "Enter");
+        expect(document.querySelector(".flowchart-label-editor")).toHaveFocus();
+        expect(tab(true)).toBe(node(rectId));
+      });
+
+      it("names each wire by its shapes and label for a screen reader, and says whether it is selected", () => {
+        const { wire } = renderWires();
+        expect(wire(outId)).toHaveAttribute("role", "button");
+        expect(wire(outId)).toHaveAttribute("aria-label", "Wire from Rectangle (empty) to Diamond (empty), label yes");
+        expect(wire(backId)).toHaveAttribute("aria-label", "Wire from Diamond (empty) to Rectangle (empty), no label");
+        expect(wire(outId)).toHaveAttribute("aria-pressed", "false");
+        act(() => { content.setSelectedIds([outId]); });
+        expect(wire(outId)).toHaveAttribute("aria-pressed", "true");
+      });
+
+      it("skips the wires while a wire tool is in use, and in a read-only copy", () => {
+        content.setWireTool("end");
+        const { wire, unmount } = renderWires();
+        expect(wire(outId)).not.toHaveAttribute("tabindex");
+        unmount();
+        content.setWireTool(undefined);
+        const readOnly = renderWires({ readOnly: true });
+        expect(readOnly.wire(outId)).not.toHaveAttribute("tabindex");
+        expect(readOnly.wire(outId)).not.toHaveAttribute("role");
+      });
+
+      it("selects a focused wire with Enter or Space, toggles it with Shift, and edits its label on Enter", () => {
+        const { wire } = renderWires();
+        wire(outId).focus();
+        keyDown(wire(outId), " ");
+        expect(content.selectedIds).toEqual(new Set([outId]));
+        keyDown(wire(backId), "Enter", { shiftKey: true });
+        expect(content.selectedIds).toEqual(new Set([outId, backId]));
+        keyDown(wire(backId), " ", { shiftKey: true });
+        expect(content.selectedIds).toEqual(new Set([outId]));
+        keyDown(wire(outId), "Enter");
+        const editor = document.querySelector<HTMLTextAreaElement>(".flowchart-label-editor")!;
+        expect(editor).toHaveFocus();
+        act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
+        expect(wire(outId)).toHaveFocus();
+      });
+
+      it("deletes a selected wire with Delete, passing focus to what Tab reaches next", () => {
+        const { node, wire } = renderWires();
+        wire(outId).focus();
+        keyDown(wire(outId), "Enter");
+        keyDown(wire(outId), "Delete");
+        expect(content.getWire(outId)).toBeUndefined();
+        expect(node(diamondId)).toHaveFocus();
+      });
+
+      it("passes focus past a removed shape's own wires", () => {
+        const { node } = renderWires();
+        node(rectId).focus();
+        act(() => { content.deleteNodes([rectId]); });
+        expect(node(diamondId)).toHaveFocus();
+      });
+
+      it("passes focus from a removed shape's focused point to the next shape's point", () => {
+        content.setWireTool("end");
+        const { node } = renderWires();
+        node(rectId).querySelector<HTMLElement>(".flowchart-point[data-handleid='left']")!.focus();
+        act(() => { content.deleteNodes([rectId]); });
+        expect(node(diamondId).querySelector(".flowchart-point[data-handleid='top']")).toHaveFocus();
+      });
+    });
+
+    it("skips the shapes in a read-only copy, which has no focus trap or screen reader role", () => {
+      const { node, onRegisterTileApi } = renderWithApi({ readOnly: true });
+      expect(node(rectId)).not.toHaveAttribute("tabindex");
+      expect(node(rectId)).not.toHaveAttribute("role");
+      expect(node(rectId)).not.toHaveAttribute("aria-pressed");
+      expect(onRegisterTileApi).not.toHaveBeenCalled();
+    });
+
+    it("names each shape by its type and text for a screen reader, and says whether it is selected", () => {
+      const { node } = renderTile();
+      expect(node(rectId)).toHaveAttribute("role", "button");
+      expect(node(rectId)).toHaveAttribute("aria-label", "Rectangle (empty)");
+      expect(node(rectId)).toHaveAttribute("aria-pressed", "false");
+      act(() => {
+        content.setNodeLabel(diamondId, "Is x\n> 5?", { width: 120, height: 60 });
+        content.setSelectedIds([diamondId]);
+      });
+      expect(node(diamondId)).toHaveAttribute("aria-label", "Diamond: Is x > 5?");
+      expect(node(diamondId)).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it.each(["Enter", " "])("%p on a focused shape selects it alone, keeping the key from the page", key => {
+      const { node } = renderTile();
+      const outside = jest.fn();
+      document.addEventListener("keydown", outside);
+      try {
+        act(() => { content.setSelectedIds([diamondId]); });
+        const event = keyDown(node(rectId), key);
+        expect(content.selectedIds).toEqual(new Set([rectId]));
+        expect(event.defaultPrevented).toBe(true);
+        expect(outside).not.toHaveBeenCalled();
+        expect(textBox()).toBeNull();
+      } finally {
+        document.removeEventListener("keydown", outside);
+      }
+    });
+
+    it("Enter on a focused shape that is already selected edits its label, then focus returns to it", () => {
+      const { node } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      keyDown(node(rectId), "Enter");
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(node(rectId)).toContainElement(textBox());
+      expect(node(rectId)).toHaveAttribute("role", "group");
+      expect(node(rectId)).not.toHaveAttribute("aria-pressed");
+      keyDown(textBox()!, "Enter");
+      expect(textBox()).toBeNull();
+      expect(node(rectId)).toHaveFocus();
+      expect(node(rectId)).toHaveAttribute("role", "button");
+    });
+
+    it.each(["Enter", " "])("Shift+%p on a focused shape adds it to the selection or takes it out", key => {
+      const { node } = renderTile();
+      act(() => { content.setSelectedIds([diamondId]); });
+      keyDown(node(rectId), key, { shiftKey: true });
+      expect(content.selectedIds).toEqual(new Set([diamondId, rectId]));
+      keyDown(node(rectId), key, { shiftKey: true });
+      expect(content.selectedIds).toEqual(new Set([diamondId]));
+      expect(textBox()).toBeNull();
+    });
+
+    it("the arrow keys move the selected shapes, in one moveNodes call a press", () => {
+      const { node } = renderTile();
+      act(() => { content.setSelectedIds([rectId, diamondId]); });
+      const spy = jest.spyOn(content, "moveNodes");
+      const event = keyDown(node(rectId), "ArrowRight");
+      expect(event.defaultPrevented).toBe(true);
+      keyDown(node(rectId), "ArrowUp");
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(content.getNode(rectId)).toMatchObject({ x: 20, y: 10 });
+      expect(content.getNode(diamondId)).toMatchObject({ x: 210, y: 10 });
+    });
+
+    it("keeps an arrow key that moves shapes from the tile, which takes ArrowUp to leave the shapes", () => {
+      const { node } = renderTile();
+      const outside = jest.fn();
+      document.addEventListener("keydown", outside);
+      try {
+        keyDown(node(rectId), "ArrowUp");
+        expect(outside).toHaveBeenCalledTimes(1);
+        act(() => { content.setSelectedIds([rectId]); });
+        keyDown(node(rectId), "ArrowUp");
+        expect(outside).toHaveBeenCalledTimes(1);
+      } finally {
+        document.removeEventListener("keydown", outside);
+      }
+    });
+
+    it("the arrow keys leave the shapes and the key's default action alone when no shape is selected", () => {
+      const { node } = renderTile();
+      const event = keyDown(node(rectId), "ArrowDown");
+      expect(event.defaultPrevented).toBe(false);
+      expect(content.getNode(rectId)).toMatchObject({ x: 10, y: 20 });
+    });
+
+    it("Escape on a shape clears the selection, or leaves the tile when nothing is selected", () => {
+      const { onRegisterTileApi } = renderWithApi();
+      const escape = () => {
+        let result: string | undefined;
+        act(() => {
+          result = onRegisterTileApi.mock.calls[0][0].getFocusableElements().escapeHandlers.content(
+            new KeyboardEvent("keydown", { key: "Escape" }));
+        });
+        return result;
+      };
+      act(() => { content.setSelectedIds([rectId]); });
+      expect(escape()).toBe("handled");
+      expect(content.hasSelection).toBe(false);
+      expect(escape()).toBe("exit");
+    });
+
+    it("Space on a focused shape that is already selected leaves it selected, without editing", () => {
+      const { node } = renderTile();
+      act(() => { content.setSelectedIds([rectId]); });
+      keyDown(node(rectId), " ");
+      expect(content.selectedIds).toEqual(new Set([rectId]));
+      expect(textBox()).toBeNull();
     });
   });
 
@@ -306,7 +766,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("grows the shape while typing, then saves the text and size in one action on Enter", () => {
-      const { canvas, shape, textBox: box, editByDoubleClick } = renderForEditing();
+      const { shape, textBox: box, editByDoubleClick } = renderForEditing();
       const spy = jest.spyOn(content, "setNodeLabel");
       const editor = editByDoubleClick(rectId);
       const longText = "Read the sensor value from the pin and save it";
@@ -321,7 +781,7 @@ describe("FlowchartToolComponent", () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(content.getNode(rectId)).toMatchObject({ text: longText, ...size });
       expect(box()).toBeNull();
-      expect(canvas()).toHaveFocus();
+      expect(node).toHaveFocus();
     });
 
     it("tidies the text when saving, keeping line breaks", () => {
@@ -335,14 +795,14 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("cancels the edit on Escape, leaving the label and size alone", () => {
-      const { canvas, textBox: box, editByDoubleClick } = renderForEditing();
+      const { shape, textBox: box, editByDoubleClick } = renderForEditing();
       act(() => { content.setNodeLabel(rectId, "Start", { width: 120, height: 60 }); });
       const editor = editByDoubleClick(rectId);
       act(() => { fireEvent.change(editor, { target: { value: "Something much longer than before" } }); });
       act(() => { fireEvent.keyDown(editor, { key: "Escape" }); });
       expect(box()).toBeNull();
       expect(content.getNode(rectId)).toMatchObject({ text: "Start", width: 120, height: 60 });
-      expect(canvas()).toHaveFocus();
+      expect(shape(rectId).querySelector(".flowchart-node")).toHaveFocus();
     });
 
     it("saves when the text box loses focus or the canvas is pressed", () => {
@@ -384,12 +844,12 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("ends the edit when the shape is removed, such as by undo", () => {
-      const { canvas, textBox: box, editByDoubleClick } = renderForEditing();
+      const { node, textBox: box, editByDoubleClick } = renderForEditing();
       const before = getSnapshot(content.nodes);
       editByDoubleClick(rectId);
       act(() => { content.deleteNodes([rectId]); });
       expect(box()).toBeNull();
-      expect(canvas()).toHaveFocus();
+      expect(node(diamondId)).toHaveFocus();
       // Redo would bring the same shape back; the edit stays over.
       act(() => { applySnapshot(content.nodes, before); });
       expect(content.getNode(rectId)).toBeDefined();
@@ -417,7 +877,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     const renderForEditing = (props: Partial<ITileProps> = {}) => {
-      mockLayout();
+      mockReactFlowLayout();
       const result = renderTile(props);
       const { container } = result;
       const wire = (id: string) => container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`)!;
@@ -430,8 +890,8 @@ describe("FlowchartToolComponent", () => {
       return { ...result, wire, label, textBox, editByDoubleClick };
     };
 
-    it("starts editing when the wire is double-clicked, selects it, and saves on Enter", () => {
-      const { canvas, label, textBox, editByDoubleClick } = renderForEditing();
+    it("starts editing when the wire is double-clicked, selects it, and saves on Enter, focusing the wire", () => {
+      const { wire, label, textBox, editByDoubleClick } = renderForEditing();
       const spy = jest.spyOn(content, "setWireLabel");
       const editor = editByDoubleClick(wireId);
       expect(label()).toContainElement(editor);
@@ -445,7 +905,7 @@ describe("FlowchartToolComponent", () => {
       expect(content.getWire(wireId)!.text).toBe("yes");
       expect(textBox()).toBeNull();
       expect(label()).toHaveTextContent("yes");
-      expect(canvas()).toHaveFocus();
+      expect(wire(wireId).querySelector(".flowchart-wire")).toHaveFocus();
     });
 
     it("selects the wire on a click on its label, and edits the label on a double-click", () => {
@@ -549,9 +1009,15 @@ describe("FlowchartToolComponent", () => {
     const wireElt = (container: HTMLElement, id: string) =>
       container.querySelector(`.react-flow__edge[data-testid="rf__edge-${id}"]`);
     const useTool = (tool: FlowchartArrows) => act(() => { content.setWireTool(tool); });
+    // Undo and redo change the model with patches, not through its actions.
+    const undoAddShape = (id: string) => {
+      const shape = getSnapshot(content.getNode(id)!);
+      act(() => { applyPatch(content, { op: "remove", path: `/nodes/${id}` }); });
+      return () => act(() => { applyPatch(content, { op: "add", path: `/nodes/${id}`, value: shape }); });
+    };
 
     it("draws each wire, with its arrowheads", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const plain = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const endArrow = content.addWire({ node: rectId, point: "bottom" }, { node: diamondId, point: "bottom" }, "end");
       const bothArrows = content.addWire({ node: rectId, point: "left" }, { node: diamondId, point: "right" }, "both");
@@ -569,7 +1035,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("draws a wire's label, and nothing for a wire without one", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const labeled = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       content.addWire({ node: rectId, point: "top" }, { node: diamondId, point: "top" }, "none");
       content.setWireLabel(labeled.id, "yes");
@@ -579,7 +1045,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("centers a wire's label on the wire, and puts a loop's label past the loop, away from the shape", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const loop = content.addWire({ node: rectId, point: "bottom" }, { node: rectId, point: "bottom" }, "none");
       content.setWireLabel(wire.id, "yes");
@@ -600,7 +1066,7 @@ describe("FlowchartToolComponent", () => {
       ["bottom", "-50%, 0%"],
       ["left", "-100%, -50%"]
     ] as const)("lines up a %s loop's label on the side away from the shape", (side, align) => {
-      mockLayout();
+      mockReactFlowLayout();
       const loop = content.addWire({ node: rectId, point: side }, { node: rectId, point: side }, "none");
       content.setWireLabel(loop.id, "again");
       const { container } = renderTile();
@@ -608,7 +1074,7 @@ describe("FlowchartToolComponent", () => {
       expect(label?.style.transform).toMatch(new RegExp(`^translate\\(${align}\\) `));
     });
 
-    it("places a wire with the tool's arrowheads by clicking two points, and keeps the tool", () => {
+    it("places a wire with the tool's arrowheads by clicking two points, selects it and puts the tool away", () => {
       const { container, canvas } = renderTile();
       useTool("end");
       expect(canvas()).toHaveClass("wiring");
@@ -619,7 +1085,8 @@ describe("FlowchartToolComponent", () => {
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
         .toEqual([[rectId, "right", diamondId, "left", "end"]]);
       expect(point(container, rectId, "right")).not.toHaveClass("wire-start");
-      expect(content.wireTool).toBe("end");
+      expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
+      expect(content.wireTool).toBeUndefined();
     });
 
     it("places a loop when the same point is clicked twice", () => {
@@ -629,6 +1096,16 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.click(point(container, rectId, "top")); });
       expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint]))
         .toEqual([[rectId, "top", rectId, "top"]]);
+    });
+
+    it("selects a loop placed by double-clicking a point, without editing the shape's label", () => {
+      const { container } = renderTile();
+      useTool("none");
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.click(point(container, rectId, "top")); });
+      act(() => { fireEvent.doubleClick(point(container, rectId, "top")); });
+      expect(container.querySelector(".flowchart-label-editor")).not.toBeInTheDocument();
+      expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
     });
 
     it("cancels a half-placed wire on a click anywhere else on the canvas, or on picking another tool", () => {
@@ -673,7 +1150,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("selects a clicked wire, and deletes it with the Delete key", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const { container, canvas } = renderTile();
       act(() => { fireEvent.click(wireElt(container, wire.id)!); });
@@ -684,7 +1161,7 @@ describe("FlowchartToolComponent", () => {
     });
 
     it("lets only a selected wire's ends be dragged, and not while a wire tool is in use", () => {
-      mockLayout();
+      mockReactFlowLayout();
       const wire = content.addWire({ node: rectId, point: "right" }, { node: diamondId, point: "left" }, "none");
       const { container } = renderTile();
       const endHandles = () => wireElt(container, wire.id)!.querySelectorAll(".react-flow__edgeupdater");
@@ -702,6 +1179,41 @@ describe("FlowchartToolComponent", () => {
       act(() => { fireEvent.click(point(container, rectId, "top")); });
       act(() => { fireEvent.click(point(container, diamondId, "top")); });
       expect(content.wires.size).toBe(0);
+    });
+
+    describe("when undo removes the shape a half-placed wire starts from", () => {
+      it("starts over from the next point clicked", () => {
+        const { container } = renderTile();
+        useTool("end");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        undoAddShape(rectId);
+        expect(container.querySelector(".wire-start")).toBeNull();
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
+      it("stays cancelled when redo brings the shape back", () => {
+        const { container } = renderTile();
+        useTool("end");
+        act(() => { fireEvent.click(point(container, rectId, "right")); });
+        const redo = undoAddShape(rectId);
+        redo();
+        expect(point(container, rectId, "right")).not.toHaveClass("wire-start");
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
+      it("starts over from the next point pressed with Enter", () => {
+        content.setWireTool("end");
+        const { container } = renderTile();
+        keyDown(point(container, rectId, "right"), "Enter");
+        undoAddShape(rectId);
+        keyDown(point(container, diamondId, "left"), "Enter");
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveAttribute("aria-pressed", "true");
+      });
     });
 
     describe("dragging", () => {
@@ -733,6 +1245,8 @@ describe("FlowchartToolComponent", () => {
         expect(content.wireList.map(w => [w.fromNode, w.fromPoint, w.toNode, w.toPoint, w.arrows]))
           .toEqual([[rectId, "right", diamondId, "left", "both"]]);
         expect(container.querySelector(".wire-start")).toBeNull();
+        expect(content.selectedIds).toEqual(new Set([content.wireList[0].id]));
+        expect(content.wireTool).toBeUndefined();
       });
 
       it("shows the point a wire is dragged from as the wire's start", () => {
@@ -821,6 +1335,35 @@ describe("FlowchartToolComponent", () => {
         expect(content.wireTool).toBe("none");
       });
 
+      it("places no wire when undo removes the shape the wire is dragged from", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        undoAddShape(rectId);
+        under = point(container, diamondId, "left");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(canvas()); });
+        expect(content.wires.size).toBe(0);
+        expect(container.querySelector(".wire-start")).toBeNull();
+      });
+
+      it("doesn't connect a half-placed wire to a shape that undo removes mid-drag", () => {
+        const { container, canvas } = renderTile();
+        useTool("none");
+        act(() => { fireEvent.click(point(container, diamondId, "left")); });
+        under = point(container, rectId, "right");
+        press(under, 0, 0);
+        undoAddShape(rectId);
+        under = point(container, diamondId, "top");
+        move(document as any, 50, 0);
+        release(document as any, 50, 0);
+        act(() => { fireEvent.click(canvas()); });
+        expect(content.wires.size).toBe(0);
+        expect(point(container, diamondId, "left")).toHaveClass("wire-start");
+      });
+
       it("takes nothing from a release in place after Escape", () => {
         const { container, canvas } = renderTile();
         useTool("none");
@@ -858,18 +1401,28 @@ describe("FlowchartToolComponent", () => {
   });
 
   describe("view", () => {
-    beforeEach(() => mockLayout());
+    beforeEach(() => mockReactFlowLayout());
 
     // The view's pan and zoom, from the viewport's transform: [x, y, zoom].
     const viewOf = (container: HTMLElement) => {
       const transform = (container.querySelector(".react-flow__viewport") as HTMLElement).style.transform;
-      return transform.match(/-?[\d.]+/g)!.map(Number);
+      return transform.match(/-?\d[\d.]*(e-?\d+)?/g)!.map(Number);
+    };
+    // Expects every shape, at its mocked 120 by 60, to lie inside the canvas with `margin` to spare.
+    const expectAllInView = (container: HTMLElement, canvas = { width: 400, height: 300 }, margin = 0) => {
+      const [x, y, zoom] = viewOf(container);
+      const edge = margin * zoom - 0.001;
+      content.nodeList.forEach(node => {
+        expect(node.x * zoom + x).toBeGreaterThanOrEqual(edge);
+        expect(node.y * zoom + y).toBeGreaterThanOrEqual(edge);
+        expect((node.x + 120) * zoom + x).toBeLessThanOrEqual(canvas.width - edge);
+        expect((node.y + 60) * zoom + y).toBeLessThanOrEqual(canvas.height - edge);
+      });
     };
 
-    it("has zoom and fit-view controls, also in a read-only copy", () => {
-      const { container } = renderTile({ readOnly: true });
-      ["zoomin", "zoomout", "fitview"].forEach(control =>
-        expect(container.querySelector(`.react-flow__controls-${control}`)).toBeInTheDocument());
+    it("draws no zoom controls on the canvas", () => {
+      const { container } = renderTile();
+      expect(container.querySelector(".react-flow__controls")).toBeNull();
     });
 
     it("starts at the top left at full size when every shape is in view", () => {
@@ -882,6 +1435,8 @@ describe("FlowchartToolComponent", () => {
       const { container } = renderTile();
       const [, , zoom] = viewOf(container);
       expect(zoom).toBeLessThan(1);
+      // Room for a loop on an outer shape.
+      expectAllInView(container, undefined, 50);
     });
 
     it("doesn't zoom in past full size when it fits the view on load", () => {
@@ -902,21 +1457,42 @@ describe("FlowchartToolComponent", () => {
       expect(viewOf(container)).toEqual([0, 0, 1]);
     });
 
-    it("doesn't zoom in past full size when the fit-view button is clicked", () => {
-      act(() => { content.deleteNodes([rectId]); });
-      const { container } = renderTile();
-      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
-      const [, , zoom] = viewOf(container);
-      expect(zoom).toBe(1);
-    });
+    describe("in a read-only copy", () => {
+      it("fits every shape without zooming in past full size, and draws no zoom controls", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 140, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        const [, , zoom] = viewOf(container);
+        expect(zoom).toBe(1);
+        expect(container.querySelector(".react-flow__controls")).toBeNull();
+      });
 
-    it("fits shapes spread far apart when the fit-view button is clicked", () => {
-      const { container } = renderTile();
-      // Over 1500px apart, which needs a zoom well below React Flow's default minimum of 0.5.
-      act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
-      act(() => { fireEvent.click(container.querySelector(".react-flow__controls-fitview")!); });
-      const [, , zoom] = viewOf(container);
-      expect(zoom).toBeLessThan(0.5);
+      it("fits the view again when a shape moves out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        expectAllInView(container);
+      });
+
+      it("fits the view again when a shape is added out of view", () => {
+        const { container } = renderTile({ readOnly: true });
+        act(() => { content.addNode("rectangle", { x: 1500, y: 900 }); });
+        expectAllInView(container);
+      });
+
+      it("fits shapes spread too far apart for the toolbar's minimum zoom", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 20000, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        expect(viewOf(container)[2]).toBeLessThan(kFlowchartMinZoom);
+        expectAllInView(container);
+      });
+
+      it("fits the view again when the canvas changes size", () => {
+        act(() => { content.moveNodes([{ id: diamondId, x: 1500, y: 20 }]); });
+        const { container } = renderTile({ readOnly: true });
+        const canvas = { width: 200, height: 150 };
+        mockReactFlowLayout(canvas);
+        act(() => { window.dispatchEvent(new Event("resize")); });
+        expectAllInView(container, canvas);
+      });
     });
   });
 });

@@ -13,6 +13,11 @@ function TimelineInfoContent() {
         spot, and shift+click to zoom back out.
       </p>
       <p>
+        Select an event by clicking its band or its number, or step through events with Prev and
+        Next. A selected event is zoomed in on, and clicking inside it zooms in further. Delete it
+        with the trash can on its corner or in the toolbar.
+      </p>
+      <p>
         Move sideways with the Pan Left and Pan Right buttons, or click+hold+drag the graph left or
         right.
       </p>

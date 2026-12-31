@@ -1,5 +1,5 @@
 import { measureText } from "../../components/tiles/hooks/use-measure-text";
-import { FlowchartShape, ISize, kFlowchartMinSize } from "./flowchart-types";
+import { FlowchartShape, ISize, kFlowchartShapeInfo } from "./flowchart-types";
 
 // Labels are measured (by measureText) and drawn in the app's default font.
 
@@ -89,7 +89,7 @@ export function layoutWireLabel(text: string, measure: MeasureText = measureText
 export function layoutLabel(shape: FlowchartShape, text: string, measure: MeasureText = measureText) {
   const fraction = kLabelBoxFraction[shape];
   const lines = wrapLabel(text, maxLineWidth(shape), measure);
-  const minSize = kFlowchartMinSize[shape];
+  const { minSize } = kFlowchartShapeInfo[shape];
   if (!lines.length) return { lines, size: { ...minSize } };
 
   const textWidth = Math.max(...lines.map(line => measure(line)));

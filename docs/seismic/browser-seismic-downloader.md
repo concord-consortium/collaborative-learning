@@ -4,7 +4,7 @@
 
 To run ML models on seismic data in the browser, students need to download raw waveform data from EarthScope (formerly IRIS). Depending on the channel, data rates range from 50 Hz (BHZ) to 200 Hz (HHZ), meaning a year of data for a single station is roughly 1.8–7.3 GB. This document describes an approach for building a robust browser-based download manager modeled on [ROVER](https://earthscope.github.io/rover/), EarthScope's official command-line tool for bulk data retrieval.
 
-**Scope:** This downloader is specifically for bulk data needs (ML model input and client-side envelope tile generation), not for timeline tile zooming. The Timeline tile uses a separate [envelope cache](envelope-tile-cache-design.md) of precomputed min/max data at multiple resolutions, which supports smooth zooming without downloading raw waveforms. When the user zooms past the finest envelope level, the Timeline tile fetches raw data for just the visible time range (typically a few hundred KB). The ROVER-style chunked download described here would be overkill for that use case and would cause unnecessary performance problems. This does mean two separate code paths for fetching data from EarthScope, but the requirements are different enough (bulk sequential download with resume vs. small on-demand range requests) that a shared approach would add complexity without much benefit.
+**Scope:** This downloader is specifically for bulk data needs (ML model input and client-side envelope tile generation), not for timeline tile zooming. The Timeline tile uses a separate [envelope cache](envelope-tile-cache-design.md) of precomputed min/max data at multiple resolutions, which supports smooth zooming without downloading raw waveforms. When the user zooms past the finest envelope level, the Timeline tile loads raw data in 2-hour chunks, from this downloader's day files when they are on the device (see [Raw data](envelope-tile-cache-design.md#raw-data)). It downloads the chunks that aren't there itself: the ROVER-style download described here would be overkill for that and would cause unnecessary performance problems. The requirements are different enough (bulk sequential download with resume vs. on-demand chunk requests) that a shared download path would add complexity without much benefit.
 
 ## Why model this on ROVER rather than building from scratch
 
@@ -25,8 +25,8 @@ Building a download system from scratch would mean rediscovering these constrain
 ```
 1. User selects station, channel, and time range
 2. Query fdsnws/availability → list of available day-ranges
-3. Scan OPFS cache → list of already-downloaded days
-4. Compute gaps (available - cached)
+3. Check OPFS cache → list of days with a usable file (settled, or written in the last hour)
+4. Compute gaps (available - usable)
 5. Download gaps: day-chunked, max 5 concurrent, 3 retries each
 6. Write each day's miniSEED to OPFS
 7. Update progress UI
@@ -82,6 +82,8 @@ See [ROVER documentation](https://earthscope.github.io/rover/) for details. Note
 
 OPFS data survives browser crashes, tab closures, and device restarts. When a student returns to continue a download, the manager scans the OPFS directory to find which days are already cached and only downloads the gaps.
 
+Data can reach EarthScope late, so a file written less than a week after its day ended may have gaps that were filled in since. Such a file is used for an hour after it was written, so that the steps of one session don't each download the day. After that, the next download that includes the day fetches it again and replaces the file. If that fetch fails or returns nothing, the download uses the earlier file and leaves it as it was. Envelope and model runs ask only for days they haven't processed, so a day already processed is fetched again only by a run that still needs it, such as another model's. See "Raw data" in [envelope-tile-cache-design.md](envelope-tile-cache-design.md).
+
 OPFS also enables data reuse across ML runs — if a student wants to run a different model over the same station data, the raw waveforms are already on disk.
 
 ### Key components
@@ -95,7 +97,7 @@ OPFS also enables data reuse across ML runs — if a student wants to run a diff
 
 **miniSEED parsing**: Use [seisplotjs](https://crotwell.github.io/seisplotjs/) (JavaScript library for seismological data) to parse miniSEED format. This replaces ROVER's dependency on `mseedindex` (a C program that builds a SQLite index of miniSEED byte offsets). Since we process data day-by-day rather than from large concatenated archives, we don't need byte-offset indexing.
 
-**Progress and resume**: Track download state (total days, completed days, in-progress days) and display to the user. On resume, scan OPFS for existing day files and skip them. This is simpler than ROVER's SQLite-based index since each file represents exactly one day.
+**Progress and resume**: Track download state (total days, completed days, in-progress days) and display to the user. On resume, scan OPFS for existing day files and skip those that don't need downloading again. This is simpler than ROVER's SQLite-based index since each file represents exactly one day.
 
 **Storage management UI**: Show cached stations, total space used, and allow cleanup of old data. OPFS quota is typically ~60% of available disk space, browser-managed.
 
@@ -109,7 +111,7 @@ OPFS also enables data reuse across ML runs — if a student wants to run a diff
 | Availability-based gap detection | Keep | Avoids wasted requests for missing data |
 | Verification pass | Consider | Could do a lightweight check, but less critical for a cache |
 | mseedindex (C program) | Skip for v1 | seisplotjs parses miniSEED directly in JS; see [sub-day resume](#future-optimization-sub-day-resume) for when indexing becomes useful |
-| SQLite index | Skip for v1 | OPFS directory structure + file existence is sufficient for day-level resume |
+| SQLite index | Skip for v1 | OPFS directory structure + each file's existence and write time are sufficient for day-level resume |
 | File system organization | Adapt | OPFS instead of local filesystem; directory layout TBD (see [OPFS section](#opfs-origin-private-file-system-for-persistent-caching)) |
 | ASDF conversion | Skip | Not needed |
 | SeedLink streaming | Skip | We're fetching historical data, not real-time |

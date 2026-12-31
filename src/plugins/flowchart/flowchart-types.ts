@@ -27,11 +27,21 @@ export interface ISize {
   height: number;
 }
 
-// The smallest a shape can be.
-export const kFlowchartMinSize: Record<FlowchartShape, ISize> = {
-  rectangle: { width: 120, height: 60 },
-  diamond: { width: 120, height: 80 }
+export interface IFlowchartShapeInfo {
+  name: string;
+  minSize: ISize;
+}
+
+export const kFlowchartShapeInfo: Record<FlowchartShape, IFlowchartShapeInfo> = {
+  rectangle: { name: "Rectangle", minSize: { width: 120, height: 60 } },
+  diamond: { name: "Diamond", minSize: { width: 120, height: 80 } }
 };
+
+// The same zoom limits and step as Sketch's. The minimum is well below React Flow's default of 0.5,
+// which leaves out shapes spread more than twice the canvas's width apart when fitting the view.
+export const kFlowchartMinZoom = 0.1;
+export const kFlowchartMaxZoom = 2;
+export const kFlowchartZoomStep = 0.1;
 
 // Where new shapes go (see nextNodePosition in flowchart-content.ts).
 export const kFlowchartNewNodeOrigin = { x: 40, y: 40 };

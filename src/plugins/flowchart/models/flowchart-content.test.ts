@@ -1,9 +1,13 @@
 import { autorun } from "mobx";
-import { applySnapshot, getSnapshot } from "mobx-state-tree";
+import { applyPatch, applySnapshot, getSnapshot } from "mobx-state-tree";
 import { defaultFlowchartContent, FlowchartContentModel } from "./flowchart-content";
 import {
-  kFlowchartMinSize, kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots
+  kFlowchartNewNodeOffset, kFlowchartNewNodeOrigin, kFlowchartNewNodeSpots, kFlowchartShapeInfo
 } from "../flowchart-types";
+import { logFlowchartEvent } from "../flowchart-logging";
+
+jest.mock("../flowchart-logging", () => ({ logFlowchartEvent: jest.fn() }));
+const mockLog = logFlowchartEvent as jest.Mock;
 
 describe("FlowchartContent", () => {
   it("creates default content of the Flowchart type with no shapes", () => {
@@ -32,8 +36,8 @@ describe("FlowchartContent", () => {
       expect(content.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
       expect(rect.id).toBeTruthy();
       expect(diamond.id).not.toBe(rect.id);
-      expect({ width: rect.width, height: rect.height }).toEqual(kFlowchartMinSize.rectangle);
-      expect({ width: diamond.width, height: diamond.height }).toEqual(kFlowchartMinSize.diamond);
+      expect({ width: rect.width, height: rect.height }).toEqual(kFlowchartShapeInfo.rectangle.minSize);
+      expect({ width: diamond.width, height: diamond.height }).toEqual(kFlowchartShapeInfo.diamond.minSize);
     });
 
     it("places a shape at the given position", () => {
@@ -47,6 +51,23 @@ describe("FlowchartContent", () => {
       y: kFlowchartNewNodeOrigin.y + step * kFlowchartNewNodeOffset
     });
     const position = (node: { x: number, y: number }) => ({ x: node.x, y: node.y });
+
+    it("cascades from the origin it is given, such as the top left of the view", () => {
+      const content = FlowchartContentModel.create();
+      const origin = { x: 500, y: 300 };
+      expect(content.nextNodePosition(origin)).toEqual({ x: 500 + spot(0).x, y: 300 + spot(0).y });
+      content.addNode("rectangle", content.nextNodePosition(origin));
+      expect(content.nextNodePosition(origin)).toEqual({ x: 500 + spot(1).x, y: 300 + spot(1).y });
+    });
+
+    it("uses only the spots within the room it is given, and always the first", () => {
+      const content = FlowchartContentModel.create();
+      // Room for the spots 40 and 60 from the origin.
+      const room = { width: 200, height: 70 };
+      const add = () => position(content.addNode("rectangle", content.nextNodePosition(undefined, room)));
+      expect([add(), add(), add(), add()]).toEqual([spot(0), spot(1), spot(0), spot(1)]);
+      expect(content.nextNodePosition(undefined, { width: -50, height: 10 })).toEqual(spot(0));
+    });
 
     it("puts each new shape at the next spot down the diagonal, so they don't stack", () => {
       const content = FlowchartContentModel.create();
@@ -93,7 +114,7 @@ describe("FlowchartContent", () => {
         b: { id: "b", shape: "diamond", x: 0, y: 0, width: 300, height: 200 }
       }
     });
-    expect(content.getNode("a")).toMatchObject(kFlowchartMinSize.rectangle);
+    expect(content.getNode("a")).toMatchObject(kFlowchartShapeInfo.rectangle.minSize);
     expect(content.getNode("b")).toMatchObject({ width: 300, height: 200 });
   });
 
@@ -364,5 +385,126 @@ describe("FlowchartContent", () => {
     const reloaded = FlowchartContentModel.create(getSnapshot(content));
     expect(getSnapshot(reloaded)).toEqual(getSnapshot(content));
     expect(reloaded.nodeList.map(n => n.shape)).toEqual(["rectangle", "diamond"]);
+  });
+
+  describe("logging", () => {
+    const setUp = () => {
+      const content = FlowchartContentModel.create();
+      const a = content.addNode("rectangle", { x: 10, y: 20 }).id;
+      const b = content.addNode("diamond", { x: 30, y: 40 }).id;
+      const c = content.addNode("rectangle", { x: 50, y: 60 }).id;
+      mockLog.mockClear();
+      return { content, a, b, c };
+    };
+    const loggedOperations = () => mockLog.mock.calls.map(call => call[1]);
+
+    it("logs adding a shape with its id, shape and position", () => {
+      const content = FlowchartContentModel.create();
+      mockLog.mockClear();
+      const node = content.addNode("diamond", { x: 5, y: 6 });
+      expect(mockLog).toHaveBeenCalledWith(content, "addNode", { id: node.id, shape: "diamond", x: 5, y: 6 });
+    });
+
+    it("logs the default position of a shape added without one", () => {
+      const content = FlowchartContentModel.create();
+      mockLog.mockClear();
+      const node = content.addNode("rectangle");
+      expect(mockLog).toHaveBeenCalledWith(content, "addNode",
+        { id: node.id, shape: "rectangle", x: kFlowchartNewNodeOrigin.x, y: kFlowchartNewNodeOrigin.y });
+    });
+
+    it("logs moving several shapes as one event, for the shapes that exist", () => {
+      const { content, a, b } = setUp();
+      content.moveNodes([{ id: a, x: 1, y: 2 }, { id: "gone", x: 3, y: 4 }, { id: b, x: 5, y: 6 }]);
+      expect(mockLog).toHaveBeenCalledTimes(1);
+      expect(mockLog).toHaveBeenCalledWith(content, "moveNodes",
+        { moves: [{ id: a, x: 1, y: 2 }, { id: b, x: 5, y: 6 }] });
+    });
+
+    it("logs a shape's new label", () => {
+      const { content, a } = setUp();
+      content.setNodeLabel(a, "Start", { width: 100, height: 50 });
+      expect(mockLog).toHaveBeenCalledWith(content, "setNodeLabel", { id: a, text: "Start" });
+    });
+
+    it("logs adding a wire, moving its ends and changing its label", () => {
+      const { content, a, b, c } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      content.setWireEnds(wire.id, { node: a, point: "bottom" }, { node: c, point: "top" });
+      content.setWireLabel(wire.id, "yes");
+      expect(mockLog.mock.calls).toEqual([
+        [content, "addWire",
+          { id: wire.id, fromNode: a, fromPoint: "right", toNode: b, toPoint: "left", arrows: "end" }],
+        [content, "setWireEnds", { id: wire.id, fromNode: a, fromPoint: "bottom", toNode: c, toPoint: "top" }],
+        [content, "setWireLabel", { id: wire.id, text: "yes" }]
+      ]);
+    });
+
+    it("logs deleting the selection as one event, including the wires of deleted shapes", () => {
+      const { content, a, b, c } = setUp();
+      const ab = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end").id;
+      const bc = content.addWire({ node: b, point: "right" }, { node: c, point: "left" }, "none").id;
+      const ca = content.addWire({ node: c, point: "top" }, { node: a, point: "top" }, "both").id;
+      content.setSelectedIds([a, bc]);
+      mockLog.mockClear();
+      content.deleteSelection();
+      expect(mockLog).toHaveBeenCalledTimes(1);
+      expect(mockLog).toHaveBeenCalledWith(content, "deleteSelection", { nodes: [a], wires: [ab, bc, ca] });
+    });
+
+    it("logs wires attached to a deleted shape even when they're hidden", () => {
+      const { content, a, b } = setUp();
+      const ab = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end").id;
+      // Removed the way undo or another user would, leaving the wire stored but hidden.
+      applyPatch(content, { op: "remove", path: `/nodes/${b}` });
+      content.setSelectedIds([a]);
+      mockLog.mockClear();
+      content.deleteSelection();
+      expect(mockLog).toHaveBeenCalledWith(content, "deleteSelection", { nodes: [a], wires: [ab] });
+    });
+
+    it("logs nothing for changes to shapes or wires that don't exist, or an empty selection", () => {
+      const { content, a } = setUp();
+      content.addWire({ node: a, point: "right" }, { node: "gone", point: "left" }, "end");
+      content.moveNodes([{ id: "gone", x: 1, y: 2 }]);
+      content.setNodeLabel("gone", "x", { width: 100, height: 50 });
+      content.setWireEnds("gone", { node: "a", point: "top" }, { node: "b", point: "top" });
+      content.setWireLabel("gone", "x");
+      content.deleteSelection();
+      expect(loggedOperations()).toEqual([]);
+    });
+
+    it("logs nothing for changes to a wire whose shape is gone", () => {
+      const { content, a, b, c } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      // Removed the way undo or another user would, leaving the wire stored but hidden.
+      applyPatch(content, { op: "remove", path: `/nodes/${b}` });
+      mockLog.mockClear();
+      content.setWireEnds(wire.id, { node: a, point: "bottom" }, { node: c, point: "top" });
+      content.setWireLabel(wire.id, "x");
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing when a wire's ends are set to where they already are", () => {
+      const { content, a, b } = setUp();
+      const wire = content.addWire({ node: a, point: "right" }, { node: b, point: "left" }, "end");
+      mockLog.mockClear();
+      content.setWireEnds(wire.id, { node: a, point: "right" }, { node: b, point: "left" });
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing for changes applied as patches or snapshots, as undo and remote changes are", () => {
+      const { content, a } = setUp();
+      applyPatch(content, { op: "replace", path: `/nodes/${a}/x`, value: 99 });
+      applySnapshot(content, { ...getSnapshot(content), nodes: {} });
+      expect(mockLog).not.toHaveBeenCalled();
+    });
+
+    it("logs nothing for selection or wire tool changes", () => {
+      const { content, a } = setUp();
+      content.setSelectedIds([a]);
+      content.setWireTool("end");
+      expect(mockLog).not.toHaveBeenCalled();
+    });
   });
 });

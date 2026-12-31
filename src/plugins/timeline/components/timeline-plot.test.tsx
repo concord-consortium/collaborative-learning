@@ -18,7 +18,12 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import { mockPointerEvents } from "../../../test/pointer-events";
 import { SharedSeismogram } from "../../shared-seismogram/shared-seismogram";
-import { kMinViewRangeSeconds, TimelineContentModel, TimelineContentModelType } from "../models/timeline-content";
+import { createEventsDataSet } from "../../shared-seismogram/events-table";
+import { addCasesToDataSet } from "../../../models/data/data-set";
+import { SharedDataSet } from "../../../models/shared/shared-data-set";
+import {
+  kMinViewRangeSeconds, kNewEventViewSeconds, TimelineContentModel, TimelineContentModelType
+} from "../models/timeline-content";
 import { TimelinePlot } from "./timeline-plot";
 
 // The timeline tile needs to be registered so TileModel.create
@@ -34,13 +39,21 @@ const mockedGetSharedModelManager = getSharedModelManager as jest.MockedFunction
 
 beforeAll(mockPointerEvents);
 
+// The zoom into a new event animates; the model tests cover that. Here the view lands at once, as it
+// does for someone who asks for reduced motion.
+const realMatchMedia = window.matchMedia;
+beforeAll(() => { window.matchMedia = jest.fn().mockReturnValue({ matches: true }) as any; });
+afterAll(() => { window.matchMedia = realMatchMedia; });
+
 describe("TimelinePlot", () => {
   const dataStart = DateTime.fromISO("2026-02-01T00:00:00.000Z");
   const dataEnd = DateTime.fromISO("2026-02-05T00:00:00.000Z");
   const day = (n: number) => dataStart.plus({ days: n });
   const kPlotWidth = 1000;
+  let eventsTable: ReturnType<typeof SharedDataSet.create> | undefined;
 
   beforeEach(() => {
+    eventsTable = undefined;
     const mockSharedSeismogram = {
       station: { network: "AK", station: "K204", location: "", channel: "HNZ" },
       startTime: dataStart,
@@ -50,6 +63,7 @@ describe("TimelinePlot", () => {
       isReady: true,
       getTileSharedModelsByType: (_self: any, type: any) => {
         if (type === SharedSeismogram) return [mockSharedSeismogram];
+        if (type === SharedDataSet) return eventsTable ? [eventsTable] : [];
         return [];
       },
     } as any);
@@ -110,6 +124,98 @@ describe("TimelinePlot", () => {
   it("renders its children", () => {
     const { container } = renderPlot(dataStart, dataEnd);
     expect(container.querySelector(".timeline-plot .plot-content")).toBeInTheDocument();
+  });
+
+  describe("on an event's band", () => {
+    // The view is one day over 1000px: the band from 09:00 to 12:00 spans 375px to 500px.
+    beforeEach(() => {
+      eventsTable = SharedDataSet.create({ dataSet: createEventsDataSet() });
+      addCasesToDataSet(eventsTable.dataSet, [
+        { eventType: "Earthquake", windowStart: day(0).plus({ hours: 2 }).toISO()!,
+          windowEnd: day(0).plus({ hours: 3 }).toISO()! },
+        { eventType: "Noise", windowStart: day(1).plus({ hours: 9 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 12 }).toISO()! }
+      ]);
+    });
+
+    it("selects the event instead of zooming", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      expect(content.selectedEventIndex).toBe(0);
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(1);
+      // Framed with a quarter of its 3 hours on each side, not zoomed in on the click.
+      expect(content.viewRangeSeconds).toBeCloseTo(4.5 * 3600);
+    });
+
+    it("zooms out on a shift-click, even on a band", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 450, true);
+      expect(content.pickedEvent).toBeUndefined();
+      expect(content.viewRangeSeconds).toBeCloseTo(48 * 3600);
+    });
+
+    // A band draws rightward from its start, so the slop is only past its end.
+    it("doesn't reach a brief event from a click just before it", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).plus({ hours: 15 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 15, seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 623.5);
+      expect(content.pickedEvent).toBeUndefined();
+    });
+
+    it("doesn't reach an event that ends just before the view", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).minus({ hours: 1 }).toISO()!,
+          windowEnd: day(1).minus({ seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 0.5);
+      expect(content.pickedEvent).toBeUndefined();
+    });
+
+    it("selects a brief event anywhere on the 2px its band is drawn", () => {
+      addCasesToDataSet(eventsTable!.dataSet, [
+        { eventType: "Earthquake", windowStart: day(1).plus({ hours: 15 }).toISO()!,
+          windowEnd: day(1).plus({ hours: 15, seconds: 1 }).toISO()! }
+      ]);
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 626.5);
+      expect(content.pickedEvent?.windowStart.toMillis()).toBe(day(1).plus({ hours: 15 }).toMillis());
+    });
+
+    it("zooms inside the event already selected", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 450);
+      const range = content.viewRangeSeconds!;
+      click(plot, 450);
+      expect(content.viewRangeSeconds).toBeCloseTo(range / 2);
+      expect(content.selectedEventIndex).toBe(1);
+    });
+
+    it("zooms on a click off any band", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      click(plot, 800);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.viewRangeSeconds).toBeCloseTo(12 * 3600);
+    });
+
+    it("keeps the click for the new event while one is being created", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startCreatingEvent(); });
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.pendingEvent).toBeDefined();
+    });
+
+    it("keeps the click for the marker while one is being placed", () => {
+      const { content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startPlacingMarker(); });
+      click(plot, 450);
+      expect(content.selectedEventIndex).toBe(0);
+      expect(content.markerTime).toBeDefined();
+    });
   });
 
   it("zooms in on a click, centered on the clicked time", () => {
@@ -319,6 +425,17 @@ describe("TimelinePlot", () => {
         `Panned. Showing ${format(day(1).plus({ hours: 6 }))} to ${format(day(2).plus({ hours: 6 }))}.`);
     });
 
+    // The window's start, which is what the "Event start" handle then reads, not the click.
+    it("announces where a new event's window starts", () => {
+      const { container, content, plot } = renderPlot(day(1), day(2));
+      act(() => { content.startCreatingEvent(); });
+
+      click(plot, 500);
+
+      expect(announced(container)).toBe(`Event started at ${format(day(1).plus({ hours: 12, seconds: -45 }))}. ` +
+        "Choose its type, adjust its edges, then Save Event.");
+    });
+
     it("announces where a marker was placed", () => {
       const { container, content, plot } = renderPlot(day(1), day(2));
       act(() => { content.startPlacingMarker(); });
@@ -483,6 +600,56 @@ describe("TimelinePlot", () => {
       const { content, plot } = renderPlot(dataStart, dataEnd);
       fireEvent.pointerMove(plot, { clientX: 500 });
       expect(content.hoverTime).toBeUndefined();
+    });
+  });
+
+  describe("creating an event", () => {
+    it("opens the pending event on a click instead of zooming", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+
+      click(plot, 500);
+
+      expect(content.pendingEvent).toBeDefined();
+      expect(content.viewRangeSeconds).toBeCloseTo(kNewEventViewSeconds, 3);
+    });
+
+    it("ignores clicks once the event is pending", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      click(plot, 500);
+      const pending = { ...content.pendingEvent };
+      const viewStartISO = content.viewStartTimeISO;
+
+      click(plot, 800);
+      click(plot, 200, true);
+
+      expect(content.pendingEvent).toEqual(pending);
+      expect(content.viewStartTimeISO).toBe(viewStartISO);
+    });
+
+    it("cancels on Escape from inside the tile", () => {
+      const { content } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      screen.getByTestId("tile-control").focus();
+
+      fireEvent.keyDown(window, { key: "Escape" });
+
+      expect(content.isCreatingEvent).toBe(false);
+      expect(content.pendingEvent).toBeUndefined();
+    });
+
+    // Clicks are ignored while the event is pending, so no cursor should promise a zoom.
+    it("shows the placing cursor until the event is pending, then a neutral one", () => {
+      const { content, plot } = renderPlot(dataStart, dataEnd);
+      act(() => { content.startCreatingEvent(); });
+      expect(plot).toHaveClass("placing");
+
+      click(plot, 500);
+
+      expect(plot).not.toHaveClass("placing");
+      expect(plot).not.toHaveClass("zoom-in");
+      expect(plot).toHaveClass("pending");
     });
   });
 });

@@ -17,6 +17,7 @@ import { TileModel } from "../../../models/tiles/tile-model";
 import { ITileApi, TileModelContext } from "../../../components/tiles/tile-api";
 import { ITileProps } from "../../../components/tiles/tile-component";
 import { createClueTileStrategy } from "../../../hooks/create-clue-tile-strategy";
+import { kAnnounceDelayMs } from "../../../hooks/use-live-announcer";
 import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
 import { SharedDataSet } from "../../../models/shared/shared-data-set";
 import { specStores } from "../../../models/stores/spec-stores";
@@ -160,9 +161,9 @@ describe("TimelineComponent", () => {
     });
   });
 
-  it("displays the selected event label", () => {
+  it("counts the events between Prev and Next while none is selected", () => {
     renderWithStores();
-    expect(screen.getByText("Event")).toBeInTheDocument();
+    expect(screen.getByText("0 events")).toBeInTheDocument();
   });
 
   it("Prev and Next buttons are disabled when no events exist", () => {
@@ -267,7 +268,7 @@ describe("TimelineComponent", () => {
       expect(elements?.contentElement).toBeUndefined();
     });
 
-    it("Tabs through the title, info button, Prev, Next, thumb and the Event Key, both ways", () => {
+    it("Tabs through the title, info, Prev, Next, the event's delete, thumb and Event Key, both ways", () => {
       provideData({ eventCount: 3, seismogram: true });
       (model.content as TimelineContentModelType).selectEvent(1);
       const { api, elements } = renderInTile();
@@ -275,6 +276,7 @@ describe("TimelineComponent", () => {
       const info = screen.getByRole("button", { name: "Using the Timeline" });
       const prev = screen.getByRole("button", { name: "Prev" });
       const next = screen.getByRole("button", { name: "Next" });
+      const deleteEvent = screen.getByRole("button", { name: "Delete Event 2" });
       const thumb = screen.getByRole("slider");
       // provideData gives every event one type, so the Event Key holds a single checkbox, and it
       // renders after the Full Timeline — making it the last control in the tile's contents.
@@ -285,8 +287,8 @@ describe("TimelineComponent", () => {
       const trap = createFocusTrap(api!);
       act(() => trap.enterTrap());
       expect(document.activeElement).toBe(title);
-      expect(pressTab(6)).toEqual([info, prev, next, thumb, keyBox, title]);
-      expect(pressTab(6, true)).toEqual([keyBox, thumb, next, prev, info, title]);
+      expect(pressTab(7)).toEqual([info, prev, next, deleteEvent, thumb, keyBox, title]);
+      expect(pressTab(7, true)).toEqual([keyBox, thumb, deleteEvent, next, prev, info, title]);
       trap.destroy();
     });
 
@@ -297,6 +299,13 @@ describe("TimelineComponent", () => {
       expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
       expect(elements?.contentElement).toHaveClass("timeline-container");
       expect(elements?.contentElement).toContainElement(screen.getByRole("slider"));
+    });
+
+    it("counts every event between Prev and Next", () => {
+      provideData({ eventCount: 3 });
+      (model.content as TimelineContentModelType).selectEvent(1);
+      renderInTile();
+      expect(screen.getByText("Event 2 of 3")).toBeInTheDocument();
     });
 
     it("moves focus to Prev when Next selects the last event", () => {
@@ -340,7 +349,7 @@ describe("TimelineComponent", () => {
       timeline.setMarkerTime(kDataStart.plus({ days: 2 }));
     }
 
-    it("puts a placed marker in the Tab order, between Next and the thumb", () => {
+    it("puts a placed marker in the Tab order, after the selected event's delete and before the thumb", () => {
       provideData({ eventCount: 3, seismogram: true });
       (model.content as TimelineContentModelType).selectEvent(1);
       placeAMarker();
@@ -350,11 +359,12 @@ describe("TimelineComponent", () => {
       const next = screen.getByRole("button", { name: "Next" });
       const marker = screen.getByRole("slider", { name: "Time marker" });
       const del = screen.getByRole("button", { name: "Delete marker" });
+      const deleteEvent = screen.getByRole("button", { name: "Delete Event 2" });
       const thumb = screen.getByRole("slider", { name: "Timeline scroll position" });
 
       const trap = createFocusTrap(api!);
       act(() => trap.enterTrap());
-      expect(pressTab(6)).toEqual([info, prev, next, marker, del, thumb]);
+      expect(pressTab(7)).toEqual([info, prev, next, deleteEvent, marker, del, thumb]);
       trap.destroy();
     });
 
@@ -416,6 +426,17 @@ describe("TimelineComponent", () => {
       return { plot, title, dragHandle, fullTimeline };
     }
 
+    it("cancels event creation when the tile is deselected", () => {
+      const timeline = model.content as TimelineContentModelType;
+      renderInTile();
+      act(() => { timeline.startCreatingEvent(); });
+      expect(timeline.isCreatingEvent).toBe(true);
+
+      act(() => { stores.ui.setSelectedTileId("other-tile"); });
+
+      expect(timeline.isCreatingEvent).toBe(false);
+    });
+
     it("leaves a press on the drag handle to the handle's own selection", () => {
       const { dragHandle } = renderInTile();
       fireEvent.pointerDown(dragHandle, { shiftKey: true });
@@ -468,6 +489,8 @@ describe("TimelineComponent", () => {
     function renderTwoPanes() {
       const paneContent = TimelineContentModel.create();
       const paneModel = TileModel.create({ content: paneContent });
+      // Only a selected tile keeps an event being created.
+      stores.ui.setSelectedTileId(paneModel.id);
       render(
         <ModalProvider>
           <Provider stores={stores}>
@@ -513,10 +536,34 @@ describe("TimelineComponent", () => {
 
     it("steps Next over the types the reader's pane has switched off", () => {
       const { paneContent, inPane } = renderTwoPanes();
+      act(() => paneContent.selectEvent(0));
       fireEvent.click(inPane("my-work").getByRole("checkbox", { name: "Noise" }));
       fireEvent.click(inPane("my-work").getByRole("button", { name: "Next" }));
 
       expect(paneContent.selectedEventIndex).toBe(2);
+    });
+
+    it("disables Prev and Next in the reader's pane while the editable pane creates an event", () => {
+      const { paneContent, inPane } = renderTwoPanes();
+      act(() => paneContent.selectEvent(1));
+      act(() => paneContent.startCreatingEvent());
+      expect(inPane("my-work").getByRole("button", { name: "Prev" })).toBeDisabled();
+      expect(inPane("my-work").getByRole("button", { name: "Next" })).toBeDisabled();
+      expect(inPane("workspace").getByRole("button", { name: "Next" })).toBeEnabled();
+    });
+
+    it("announces the event Next selects, after cancelling the one being created", () => {
+      jest.useFakeTimers();
+      try {
+        const { paneContent, inPane } = renderTwoPanes();
+        act(() => paneContent.selectEvent(0));
+        act(() => paneContent.startCreatingEvent());
+        fireEvent.click(inPane("workspace").getByRole("button", { name: "Next" }));
+        act(() => { jest.advanceTimersByTime(kAnnounceDelayMs); });
+        expect(screen.getByTestId("workspace")).toHaveTextContent("Event creation cancelled. Event 2 selected.");
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 });

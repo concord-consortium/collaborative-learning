@@ -48,6 +48,12 @@ describe("the per-project deploy env files", () => {
     expect(readEnvFile(name).AI_PROMPT_TEXT_LOGGING).toBe("off");
   });
 
+  // Holding a project to one release means setting both values there and changing this test on purpose.
+  it.each([...projectFiles, ".env.example"])("%s leaves the Learn release to ForeverLearning", (name) => {
+    const env = readEnvFile(name);
+    expect([env.FL_LEARN_MODE, env.FL_LEARN_COMPOSITION_HASH]).toEqual(["", ""]);
+  });
+
   it(".env.example documents every declared non-secret param", () => {
     const example = Object.keys(readEnvFile(".env.example"));
     expect(stringParams.filter((param) => !example.includes(param))).toEqual([]);

@@ -3,6 +3,7 @@ import { addAttributeToDataSet, addCasesToDataSet, DataSet, IDataSet } from "../
 import { evaluateFormulas } from "../../models/formula/formula-test-harness";
 import { SharedDataSet } from "../../models/shared/shared-data-set";
 import { addEventNumberColumn, kEventNumberAttrName } from "./event-number-column";
+import { addStudentEvent, deleteEvent } from "./events-table";
 
 interface TestEvent { windowStart: string; windowEnd?: string; eventType?: string }
 
@@ -109,5 +110,57 @@ describe("the Event Number column", () => {
     const numberAttrId = dataSet.attrFromName(kEventNumberAttrName)!.id;
     dataSet.setCanonicalCaseValues([{ __id__: dataSet.cases[0].__id__, [numberAttrId]: 99 }]);
     expect(numbers(dataSet)).toEqual(["1", "2"]);
+  });
+
+  // The Timeline numbers only the events it draws, and it draws no deleted one.
+  it("leaves a deleted event unnumbered and closes up the numbers after it", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(2) }, { windowStart: at(3) }]);
+    deleteEvent(dataSet, dataSet.cases[1].__id__, Date.UTC(2026, 11, 24));
+    expect(numbers(dataSet)).toEqual(["1", "", "2"]);
+  });
+
+  it("skips deleted events when it numbers a table that already has some", () => {
+    const sharedDataSet = SharedDataSet.create();
+    const dataSet: IDataSet = sharedDataSet.dataSet;
+    ["eventType", "windowStart", "windowEnd", "deletedAt"].forEach(name => addAttributeToDataSet(dataSet, { name }));
+    addCasesToDataSet(dataSet, [
+      { eventType: "Earthquake", windowStart: at(1), windowEnd: at(1, 30), deletedAt: "2026-12-24T00:00:00.000Z" },
+      { eventType: "Noise", windowStart: at(2), windowEnd: at(2, 30), deletedAt: "" }
+    ]);
+    addEventNumberColumn(dataSet);
+    evaluateFormulas(sharedDataSet);
+    expect(numbers(dataSet)).toEqual(["", "1"]);
+  });
+
+  it("skips deleted events when a linked Table added the deletedAt column before any delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(2) }]);
+    addAttributeToDataSet(dataSet, { name: "deletedAt" });
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    expect(numbers(dataSet)).toEqual(["", "1"]);
+  });
+
+  // A row added once the column exists has no deletedAt value at all, not an empty one.
+  it("numbers an event added after a delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }, { windowStart: at(3) }]);
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    addStudentEvent(dataSet, {
+      windowStartMs: Date.parse(at(2)), windowEndMs: Date.parse(at(2, 30)), eventType: "Noise", createdAtMs: 0
+    });
+    expect(numbers(dataSet)).toEqual(["", "2", "1"]);
+  });
+
+  it("follows a column renamed after a delete", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(3) }, { windowStart: at(1) }, { windowStart: at(2) }]);
+    deleteEvent(dataSet, dataSet.cases[2].__id__, Date.UTC(2026, 11, 24));
+    dataSet.setAttributeName(dataSet.attrFromName("windowStart")!.id, "start");
+    expect(dataSet.attrFromName(kEventNumberAttrName)!.formula.display).toContain("rank(start,");
+    expect(numbers(dataSet)).toEqual(["2", "1", ""]);
+  });
+
+  it("leaves a formula someone has changed alone when the first event is deleted", () => {
+    const dataSet = eventsDataSet([{ windowStart: at(1) }]);
+    dataSet.attrFromName(kEventNumberAttrName)!.setFormula("rank(windowEnd)");
+    deleteEvent(dataSet, dataSet.cases[0].__id__, Date.UTC(2026, 11, 24));
+    expect(dataSet.attrFromName(kEventNumberAttrName)!.formula.display).toBe("rank(windowEnd)");
   });
 });

@@ -15,7 +15,7 @@ This document specifies the shared model and global services for working with se
 
 Three parts, each with a single responsibility:
 
-1. **Raw Data Fetcher** — makes a single HTTP request to EarthScope's dataselect endpoint, returns a `Response`. No caching, no parsing. Lives in `shared/seismic/earthscope-client.ts` alongside the existing metadata fetcher.
+1. **Raw Data Fetcher** — makes a single HTTP request to EarthScope's dataselect endpoint, returns a `Response`. Keeps no cache of its own (the caller chooses how the request uses the browser's), and does no parsing. Lives in `shared/seismic/earthscope-client.ts` alongside the existing metadata fetcher.
 
 2. **Envelope Tile Fetcher** — fetches a single envelope tile from S3, decodes gzipped Int16 buffers. No caching, no dequantization. Lives in `shared/seismic/envelopes/envelope-fetcher.ts`.
 
@@ -47,6 +47,7 @@ fetchRawSeismicData(
   endTime: string,          // ISO 8601
   options?: {
     baseUrl?: string,       // proxy URL, defaults to CloudFront proxy
+    cache?: RequestCache,   // how the request uses the browser's cache
     signal?: AbortSignal    // for cancellation by caller
   }
 ): Promise<Response>
@@ -55,13 +56,15 @@ fetchRawSeismicData(
 ### Responsibilities
 
 - Construct the FDSN dataselect URL with query params
-- Make a single `fetch()` call through the CloudFront proxy, passing `signal` to `fetch()` for cancellation support
+- Make a `fetch()` call through the CloudFront proxy, passing `signal` to `fetch()` for cancellation support
+- Choose the proxy path from the range's end time: `cached`, which CloudFront keeps for a year, once the range ended at least a week ago, and `live`, which it keeps for minutes, before that. The two paths share CloudFront's stored replies, so times are sent without milliseconds on `cached` and with them on `live`, which keeps the URLs apart. `fetchAvailability` chooses the same way
+- If a `"force-cache"` request returns an error, ask once more with `"reload"`, since the browser stores error responses too and would otherwise keep returning the same one
 - Validate the HTTP response (throw on non-2xx)
 - Return the `Response` object
 
 ### Not responsible for
 
-Parsing, caching, chunking, retries, concurrency. Those are caller concerns.
+Parsing, caching, chunking, other retries, concurrency. Those are caller concerns.
 
 ### Why return Response instead of ArrayBuffer
 
