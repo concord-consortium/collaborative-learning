@@ -361,11 +361,17 @@ describe("buildContextPacket carries the tiles inside a Question tile", () => {
 
     const programOnly = docWithQuestion();
     programOnly.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
-    expect(question(programOnly)).toEqual({ kind: "Question", tile_ids: ["tile-df-1"] });
+    expect(question(programOnly)).toEqual({ kind: "Question", tile_ids: ["tile-df-1"], tiles_omitted: 2 });
 
     const none = docWithQuestion();
     none.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - build(aDocument()).bytes);
-    expect(question(none)).toEqual({ kind: "Question" });
+    expect(question(none)).toEqual({ kind: "Question", tile_ids: [], tiles_omitted: 3 });
+  });
+
+  it("tells a question with nothing inside it from one whose tiles were left out", () => {
+    const doc = docWithQuestion();
+    doc.tileMap["tile-q-1"].content.rowOrder = ["q-3"];
+    expect(build(doc).packet.workspace_state!.tiles[0].content).toEqual({ kind: "Question", tile_ids: [] });
   });
 
   it("keeps a tile that is also in one of the document's own rows when the question's tiles do not fit", () => {

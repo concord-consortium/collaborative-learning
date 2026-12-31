@@ -150,7 +150,8 @@ describe("learnContext", () => {
     fillToNearCap(source, notes);
     const result = learnContext(source);
     expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-q", "tile-1"]);
-    expect(result.workspace_state?.tiles[0].content).toEqual({ kind: "Question", tile_ids: ["tile-1"] });
+    expect(result.workspace_state?.tiles[0].content)
+      .toEqual({ kind: "Question", tile_ids: ["tile-1"], tiles_omitted: 1 });
   });
 
   it("drops a text tile before a program that comes after it", () => {

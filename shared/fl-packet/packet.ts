@@ -181,7 +181,7 @@ function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles
       const inside = questionTileRows(model?.content, opts.content?.tileMap).flat()
         .filter(inner => inner.content?.type !== "Question");
       inside.forEach(inner => addTile(inner, true));
-      if (inside.length) insideQuestion.set(model.id, inside.map(inner => inner.id));
+      if (model?.content?.type === "Question") insideQuestion.set(model.id, inside.map(inner => inner.id));
     }
   }
 
@@ -189,11 +189,17 @@ function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles
   const tiles = kept.map(k => k.tile);
   // The tiles follow their question with nothing to mark where it ends, so the question lists the
   // ones it holds. Only those the packet carries: an id that resolves to nothing reads as a tile
-  // the reader failed to find.
+  // the reader failed to find. The rest are counted, so a question whose tiles were left out does
+  // not read as an empty one.
   const keptIds = new Set(tiles.map(tile => tile.tile_id));
   for (const tile of tiles) {
-    const tileIds = insideQuestion.get(tile.tile_id)?.filter(id => keptIds.has(id));
-    if (tileIds?.length) (tile.content as Record<string, unknown>).tile_ids = tileIds;
+    // `added` holds every tile that belongs in a packet, so placeholders are not counted as left out.
+    const inside = insideQuestion.get(tile.tile_id)?.filter(id => added.has(id));
+    if (!inside) continue;
+    const content = tile.content as Record<string, unknown>;
+    content.tile_ids = inside.filter(id => keptIds.has(id));
+    const out = inside.length - (content.tile_ids as string[]).length;
+    if (out > 0) content.tiles_omitted = out;
   }
   const tilesOut = allTiles.length - kept.length + embeddedOut;
   if (tilesOut > 0) {

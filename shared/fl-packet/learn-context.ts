@@ -60,13 +60,14 @@ export function learnContext(source: ContextPacket) {
     out.add(index);
     const remaining = all.filter((_, i) => !out.has(i));
     const tileIds = new Set(remaining.map(tile => tile.tile_id));
-    // A Question tile lists the tiles inside it, and a dropped tile comes out of that list.
+    // A Question tile lists the tiles inside it. A dropped tile comes out of that list and is counted there.
     const tiles = remaining.map(tile => {
-      const inside = (tile.content as {tile_ids?: string[]}).tile_ids;
-      if (!inside) return tile;
-      const content: Record<string, unknown> = {...tile.content, tile_ids: inside.filter(id => tileIds.has(id))};
-      if (!(content.tile_ids as string[]).length) delete content.tile_ids;
-      return {...tile, content} as typeof tile;
+      const {tile_ids: inside, tiles_omitted: earlierOut = 0} =
+        tile.content as {tile_ids?: string[]; tiles_omitted?: number};
+      const left = inside?.filter(id => tileIds.has(id));
+      if (!inside || !left || left.length === inside.length) return tile;
+      return {...tile, content: {...tile.content, tile_ids: left,
+        tiles_omitted: earlierOut + inside.length - left.length}} as typeof tile;
     });
     const nodesOf = (from: typeof tiles) => new Set(from.flatMap(tile =>
       tile.type === "Dataflow" ? ((tile as ProjectedDataflowTile).content.nodes ?? []).map(node => node.id) : []));
