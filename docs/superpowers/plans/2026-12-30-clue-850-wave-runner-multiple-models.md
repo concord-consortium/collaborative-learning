@@ -457,7 +457,6 @@ In `.volatile`, remove `selectedModelMetadata` and `modelLoadError` and add:
 In the second `.views` block (the one with `hasStationData`), add:
 
 ```ts
-    /** Whether any model is selected. */
     get hasSelectedModels() {
       return self.selectedModelUrls.size > 0;
     },
