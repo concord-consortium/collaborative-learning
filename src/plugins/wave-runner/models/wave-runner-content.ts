@@ -383,10 +383,7 @@ export const WaveRunnerContentModel = TileContentModel
         for (const model of models) {
           currentModelLabel = model.label;
           self.currentModelUrl = model.metadataUrl;
-          // Each model counts its own days.
-          self.chunksProcessed = 0;
-          self.chunksTotal = 0;
-          self.isDayInProgress = false;
+          self.updateChunkProgress(0, rangeDays);
 
           const metadata: ModelMetadata = yield self.ensureModelMetadata(model.metadataUrl);
           if (!isAlive(self)) return;

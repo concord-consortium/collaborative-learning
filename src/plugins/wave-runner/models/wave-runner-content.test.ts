@@ -993,7 +993,7 @@ describe("WaveRunnerContent", () => {
           });
           await content.runModel();
 
-          expect(progressAtStart).toEqual([0, 0]);
+          expect(progressAtStart).toEqual([0, 3]);
         });
 
         describe("when the tile is deleted", () => {
@@ -1134,6 +1134,23 @@ describe("WaveRunnerContent", () => {
           ["Traffic Model: ", 0], ["Traffic Model: ", 1], ["Traffic Model: ", 2],
         ]);
         expect(content.runStatusPrefix).toBe("");
+      });
+
+      // The status reads "day 1 of ?" while the total is 0. Loading a model's earlier events is
+      // the first thing a run waits on for each model, before the processor reports any progress.
+      it("knows the range's day count from the start of each model", async () => {
+        const { content } = setupTwoModelRun();
+        const seen: Array<[string, number, number]> = [];
+        const recordProgress = async () => {
+          seen.push([content.runStatusPrefix, content.chunksProcessed, content.chunksTotal]);
+          return [];
+        };
+        (loadEvents as jest.Mock).mockImplementationOnce(recordProgress).mockImplementationOnce(recordProgress);
+        jest.spyOn(SeismicModelRunner.prototype, "processChunk").mockResolvedValue([]);
+
+        await content.runModel();
+
+        expect(seen).toEqual([["Earthquake Model: ", 0, 3], ["Traffic Model: ", 0, 3]]);
       });
 
       it("writes every model's events to the one table when the last model finishes", async () => {
