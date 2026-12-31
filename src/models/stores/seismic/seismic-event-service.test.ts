@@ -272,7 +272,7 @@ describe("getUncoveredRanges", () => {
       expect(await getUncoveredRanges(stationData, model, day, settledAt)).toEqual([day]);
     });
 
-    it("counts settled coverage from then on", async () => {
+    it("counts settled coverage once the day has settled", async () => {
       await markCovered(stationData, model, day, false);
       await markCovered(stationData, model, day, true);
       expect(await getUncoveredRanges(stationData, model, day, settledAt)).toEqual([]);

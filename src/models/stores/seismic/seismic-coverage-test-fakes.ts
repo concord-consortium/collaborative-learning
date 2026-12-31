@@ -3,8 +3,7 @@ import {
 } from "../../../../shared/seismic/envelopes/envelope-coverage";
 import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
-// The DayDownloadService specifier is type-only: erased at runtime, so requireActual-ing
-// this module inside a jest.mock factory never loads anything extra mid-mock.
+// The DayDownloadService specifier is type-only, so it is erased at runtime.
 import { DONE, type DayDownloadService } from "./seismic-download-service";
 
 /**
@@ -47,7 +46,8 @@ export type FakeModelRunner = ReturnType<typeof makeFakeModelRunner>;
 
 /**
  * Envelope tiles as listEnvelopeTiles returns them, all uploaded at one time: by default one
- * that counts as settled data for any day more than a week old.
+ * late enough to count as settled data for any day whose data has settled by now. The default
+ * follows the real clock once that passes SETTLED_DAY_FILES_START_SEC.
  */
 export function makeTileUploads(
   indices: Iterable<number> = [], uploadedAtSec = Math.max(Date.now() / 1000, SETTLED_DAY_FILES_START_SEC)

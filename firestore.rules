@@ -979,13 +979,14 @@ service cloud.firestore {
     // seismic event database (see docs/seismic/event-database-design.md)
     // Anonymous users are allowed to read and contribute (see design doc Decision).
     //
-    // Note: future collectionGroup("events") queries would additionally need a
-    // `match /{path=**}/events/{eventId}` rule; without one they'll be denied.
-    // The {version} segment tracks EVENT_LAYOUT_VERSION (shared/seismic/event-database.ts);
+    // Note: future collectionGroup("events") or collectionGroup("settledEvents") queries would
+    // each additionally need a rule such as `match /{path=**}/events/{eventId}`; without one
+    // they'll be denied.
+    // The {version} segment tracks EVENT_LAYOUT_VERSION (shared/seismic/models/event-database.ts);
     // rules are version-agnostic so a layout bump doesn't require a rules deploy.
     //
-    // Results computed from settled data go in settledEvents and settledCoverage; all others, which
-    // a settled result replaces, go in events and coverage. Each pair has the same rules.
+    // settledEvents and settledCoverage have the same rules as events and coverage (see
+    // "Provisional and settled results" in the design doc).
     match /services/seismic/versions/{version}/stations/{station}/locations/{location}/channels/{channel}/models/{model} {
 
       function isValidSeismicEvent() {

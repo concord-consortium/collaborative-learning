@@ -75,7 +75,7 @@ describe("tileCoversDay", () => {
     expect(tileCoversDay(earlyUpload, dayEnd, settledAt - 1)).toBe(true);
   });
 
-  it("counts only a tile uploaded from settled data after that", () => {
+  it("counts only a tile uploaded from settled data once the day has settled", () => {
     expect(tileCoversDay(earlyUpload, dayEnd, settledAt)).toBe(false);
     expect(tileCoversDay(settledAt - 1, dayEnd, settledAt + SECONDS_PER_DAY)).toBe(false);
     expect(tileCoversDay(settledAt, dayEnd, settledAt + SECONDS_PER_DAY)).toBe(true);

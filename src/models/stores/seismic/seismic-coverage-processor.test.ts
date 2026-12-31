@@ -140,12 +140,12 @@ describe("processUncoveredRanges", () => {
       .toBeLessThan((markCovered as jest.Mock).mock.invocationCallOrder[0]);
   });
 
-  describe("when a day's data hasn't settled", () => {
+  describe("settled and provisional results", () => {
     const feb1SettledSec = dayRange(feb1Day).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
 
     afterEach(() => jest.restoreAllMocks());
 
-    it("saves its events and coverage as provisional, including an empty day's", async () => {
+    it("saves an unsettled day's events and coverage as provisional, including an empty day's", async () => {
       // One second before Feb 1's results count as settled; Feb 2 is a day further off.
       jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec - 1) * 1000);
       const fakeService = makeFakeDownloadService([feb1Day]);
@@ -163,14 +163,21 @@ describe("processUncoveredRanges", () => {
       expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), false);
     });
 
-    it("saves them as settled once it has", async () => {
+    it("decides for each day of a run whether its events and coverage are settled", async () => {
+      // Feb 1 has just settled; Feb 2 is a day short of it.
       jest.spyOn(Date, "now").mockReturnValue(feb1SettledSec * 1000);
-      const fakeService = makeFakeDownloadService([feb1Day]);
-      await processUncoveredRanges({
-        ...makeOptions(fakeService), uncovered: [{ start: feb1Sec, end: feb1Sec + SECONDS_PER_DAY }],
+      const fakeService = makeFakeDownloadService([feb1Day, feb1Day + 1]);
+      const runner = makeFakeModelRunner();
+      const evt = makeEvent(Date.UTC(2026, 1, 1, 1));
+      runner.processChunk.mockImplementation(async (_seismogram: any, callbacks: any) => {
+        callbacks.onEvents([evt]);
+        return [];
       });
+      await processUncoveredRanges({ ...makeOptions(fakeService, runner), uncovered: [threeDayRange] });
 
+      expect((writeEvents as jest.Mock).mock.calls.map(call => call[3])).toEqual([true, false]);
       expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), false);
     });
   });
 

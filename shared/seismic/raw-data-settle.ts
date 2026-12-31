@@ -42,8 +42,8 @@ export const FIRST_RAW_COPY_SEC = utcDay(2026, 3, 1);
 
 /**
  * Whether a provisional result, one that isn't known to come from settled data, still stands at
- * `nowSec`. It does while its data is unsettled, since nothing better can be computed yet, and
- * for good when its data settled before any copy was made. Otherwise it is due to be replaced.
+ * `nowSec`. It does until a settled result can be computed (see isSettledResult), and for good
+ * when its data settled before any copy was made. Otherwise it is due to be replaced.
  */
 export function provisionalResultStands(dataEndSec: number, nowSec: number) {
   return !isSettledResult(dataEndSec, nowSec) || isSettledCopy(dataEndSec, FIRST_RAW_COPY_SEC);

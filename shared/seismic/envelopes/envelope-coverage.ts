@@ -15,15 +15,18 @@ export type EnvelopeTileUploads = Map<number, number>;
  * been computed from a day file that was saved before its data settled and kept from then on, so
  * its upload time says nothing about its data. This must be no earlier than the time by which
  * every client in use downloads such a file again before using it; a later time only delays the
- * replacement of those tiles.
+ * replacement of those tiles. The date is an estimate of that time, so move it later if the
+ * release that brings that behavior to every client slips past it.
+ * scripts/seismic/generate-envelopes.ts uploads from files of any age, so after this time it must
+ * be run only on data downloaded once it had settled.
  */
 export const SETTLED_DAY_FILES_START_SEC = utcDay(2027, 1, 31);
 
 /**
  * Whether a tile uploaded at `uploadedAtSec` counts toward covering a day at `nowSec`. Until
  * SETTLED_DAY_FILES_START_SEC every tile counts, because one uploaded then to replace it would
- * not be trusted either. From then on, like any result, a tile stands while the day's data is
- * unsettled and is due to be replaced after that, unless it was itself uploaded from settled data.
+ * not be trusted either. From then on it counts if a provisional result for the day still stands
+ * (see provisionalResultStands), or if its upload time shows it was made from settled data.
  */
 export function tileCoversDay(uploadedAtSec: number, dayEndSec: number, nowSec: number) {
   if (nowSec < SETTLED_DAY_FILES_START_SEC) return true;
@@ -61,9 +64,8 @@ export async function listEnvelopeTiles(
 }
 
 /** Envelope coverage state for each UTC day in [range.start, range.end):
- *  covered when every overlapping L2 tile exists and counts (see tileCoversDay), partial when
- *  some do. So a day whose tiles were uploaded before its data settled reads as uncovered once
- *  it has, and is processed again. */
+ *  covered when every overlapping L2 tile exists and counts at `nowSec` (see tileCoversDay),
+ *  partial when some do. */
 export function classifyEnvelopeDayCoverage(
   tiles: EnvelopeTileUploads, range: TimeRange, nowSec = Date.now() / 1000
 ): Map<number, DayCoverageState> {

@@ -43,11 +43,9 @@ export function modelPath(stationData: StationData, model: string): string {
     `/channels/${stationData.channel}/models/${model}`;
 }
 
-/**
- * Results are stored twice. Those computed from settled data (see isSettledResult) are final and
- * go in `settledCoverage` and `settledEvents`. All others are provisional and go in `coverage`
- * and `events`; a settled result for the same window replaces them.
- */
+// Results are kept in one of two places. Those computed from settled data (see isSettledResult)
+// are final and go in `settledCoverage` and `settledEvents`. All others are provisional and go in
+// `coverage` and `events`; a settled result for the same window replaces them.
 
 /** Firestore path to a coverage chunk document. */
 export function coveragePath(

@@ -160,10 +160,10 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         updateProgress();
       }
 
-      // Empty days (no data at EarthScope) can never get envelopes; errored days are NOT
-      // counted as processed, so a later run retries them. Count this span's errored/empty
-      // days via the live service arrays first, then fold them into skippedDays so they
-      // survive the next span's ensureRange reset.
+      // Empty days (no data at EarthScope) have nothing to upload, and errored days are NOT
+      // counted as processed, so both stay missing and a later run tries them again. Count
+      // this span's errored/empty days via the live service arrays first, then fold them into
+      // skippedDays so they survive the next span's ensureRange reset.
       updateProgress();
       skippedDays += downloadService.erroredDays.length + downloadService.emptyDays.length;
     }

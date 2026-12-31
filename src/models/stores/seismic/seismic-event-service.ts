@@ -17,9 +17,9 @@ import { encodeLocation, getStationPrefix } from "../../../../shared/seismic/sta
 
 /**
  * Mark a (window-aligned) time range as processed, as settled or provisional coverage. One
- * transaction per 30-day chunk.
- * Call this only after the corresponding writeEvents has succeeded: marking coverage
- * first would permanently skip those windows' events if the event write fails.
+ * transaction per 30-day chunk. Call this only after the corresponding writeEvents has
+ * succeeded: marking coverage first would skip those windows' events if the event write fails,
+ * for good if the coverage is settled.
  */
 export async function markCovered(
   stationData: StationData, model: string, range: TimeRange, settled: boolean
@@ -66,9 +66,8 @@ async function fetchCoverage(
 }
 
 /**
- * Fetch coverage for a range and return its uncovered sub-ranges. A provisional window counts as
- * covered only while its result stands, so a day processed before its data settled comes back
- * as uncovered once it has.
+ * Fetch both kinds of coverage for a range and return the sub-ranges that neither covers at
+ * `nowSec` (see currentCoverage).
  */
 export async function getUncoveredRanges(
   stationData: StationData, model: string, range: TimeRange, nowSec = Date.now() / 1000
