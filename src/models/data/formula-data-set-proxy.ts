@@ -17,23 +17,21 @@ import { types } from "mobx-state-tree";
 import { IAttribute } from "./attribute";
 import { ICase, IDataSet } from "./data-set";
 
-const dashReplacement = "_D_A_S_H_";
-
-function replaceDashesInId(id: string): string {
-  // Replace dashes with a unique string that is unlikely to appear in attribute IDs
-  // This is necessary because mathjs does not allow dashes in variable names.
-  // We use a unique string so that we can reverse the process later.
-  return id.replace(/-/g, dashReplacement);
+// The formula engine names an attribute by its id inside a mathjs expression, where an id such as
+// "aB3-xY9" or Dataflow's "aB3xY9*node-1" would be read as arithmetic. So every character that is
+// not a letter or digit is spelled as its hex code between underscores. The underscore is spelled
+// out too, which is what makes this reversible for any id.
+function formulaSafeId(id: string): string {
+  return id.replace(/[^A-Za-z0-9]/g, char => `_${char.codePointAt(0)!.toString(16)}_`);
 }
 
-function restoreDashesInId(id: string): string {
-  // Reverse the dash replacement
-  return id.replace(new RegExp(dashReplacement, "g"), "-");
+function idFromFormulaSafeId(id: string): string {
+  return id.replace(/_([0-9a-f]+)_/g, (_match, hex) => String.fromCodePoint(parseInt(hex, 16)));
 }
 
 function getFormulaAttribute(attr: IAttribute): IFormulaAttribute {
   return  {
-    id: replaceDashesInId(attr.id),
+    id: formulaSafeId(attr.id),
     name: attr.name || "",
     title: attr.name || "",
     formula: attr.formula,
@@ -126,7 +124,7 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
   get attrNameMap() {
     const attrNameMap = observable.map<string, string>({}, { name: "attrNameMap" });
     self.dataSet.attributes.forEach(attr => {
-      attrNameMap.set(attr.name, replaceDashesInId(attr.id));
+      attrNameMap.set(attr.name, formulaSafeId(attr.id));
     });
     return attrNameMap;
   },
@@ -138,10 +136,10 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
     return self.dataSet.attributes.map(getFormulaAttribute);
   },
   getValue(caseID: string, attributeID: string) {
-    return self.dataSet.getValue(caseID, restoreDashesInId(attributeID));
+    return self.dataSet.getValue(caseID, idFromFormulaSafeId(attributeID));
   },
   attrFromID(attrId: string): IFormulaAttribute | undefined {
-    const attr = self.dataSet.attrFromID(restoreDashesInId(attrId));
+    const attr = self.dataSet.attrFromID(idFromFormulaSafeId(attrId));
     return attr ? getFormulaAttribute(attr) : undefined;
   },
   validateCases() {
@@ -152,7 +150,7 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
     return undefined;
   },
   getAttribute(id: string): IFormulaAttribute | undefined {
-    const attr = self.dataSet.attrFromID(restoreDashesInId(id));
+    const attr = self.dataSet.attrFromID(idFromFormulaSafeId(id));
     return attr ? getFormulaAttribute(attr) : undefined;
   },
   getCollectionIndex(collectionId?: string): number {
@@ -184,7 +182,7 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
   // CHECKME: this might need to return numeric values when
   // that is what CODAP would do
   getValueAtItemIndex(index: number, attributeID: string): string | undefined {
-    const attr = self.dataSet.attrFromID(restoreDashesInId(attributeID));
+    const attr = self.dataSet.attrFromID(idFromFormulaSafeId(attributeID));
     if (attr) {
       return attr.strValues[index];
     }
@@ -214,7 +212,7 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
   },
   attrIDFromName(name: string): string | undefined {
     const attr = self.dataSet.attrFromName(name);
-    return attr ? replaceDashesInId(attr.id) : undefined;
+    return attr ? formulaSafeId(attr.id) : undefined;
   }
 }))
 .views(self => ({
@@ -231,12 +229,11 @@ const FormulaDataSetProxy = types.model("FormulaDataSetProxy", {
 }))
 .actions(self => ({
   setCaseValues(cases: IFormulaCase[]) {
-    // Replace dashes in the attribute IDs
     const transformedCases = cases.map((c) => {
       // Create a new case object with transformed attribute IDs
       const newCase: IFormulaCase = { __id__: c.__id__ };
       Object.keys(c).forEach((key) => {
-        newCase[restoreDashesInId(key)] = c[key];
+        newCase[idFromFormulaSafeId(key)] = c[key];
       });
       return newCase;
     });
