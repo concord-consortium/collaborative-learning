@@ -37,24 +37,25 @@ export function generateMarkdownTable(headers: string[], rows: string[][]): stri
 }
 
 /**
- * The stored value and unit, unless the variable is computed. Once a variable has inputs, tiles show
- * a value and unit computed from its expression and ignore any stored ones, which can be left over
- * from before the inputs were connected.
+ * The stored fields that apply to a variable: its expression if it has inputs, otherwise its value
+ * and unit. The document keeps the others when inputs are connected or removed, so they can be stale.
  */
-export function usedValueAndUnit(variable: NormalizedVariable): { value?: number, unit?: string } {
-  return variable.inputs?.length ? {} : { value: variable.value, unit: variable.unit };
+export function usedFields(
+  { inputs, expression, value, unit }: NormalizedVariable
+): Pick<NormalizedVariable, "expression" | "value" | "unit"> {
+  return inputs?.length ? { expression } : { value, unit };
 }
 
 const variableHeaders = ["id", "Name", "Display Name", "Description", "Expression", "Value", "Unit"];
 export function generateVariablesMarkdownTable(variables: NormalizedVariable[]) {
   return generateMarkdownTable(variableHeaders, variables.map(variable => {
-    const { value, unit } = usedValueAndUnit(variable);
+    const { expression, value, unit } = usedFields(variable);
     return [
       variable.id || "",
       variable.name || "",
       variable.displayName || "",
       variable.description || "",
-      variable.expression || "",
+      expression || "",
       value !== undefined ? `${value}` : "",
       unit || ""
     ];

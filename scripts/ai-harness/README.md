@@ -653,7 +653,8 @@ judgement about how to group a result, not a claim about what the document conta
 - **`text-only`** skips a document whose summary would carry no student work — the thing a text run
   measures. That question is broader than "does a tile hold typed text". A tile also counts when its
   summarizer describes it in detail (a `full` or `partial` handler) *and* it actually holds
-  something to describe: a drawing with at least one object, a graph with at least one layer. A
+  something to describe: a drawing with at least one object, a flowchart with at least one shape, a
+  diagram with at least one variable, a graph with an adornment or an assigned attribute. A
   `stub` or `fallback` type never counts, whatever it holds; its summary is a sentence or a property
   dump. This is production's rule, in `summaryCarriesStudentWork` on the shared classifier, and the
   harness reads the same field so a run measures the request production would actually send.

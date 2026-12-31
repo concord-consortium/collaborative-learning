@@ -154,7 +154,7 @@ export type TileMap = Record<string, ITileModelSnapshotOut>;
 
 export interface TileHandlerBaseParams {
   dataSets: NormalizedDataSet[];
-  // Every shared variable in the document. A variable's tileIds say which tiles use it.
+  // Every shared variable in the document. A variable's tileIds are the tiles linked to its shared model.
   variables?: NormalizedVariable[];
   headingLevel: number;
   options: AiSummarizerOptions;

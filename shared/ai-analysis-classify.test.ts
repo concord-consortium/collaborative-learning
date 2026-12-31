@@ -236,6 +236,10 @@ describe("instance-level checks", () => {
     const filled = slate("hi");
     expect(textTileHasContent({ type: "Text", format: "slate", text: empty })).toBe(false);
     expect(textTileHasContent({ type: "Text", format: "slate", text: filled })).toBe(true);
+    const chip = JSON.stringify({ object: "value", document: { children: [
+      { type: "paragraph", children: [{ type: "m2s-variable", reference: "v1", children: [{ text: "" }] }] }
+    ] } });
+    expect(textTileHasContent({ type: "Text", format: "slate", text: chip })).toBe(true);
   });
 
   it("counts a Drawing tile only when it has text objects that say something", () => {
@@ -250,10 +254,11 @@ describe("instance-level checks", () => {
     expect(flowchartTileHasText({ nodes: shape(""), wires: {} })).toBe(false);
     expect(flowchartTileHasText({ nodes: shape(" \n "), wires: {} })).toBe(false);
     expect(flowchartTileHasText({ nodes: shape("Start"), wires: {} })).toBe(true);
-    const wire = (toNode: string) => ({ w1: { id: "w1", fromNode: "n1", toNode, text: "yes" } });
-    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("n1") })).toBe(true);
+    const wire = (fromNode: string, toNode: string) => ({ w1: { id: "w1", fromNode, toNode, text: "yes" } });
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("n1", "n1") })).toBe(true);
     // The summary leaves out a wire to a deleted shape, so its label doesn't count.
-    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("gone") })).toBe(false);
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("n1", "gone") })).toBe(false);
+    expect(flowchartTileHasText({ nodes: shape(""), wires: wire("gone", "n1") })).toBe(false);
     expect(flowchartTileHasText({})).toBe(false);
   });
 

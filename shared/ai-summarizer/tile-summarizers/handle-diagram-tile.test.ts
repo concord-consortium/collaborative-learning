@@ -7,7 +7,7 @@ function diagramTile(diagramNodes: Record<string, any>, documentVariables?: any[
 
 const inDiagram = { tileIds: ["d1"] };
 const variables = [
-  { id: "v-m", name: "mass", unit: "kg", value: 0, ...inDiagram },
+  { id: "v-m", name: "mass", unit: "kg", value: 0, inputs: [], ...inDiagram },
   { id: "v-a", name: "accel", displayName: "Acceleration", unit: "m/s^2", value: 3, ...inDiagram },
   { id: "v-f", name: "force", unit: "kg", value: 10, expression: "mass * accel", description: "Push \"hard\"",
     inputs: ["v-m", "v-a"], ...inDiagram },
@@ -29,16 +29,22 @@ describe("handleDiagramTile", () => {
     expect(handleDiagramTile(diagramTile({}))).toBe("This tile contains an empty variable diagram.");
   });
 
-  it("lists each shown variable with its name, value, unit and escaped expression", () => {
+  it("lists each shown variable with its name, value and unit", () => {
     const result = handleDiagramTile(diagramTile(nodes, variables));
     expect(result).toContain('"v-m" [name="mass", value="0", unit="kg"];');
     expect(result).toContain('"v-a" [name="accel", displayName="Acceleration", value="3", unit="m/s^2"];');
-    expect(result).not.toContain('"v-hidden" [');
+    expect(result).not.toContain('v-hidden');
   });
 
   it("leaves out a computed variable's stored value and unit, which the diagram ignores", () => {
     const result = handleDiagramTile(diagramTile(nodes, variables));
     expect(result).toContain('"v-f" [name="force", expression="mass * accel", description="Push \\"hard\\""];');
+  });
+
+  it("leaves out an expression left over from removed inputs", () => {
+    const leftover = { id: "v-f", name: "force", value: 10, expression: "mass * 3", inputs: [], ...inDiagram };
+    const result = handleDiagramTile(diagramTile({ n1: { id: "n1", variable: "v-f" } }, [leftover]));
+    expect(result).toContain('"v-f" [name="force", value="10"];');
   });
 
   it("draws an edge from each input to the variable computed from it, shown in this diagram or not", () => {

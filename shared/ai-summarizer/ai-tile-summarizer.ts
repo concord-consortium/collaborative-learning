@@ -109,7 +109,9 @@ function questionBodyFromInlineTiles(
 // A runtime document has rows/tiles already expanded into rowOrder/rowMap/tileMap -- RowList does
 // that expansion once an authored `tiles` array is loaded into MST, so a live document never has
 // the inlined shape questionBodyFromInlineTiles handles.
-function questionBodyFromRows({ dataSets, variables, tile, headingLevel, tileMap, options }: TileHandlerParams): string {
+function questionBodyFromRows(
+  { dataSets, variables, tile, headingLevel, tileMap, options }: TileHandlerParams
+): string {
   const { rowOrder, rowMap } = tile.model.content;
   let result = "";
   if (!rowOrder || rowOrder.length < 2) {
@@ -193,11 +195,17 @@ export function tileSummary(params: TileHandlerParams): string {
   const { tile, options } = params;
   const handlers = options.tileHandlers || defaultTileHandlers;
 
-  for (const handler of handlers) {
-    const summary = handler(params);
-    if (summary !== undefined) {
-      return summary;
+  // A tile whose handler throws falls back to the generic description, so that malformed content
+  // doesn't cost the document its whole summary.
+  try {
+    for (const handler of handlers) {
+      const summary = handler(params);
+      if (summary !== undefined) {
+        return summary;
+      }
     }
+  } catch (error) {
+    console.error("Error summarizing tile:", error, tile);
   }
 
   // If none of the handlers returned a result, generate a generic description of the tile content.

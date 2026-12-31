@@ -58,6 +58,7 @@ export const tileCapabilities: Record<string, TileRepresentationCapability> = {
   Drawing: capability(true, "full", true),
   Image: capability(false, "stub", true),
   Geometry: capability(false, "fallback", true),
+  // The names and expressions a student types are stored in the shared variables, not in the tile.
   Diagram: capability(false, "full", true),
   BarGraph: capability(false, "fallback", true),
   DataCard: capability(false, "fallback", true),
@@ -93,7 +94,8 @@ export function textTileHasContent(content: any): boolean {
   if (typeof text !== "string") return false;
   if (content.format === "slate") {
     try {
-      return slateToMarkdown(text).trim().length > 0;
+      // A variable chip holds no text, but the summary shows it.
+      return slateToMarkdown(text, { variableChip: id => id }).trim().length > 0;
     } catch {
       return text.trim().length > 0;
     }
@@ -135,7 +137,7 @@ function tileHoldsSummarizableContent(tileType: string, content: any): boolean {
     case "Drawing": return Array.isArray(content?.objects) && content.objects.length > 0;
     // The handler emits a node per shape, so one shape is one node of student work.
     case "Flowchart": return Object.keys(content?.nodes ?? {}).length > 0;
-    // The handler emits a node per variable the diagram shows, with its formula and inputs.
+    // The handler emits a node per variable the diagram shows, with its expression and inputs.
     case "Diagram": return Object.keys(content?.root?.nodes ?? {}).length > 0;
     // A table's cases live in a shared data set, not in the tile, so there is nothing here to
     // count. It does not matter: a Table is `containsStudentText`, so `hasStudentText` already

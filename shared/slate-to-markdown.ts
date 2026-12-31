@@ -69,8 +69,10 @@ function serializeNode(node: any, options: SlateToMarkdownOptions): string {
     return applyInlineFormatting(node);
   }
 
-  if (node.type === 'm2s-variable' && typeof node.reference === 'string' && options.variableChip) {
-    return options.variableChip(node.reference);
+  if (node.type === 'm2s-variable' && options.variableChip) {
+    // Older documents keep the id in `data`.
+    const reference = node.reference ?? node.data?.reference;
+    if (typeof reference === 'string') { return options.variableChip(reference); }
   }
 
   const children = (node.nodes || node.children || []).map((child: any) => serializeNode(child, options)).join('');

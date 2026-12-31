@@ -1688,6 +1688,11 @@ describe('normalize', () => {
     expect(normalizedModel.variables[1].inputs).toEqual(['v-a']);
   });
 
+  it('ignores inputs that are not a list', () => {
+    const { normalizedModel } = normalize(withVariables([{ id: 'v-a', name: 'a', inputs: {} }]) as any);
+    expect(normalizedModel.variables[0].inputs).toBeUndefined();
+  });
+
   it('leaves labels undefined for a variable that carries none', () => {
     const { normalizedModel } = normalize(withVariables([
       { id: 'v-mode', name: 'simulation_mode_key', displayName: 'Simulation Mode', value: 0 },
@@ -1974,5 +1979,32 @@ describe("documentSummarizer with flowchart, diagram and variable chip tiles", (
   it("leaves a computed variable's stored value and unit out of the Shared Variables table", () => {
     expect(summary).toContain("| v-m | mass |  |  |  | 2 | kg |");
     expect(summary).toContain("| v-f | force |  |  | mass * 3 |  |  |");
+  });
+
+  it("passes variables to the tiles in a document with sections, and to a question's prompt", () => {
+    const { rowMap, tileMap } = content;
+    const sectioned = documentSummarizer({
+      ...content,
+      rowOrder: ["s1", "r1", "s2", "r2"],
+      rowMap: {
+        ...rowMap,
+        s1: { id: "s1", isSectionHeader: true, sectionId: "first" },
+        s2: { id: "s2", isSectionHeader: true, sectionId: "second" }
+      },
+      tileMap: { ...tileMap, qp: { ...tileMap.t1, id: "qp" } }
+    }, {});
+    expect(sectioned).toContain("Section 2 (second)");
+    expect(sectioned.match(/See \[variable force \(v-f\)\]/g)).toHaveLength(2);
+    expect(sectioned).toContain('"v-f" [name="force", expression="mass * 3"];');
+  });
+
+  it("describes a tile generically when its handler throws, keeping the other tiles", () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const f1 = { id: "f1", content: { type: "Flowchart", nodes: { n1: null }, wires: {} } };
+    const result = documentSummarizer({ ...content, tileMap: { ...content.tileMap, f1 } }, {});
+    expect(result).toContain("This tile contains flowchart content.");
+    expect(result).toContain("See [variable force (v-f)]");
+    expect(consoleError).toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

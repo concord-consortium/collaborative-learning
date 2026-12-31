@@ -10,7 +10,14 @@ describe("slateToMarkdown variable chips", () => {
   });
 
   it("renders a chip with the given renderer, inside lists too", () => {
-    const value = slate([{ type: "bulleted-list", children: [{ type: "list-item", children: [{ text: "x " }, chip] }] }]);
+    const item = { type: "list-item", children: [{ text: "x " }, chip] };
+    const value = slate([{ type: "bulleted-list", children: [item] }]);
     expect(slateToMarkdown(value, { variableChip: id => `<${id}>` })).toBe("- x <v1>");
+  });
+
+  it("renders a chip from an older document, which keeps its id in data", () => {
+    const oldChip = { object: "inline", type: "m2s-variable", data: { reference: "v1" }, nodes: [] };
+    const value = slate([{ type: "paragraph", children: [oldChip] }]);
+    expect(slateToMarkdown(value, { variableChip: id => `<${id}>` })).toBe("<v1>");
   });
 });

@@ -262,7 +262,9 @@ export function normalize(model: DocumentContentSnapshotType) {
           displayName: v.displayName,
           expression: v.expression,
           id: v.id,
-          inputs: v.inputs?.filter((input): input is string => typeof input === "string"),
+          inputs: Array.isArray(v.inputs)
+            ? v.inputs.filter((input): input is string => typeof input === "string")
+            : undefined,
           labels: v.labels,
           name: v.name,
           sharedModelId: sharedModel.id ?? id,

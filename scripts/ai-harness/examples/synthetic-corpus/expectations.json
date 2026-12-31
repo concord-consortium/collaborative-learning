@@ -170,7 +170,7 @@
         "requiresVisualRepresentation": true
       },
       "handlerTier": "full",
-      "notes": "One unlabelled shape, so the instance-level check keeps containsStudentText false. The production handler emits a dot node per shape, so the marker the default summary must carry is that node's declaration, which only the handler writes; no summarizer emits the tile's fixtureMarker."
+      "notes": "One unlabeled shape, so the instance-level check keeps containsStudentText false. The production handler emits a dot node per shape, so the marker the default summary must carry is that node's declaration, which only the handler writes; no summarizer emits the tile's fixtureMarker."
     },
     "geometry": {
       "expectDistinctiveInDefaultSummary": false,

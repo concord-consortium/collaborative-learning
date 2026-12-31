@@ -49,7 +49,7 @@ export function handleFlowchartTile({ tile }: TileHandlerParams): string|undefin
 
   if (nodes.length === 0) return "This tile contains an empty flowchart.";
 
-  return "This tile contains a flowchart. Each node is a shape, labelled with the text the student " +
+  return "This tile contains a flowchart. Each node is a shape, labeled with the text the student " +
     "typed in it. Each edge is a wire between two shapes; an edge without `dir` has an arrowhead at " +
     "its target only.\n```dot\n" + flowchartToGraphviz(nodes, wires) + "\n```";
 }

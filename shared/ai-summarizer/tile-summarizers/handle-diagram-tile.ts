@@ -1,18 +1,18 @@
 import { NormalizedVariable, TileHandlerParams } from "../ai-summarizer-types";
-import { usedValueAndUnit } from "../ai-summarizer-utils";
+import { usedFields } from "../ai-summarizer-utils";
 import { escapeDotString } from "./dataflow-to-graphviz";
 
 export function diagramToGraphviz(variableIds: string[], variables: NormalizedVariable[]): string {
   const lines = ["digraph diagram {"];
   variableIds.forEach(id => {
     const variable = variables.find(v => v.id === id);
-    const { value, unit } = variable ? usedValueAndUnit(variable) : {};
+    const { expression, value, unit } = variable ? usedFields(variable) : {};
     const attrs = Object.entries({
       name: variable?.name,
       displayName: variable?.displayName,
       value: value?.toString(),
       unit,
-      expression: variable?.expression,
+      expression,
       description: variable?.description
     })
       .filter(([, attr]) => attr)
@@ -41,7 +41,9 @@ export function handleDiagramTile({ tile, variables = [] }: TileHandlerParams): 
   const tileVariables = variables.filter(v => v.tileIds?.includes(tile.model.id));
   return "This tile contains a variable diagram. Each node is a variable, identified by the same id " +
     "as in the Shared Variables table and in variable chips elsewhere in the document. An edge from " +
-    "one variable to another means the first is an input of the second. A variable with inputs is " +
-    "computed by its expression, which names its inputs by their `name`; an input the expression " +
-    "does not name is connected but unused.\n```dot\n" + diagramToGraphviz(variableIds, tileVariables) + "\n```";
+    "one variable to another means the first is an input of the second; an input with no node of its " +
+    "own is not shown in this diagram. A variable with inputs is computed by its expression, which " +
+    "names its inputs by their `name`; an input the expression does not name is connected but unused. " +
+    "The student sees the computed value, but it is not included here.\n```dot\n" +
+    diagramToGraphviz(variableIds, tileVariables) + "\n```";
 }
