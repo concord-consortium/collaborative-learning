@@ -1,5 +1,6 @@
 import {
-  INormalizedRow, INormalizedTile, TileHandler, TileHandlerBaseParams, TileHandlerParams, TilesHandlerParams
+  INormalizedRow, INormalizedTile, TileHandler, TileHandlerBaseParams, TileHandlerParams, TileMap,
+  TilesHandlerParams
 } from "./ai-summarizer-types";
 import { heading } from "./ai-summarizer-utils";
 import { generateTileDescription } from "./generate-tile-description";
@@ -106,45 +107,43 @@ function questionBodyFromInlineTiles(
   return result;
 }
 
+/**
+ * The tiles in a Question tile's own rows, one array per row, in reading order. They are in the
+ * document's tileMap but reached only through the question's rowOrder, which normalize() does not walk.
+ */
+export function questionTileRows(content: any, tileMap?: TileMap): any[][] {
+  if (content?.type !== "Question") return [];
+  return (content.rowOrder ?? [])
+    .map((rowId: string) => content.rowMap?.[rowId])
+    .filter(Boolean)
+    .map((row: any) => (row.tiles ?? []).map((entry: any) => tileMap?.[entry.tileId]).filter(Boolean));
+}
+
 // A runtime document has rows/tiles already expanded into rowOrder/rowMap/tileMap -- RowList does
 // that expansion once an authored `tiles` array is loaded into MST, so a live document never has
 // the inlined shape questionBodyFromInlineTiles handles.
 function questionBodyFromRows(
   { dataSets, variables, tile, headingLevel, tileMap, options }: TileHandlerParams
 ): string {
-  const { rowOrder, rowMap } = tile.model.content;
+  // The prompt is not stored explicitly in the question tile: it is the first tile of the first row.
+  const [promptRow, ...responseRows] = questionTileRows(tile.model.content, tileMap);
   let result = "";
-  if (!rowOrder || rowOrder.length < 2) {
+  if (responseRows.length === 0) {
     result += "This question does not contain any response tiles.\n\n";
   }
-
-  // The prompt is not stored explicitly in the question tile.
-  // We have to look at the rowOrder and get the first row
-  // Then get that row from the rowMap and get its first tile
-  const firstRowId = rowOrder?.[0];
-  const firstRow = rowMap?.[firstRowId];
-  const promptTileId = firstRow?.tiles?.[0]?.tileId;
-  const promptTile = promptTileId ? tileMap?.[promptTileId] : null;
-  result += questionPromptSummary({ dataSets, variables, tileMap, headingLevel, options, promptTile });
-
-  if (!rowOrder || rowOrder.length < 2) {
+  result += questionPromptSummary({
+    dataSets, variables, tileMap, headingLevel, options, promptTile: promptRow?.[0]
+  });
+  if (responseRows.length === 0) {
     return result;
   }
-  const responseRows = rowOrder.slice(1).map((rowId: string) => rowMap?.[rowId]).filter(Boolean);
 
   result += heading(headingLevel, "Question Response");
 
-  // Create normalized rows and tiles for the question responses
   let tileNumber = 1;
   let rowNumber = 1;
-  const normalizedResponseRows: INormalizedRow[] = responseRows.map((r: any) => ({
-    tiles: r.tiles.map((t: any) => {
-      const tileModel = tileMap ? tileMap[t.tileId] : null;
-      return {
-        model: tileModel,
-        number: tileNumber++,
-      } as INormalizedTile;
-    }),
+  const normalizedResponseRows: INormalizedRow[] = responseRows.map(tiles => ({
+    tiles: tiles.map(model => ({ model, number: tileNumber++ } as INormalizedTile)),
     number: rowNumber++,
   }));
   result += rowsSummary({

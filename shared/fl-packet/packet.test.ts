@@ -1,4 +1,5 @@
 import { buildContextPacket, kMaxPacketBytes, kMaxSharedModels, kMaxTiles } from "./packet";
+import { documentSummarizer } from "../ai-summarizer/ai-summarizer";
 
 const kCommit = "a".repeat(40);
 
@@ -232,8 +233,8 @@ describe("buildContextPacket", () => {
     expect(packet.workspace_state!.omitted).toContainEqual({ kind: "run_values", count: 5 });
   });
 
-  // A packet over the cap is still returned: the caller decides whether to send it, and silently
-  // shrinking it would hide the very thing worth knowing during the spike.
+  // A packet over the cap with nothing inside a Question tile to leave out is still returned: the
+  // caller decides whether to send it.
   it("flags a packet that exceeds the cap without mangling it", () => {
     const doc = aDocument();
     const values = Array.from({ length: 20000 }, (_, i) => `${i}`);
@@ -279,5 +280,116 @@ describe("buildContextPacket run values follow their tiles", () => {
     const { packet } = buildContextPacket({
       content: aDocument(), ...docOpts, envelope: envelopeOpts });
     expect(packet.run_state!.values.map(v => v.node_id)).toEqual(["n-sensor", "n-out"]);
+  });
+});
+
+// A lesson hands students a program inside a Question tile, and copying it keeps it there. The
+// question's tiles are in the document's tileMap but reached only through the question's own rows.
+describe("buildContextPacket carries the tiles inside a Question tile", () => {
+  function docWithQuestion() {
+    const doc: any = aDocument();
+    doc.rowMap["row-1"].tiles = [{ tileId: "tile-q-1" }];
+    doc.rowMap["row-2"].tiles = [{ tileId: "tile-tx-1" }];
+    doc.tileMap["tile-prompt"] = { id: "tile-prompt", title: "Question Prompt", fixedPosition: true, content: {
+      type: "Text", format: "html", text: ["<p>Make the gripper close.</p>"] } };
+    doc.tileMap["tile-ph-2"] = { id: "tile-ph-2", content: { type: "Placeholder", containerType: "QuestionContent" } };
+    doc.tileMap["tile-q-1"] = { id: "tile-q-1", title: "Try it", content: {
+      type: "Question", version: 1, locked: true, questionId: "abc123",
+      rowOrder: ["q-1", "q-2", "q-3"],
+      rowMap: {
+        "q-1": { id: "q-1", tiles: [{ tileId: "tile-prompt" }] },
+        "q-2": { id: "q-2", tiles: [{ tileId: "tile-df-1" }, { tileId: "tile-tbl-1" }] },
+        "q-3": { id: "q-3", tiles: [{ tileId: "tile-ph-2" }] },
+      } } };
+    return doc;
+  }
+  const build = (content: any) => buildContextPacket({ content, ...docOpts, envelope: envelopeOpts });
+  const ids = (content: any) => build(content).packet.workspace_state!.tiles.map(t => t.tile_id);
+  const longText = (length: number) => ({ type: "Text", format: "html", text: [`<p>${"x".repeat(length)}</p>`] });
+
+  it("puts them right after their question, in reading order, without its placeholder", () => {
+    expect(ids(docWithQuestion())).toEqual(["tile-q-1", "tile-prompt", "tile-df-1", "tile-tbl-1", "tile-tx-1"]);
+    expect(build(docWithQuestion()).packet.workspace_state!.omitted).toBeUndefined();
+  });
+
+  it("carries the program with its nodes, run values and shared models, as it does outside a question", () => {
+    const { packet } = build(docWithQuestion());
+    const tile = packet.workspace_state!.tiles.find(t => t.tile_id === "tile-df-1")!;
+    const outside = build(aDocument()).packet;
+    expect(tile).toEqual(outside.workspace_state!.tiles.find(t => t.tile_id === "tile-df-1"));
+    expect(tile.shared_model_ids).toEqual(["sm-data"]);
+    expect(packet.run_state).toEqual(outside.run_state);
+  });
+
+  it("names a tile once, and passes over rows and tiles that are not there", () => {
+    const doc = docWithQuestion();
+    const question = doc.tileMap["tile-q-1"].content;
+    question.rowMap["q-3"].tiles = [{ tileId: "tile-df-1" }, { tileId: "missing" }];
+    question.rowOrder.push("no-such-row");
+    doc.rowMap["row-2"].tiles.push({ tileId: "tile-df-1" });
+    expect(ids(doc)).toEqual(["tile-q-1", "tile-prompt", "tile-df-1", "tile-tbl-1", "tile-tx-1"]);
+    delete question.rowOrder;
+    delete question.rowMap;
+    expect(ids(doc)).toEqual(["tile-q-1", "tile-tx-1", "tile-df-1"]);
+  });
+
+  it("keeps the program and declares the rest when the question's other tiles do not fit", () => {
+    const doc = docWithQuestion();
+    doc.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
+    const { packet, overLimit } = build(doc);
+    expect(overLimit).toBe(false);
+    expect(packet.workspace_state!.tiles.map(t => t.tile_id)).toEqual(["tile-q-1", "tile-df-1", "tile-tx-1"]);
+    expect(packet.workspace_state!.omitted).toEqual([{ kind: "tiles", count: 2 }]);
+  });
+
+  it("never lets the question's tiles push out a document that fits without them", () => {
+    const doc = docWithQuestion();
+    const bare = build(doc).bytes;
+    const programOnly = build(aDocument()).bytes;
+    doc.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - Math.min(bare, programOnly));
+    const { packet, overLimit } = build(doc);
+    expect(overLimit).toBe(false);
+    expect(packet.workspace_state!.tiles.map(t => t.tile_id)).toEqual(["tile-q-1", "tile-tx-1"]);
+    expect(packet.workspace_state!.omitted).toEqual([{ kind: "tiles", count: 3 }]);
+    expect(packet.run_state).toBeUndefined();
+  });
+
+  it("lists in each question the tiles inside it that the packet carries", () => {
+    const question = (content: any) => build(content).packet.workspace_state!.tiles[0].content;
+    expect(question(docWithQuestion()))
+      .toEqual({ kind: "Question", tile_ids: ["tile-prompt", "tile-df-1", "tile-tbl-1"] });
+
+    const programOnly = docWithQuestion();
+    programOnly.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
+    expect(question(programOnly)).toEqual({ kind: "Question", tile_ids: ["tile-df-1"], tiles_omitted: 2 });
+
+    const none = docWithQuestion();
+    none.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - build(aDocument()).bytes);
+    expect(question(none)).toEqual({ kind: "Question", tile_ids: [], tiles_omitted: 3 });
+  });
+
+  it("tells a question with nothing inside it from one whose tiles were left out", () => {
+    const doc = docWithQuestion();
+    doc.tileMap["tile-q-1"].content.rowOrder = ["q-3"];
+    expect(build(doc).packet.workspace_state!.tiles[0].content).toEqual({ kind: "Question", tile_ids: [] });
+  });
+
+  it("keeps a tile that is also in one of the document's own rows when the question's tiles do not fit", () => {
+    const doc = docWithQuestion();
+    doc.rowMap["row-2"].tiles.push({ tileId: "tile-tbl-1" });
+    doc.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
+    const { packet } = build(doc);
+    expect(packet.workspace_state!.tiles.map(t => t.tile_id))
+      .toEqual(["tile-q-1", "tile-df-1", "tile-tbl-1", "tile-tx-1"]);
+    expect(packet.workspace_state!.omitted).toEqual([{ kind: "tiles", count: 1 }]);
+  });
+
+  // The markdown summary and the packet describe the same document to different tutors.
+  it("carries every tile the markdown summary names", () => {
+    const content = docWithQuestion();
+    const named = documentSummarizer(content, {}).split("This tile's id is `").slice(1)
+      .map(rest => rest.slice(0, rest.indexOf("`")));
+    expect(named).toEqual(expect.arrayContaining(["tile-q-1", "tile-prompt", "tile-df-1"]));
+    expect(ids(content)).toEqual(expect.arrayContaining(named));
   });
 });
