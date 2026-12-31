@@ -1,0 +1,37 @@
+{
+  "content": {
+    "tileMap": {
+      "t1": {
+        "id": "t1",
+        "content": {
+          "type": "WaveRunner",
+          "startDate": "2026-09-01",
+          "endDate": "2026-10-01",
+          "selectedModelUrl": "https://models.example.com/v1/model-b/metadata.json"
+        }
+      }
+    }
+  },
+  "entries": [
+    {
+      "id": "old-1", "created": 1790000000000, "tree": "doc1", "model": "WaveRunnerTool",
+      "action": "/content/tileMap/t1/content/setStartDate",
+      "undoable": true, "state": "complete", "triggeringBatchIds": [],
+      "records": [{
+        "tree": "doc1", "action": "/content/tileMap/t1/content/setStartDate",
+        "patches": [{ "op": "replace", "path": "/content/tileMap/t1/content/startDate", "value": "2026-09-01" }],
+        "inversePatches": [{ "op": "replace", "path": "/content/tileMap/t1/content/startDate", "value": "2026-08-01" }]
+      }]
+    },
+    {
+      "id": "old-2", "created": 1790000001000, "tree": "doc1", "model": "WaveRunnerTool",
+      "action": "/content/tileMap/t1/content/ensureModelMetadata",
+      "undoable": true, "state": "complete", "triggeringBatchIds": [],
+      "records": [{
+        "tree": "doc1", "action": "/content/tileMap/t1/content/ensureModelMetadata",
+        "patches": [{ "op": "replace", "path": "/content/tileMap/t1/content/selectedModelUrl", "value": "https://models.example.com/v1/model-b/metadata.json" }],
+        "inversePatches": [{ "op": "replace", "path": "/content/tileMap/t1/content/selectedModelUrl", "value": "https://models.example.com/v1/model-a/metadata.json" }]
+      }]
+    }
+  ]
+}
