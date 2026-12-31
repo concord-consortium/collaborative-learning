@@ -11,7 +11,9 @@ import { specStores } from "../../../models/stores/spec-stores";
 import { specAppConfig } from "../../../models/stores/spec-app-config";
 import { TileModel } from "../../../models/tiles/tile-model";
 import { TileModelContext } from "../../../components/tiles/tile-api";
-import { defaultWaveRunnerContent, WaveRunnerContentModelType } from "../models/wave-runner-content";
+import {
+  defaultWaveRunnerContent, WaveRunnerContentModel, WaveRunnerContentModelType
+} from "../models/wave-runner-content";
 import { DataSetup } from "./data-setup";
 
 import "../wave-runner-registration";
@@ -42,6 +44,27 @@ function renderSetup(content: WaveRunnerContentModelType = defaultWaveRunnerCont
   const model = TileModel.create({ content });
   const utils = render(
     <Provider stores={stores}>
+      <TileModelContext.Provider value={model}>
+        <DataSetup />
+      </TileModelContext.Provider>
+    </Provider>
+  );
+  return { content, container: utils.container };
+}
+
+const kQuake = { label: "Earthquake Model", metadataUrl: "https://models.example.com/v1/quake-v1/metadata.json" };
+const kTraffic = { label: "Traffic Model", metadataUrl: "https://models.example.com/v1/traffic-v1/metadata.json" };
+
+const multiModelStores = specStores({
+  appConfig: specAppConfig({
+    config: { settings: { "wave-runner": { stations: [], models: [kQuake, kTraffic] } } }
+  })
+});
+
+function renderMultiModelSetup(content: WaveRunnerContentModelType = defaultWaveRunnerContent()) {
+  const model = TileModel.create({ content });
+  const utils = render(
+    <Provider stores={multiModelStores}>
       <TileModelContext.Provider value={model}>
         <DataSetup />
       </TileModelContext.Provider>
@@ -159,6 +182,64 @@ describe("DataSetup dropdowns", () => {
   it("renders no native select for station or model", () => {
     const { container } = renderSetup();
     expect(container.querySelectorAll("select.dropdown")).toHaveLength(0);
+  });
+});
+
+describe("DataSetup model dropdown", () => {
+  beforeEach(() => {
+    // Choosing a model starts a metadata fetch.
+    jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, status: 404 } as Response);
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const modelHeader = (container: HTMLElement) =>
+    container.querySelector('[data-testid="wave-runner-model-header"]')!;
+  const modelOption = (container: HTMLElement, label: string) =>
+    Array.from(container.querySelectorAll('[data-testid="wave-runner-model-list"] .list-item'))
+      .find(item => item.textContent === label)!;
+
+  it("asks for a model while none is chosen", () => {
+    const { container } = renderMultiModelSetup();
+    expect(modelHeader(container)).toHaveTextContent("Choose a model");
+    expect(container.querySelector('[data-testid="wave-runner-model"]')).toHaveClass("is-placeholder");
+  });
+
+  it("selects each model clicked and lists them all in the closed control", () => {
+    const { content, container } = renderMultiModelSetup();
+    fireEvent.click(modelHeader(container));
+
+    fireEvent.click(modelOption(container, "Traffic Model"));
+    fireEvent.click(modelOption(container, "Earthquake Model"));
+
+    expect(content.selectedModelUrls.has(kQuake.metadataUrl)).toBe(true);
+    expect(content.selectedModelUrls.has(kTraffic.metadataUrl)).toBe(true);
+    // The unit's order, not the order clicked.
+    expect(modelHeader(container)).toHaveTextContent("Earthquake Model, Traffic Model");
+    expect(container.querySelector('[data-testid="wave-runner-model"]')).not.toHaveClass("is-placeholder");
+  });
+
+  it("deselects a selected model on a second click", () => {
+    const { content, container } = renderMultiModelSetup();
+    fireEvent.click(modelHeader(container));
+    fireEvent.click(modelOption(container, "Traffic Model"));
+    expect(content.hasSelectedModels).toBe(true);
+
+    fireEvent.click(modelOption(container, "Traffic Model"));
+    expect(content.hasSelectedModels).toBe(false);
+    expect(modelHeader(container)).toHaveTextContent("Choose a model");
+  });
+
+  it("lists a selected model the unit no longer has, so it can be deselected", () => {
+    const orphanUrl = "https://models.example.com/v1/retired-v1/metadata.json";
+    const content = WaveRunnerContentModel.create({ selectedModelUrls: { [orphanUrl]: true } });
+    const { container } = renderMultiModelSetup(content);
+    expect(modelHeader(container)).toHaveTextContent("retired-v1");
+
+    fireEvent.click(modelHeader(container));
+    fireEvent.click(modelOption(container, "retired-v1"));
+
+    expect(content.hasSelectedModels).toBe(false);
   });
 });
 

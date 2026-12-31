@@ -83,12 +83,21 @@ export const DataSetup: React.FC = observer(function DataSetup() {
   // into an infinite render loop.
   const earliestEndDate = content.startDate < latestSelectableDate ? content.startDate : latestSelectableDate;
 
-  // CustomSelect resolves its header as `title || selectedItem.text`, so a non-empty title would
-  // permanently mask the chosen station or model. Supply one only while nothing is selected.
+  // A selected model the unit no longer lists still runs (see selectedModels), so it is listed
+  // here too: otherwise the student could never deselect it.
+  const modelOptions = useMemo(() => {
+    const configured = modelConfigs ?? [];
+    const configuredUrls = new Set(configured.map(config => config.metadataUrl));
+    const unlisted = content.selectedModels.filter(model => !configuredUrls.has(model.metadataUrl));
+    return [...configured, ...unlisted];
+  }, [modelConfigs, content.selectedModels]);
+
+  // CustomSelect resolves its header as `title ||` the selected text, so a non-empty title would
+  // permanently mask the chosen station or models. Supply one only while nothing is selected.
   const stationPlaceholder = !hasStations
     ? "No stations configured"
     : (currentStationId ? undefined : "Choose a station");
-  const modelPlaceholder = (modelConfigs ?? []).length === 0
+  const modelPlaceholder = modelOptions.length === 0
     ? "No models configured"
     : (content.hasSelectedModels ? undefined : "Choose a model");
 
@@ -103,7 +112,7 @@ export const DataSetup: React.FC = observer(function DataSetup() {
     }
   }));
 
-  const modelItems: ICustomDropdownItem[] = (modelConfigs ?? []).map(model => ({
+  const modelItems: ICustomDropdownItem[] = modelOptions.map(model => ({
     id: model.metadataUrl,
     text: model.label,
     selected: content.selectedModelUrls.has(model.metadataUrl),
@@ -140,6 +149,7 @@ export const DataSetup: React.FC = observer(function DataSetup() {
             title={modelPlaceholder}
             ariaLabelledBy="wave-runner-model-label"
             isDisabled={content.isRunning || content.isLoadingData}
+            multiSelect
           />
         </div>
       </div>
