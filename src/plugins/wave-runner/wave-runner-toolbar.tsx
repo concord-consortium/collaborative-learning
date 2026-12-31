@@ -57,7 +57,7 @@ const PlayButton = observer(function PlayButton({ name }: IToolbarButtonComponen
       </TileToolbarButton>
     );
   }
-  const disabled = content.isLoadingData || !content.selectedModelUrl || !!content.eventsDataSet;
+  const disabled = content.isLoadingData || !content.hasSelectedModels || !!content.eventsDataSet;
   return (
     <TileToolbarButton name={name} title="Run Model" onClick={() => content.runModel()} disabled={disabled}>
       <RunIcon/>

@@ -64,10 +64,10 @@ export const DataSetup: React.FC = observer(function DataSetup() {
 
   // Auto-set default model on mount
   useEffect(() => {
-    if (!content.selectedModelUrl && modelConfigs?.length && defaultModelIndex != null) {
+    if (!content.hasSelectedModels && modelConfigs?.length && defaultModelIndex != null) {
       const defaultModel = modelConfigs[defaultModelIndex];
       if (defaultModel) {
-        content.ensureModelMetadata(defaultModel.metadataUrl);
+        content.toggleModel(defaultModel.metadataUrl);
       }
     }
   }, [content, modelConfigs, defaultModelIndex]);
@@ -90,7 +90,7 @@ export const DataSetup: React.FC = observer(function DataSetup() {
     : (currentStationId ? undefined : "Choose a station");
   const modelPlaceholder = (modelConfigs ?? []).length === 0
     ? "No models configured"
-    : (content.selectedModelUrl ? undefined : "Choose a model");
+    : (content.hasSelectedModels ? undefined : "Choose a model");
 
   const stationItems: ICustomDropdownItem[] = dropdownOptions.map(opt => ({
     id: opt.id,
@@ -106,8 +106,8 @@ export const DataSetup: React.FC = observer(function DataSetup() {
   const modelItems: ICustomDropdownItem[] = (modelConfigs ?? []).map(model => ({
     id: model.metadataUrl,
     text: model.label,
-    selected: model.metadataUrl === content.selectedModelUrl,
-    onClick: () => content.ensureModelMetadata(model.metadataUrl)
+    selected: content.selectedModelUrls.has(model.metadataUrl),
+    onClick: () => content.toggleModel(model.metadataUrl)
   }));
 
   return (
@@ -134,7 +134,7 @@ export const DataSetup: React.FC = observer(function DataSetup() {
         <div className="field">
           <label className="field-label" id="wave-runner-model-label">Model</label>
           <CustomSelect
-            className={classNames("wave-runner-dropdown", { "is-placeholder": !content.selectedModelUrl })}
+            className={classNames("wave-runner-dropdown", { "is-placeholder": !content.hasSelectedModels })}
             dataTestId="wave-runner-model"
             items={modelItems}
             title={modelPlaceholder}

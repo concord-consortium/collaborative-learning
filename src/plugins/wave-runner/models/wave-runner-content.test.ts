@@ -1,10 +1,11 @@
 import { destroy, getParent, getRoot, getSnapshot, unprotect } from "mobx-state-tree";
 import { DocumentContentModel } from "../../../models/document/document-content";
-import { createDocumentModel } from "../../../models/document/document";
+import { createDocumentModel, createDocumentModelWithEnv } from "../../../models/document/document";
 import { ProblemDocument } from "../../../models/document/document-types";
 import "../../../models/shared/shared-data-set-registration";
 import { kSharedDataSetType, SharedDataSet } from "../../../models/shared/shared-data-set";
 import { addAttributeToDataSet, addCasesToDataSet, DataSet } from "../../../models/data/data-set";
+import { specAppConfig } from "../../../models/stores/spec-app-config";
 import { getSharedModelManager } from "../../../models/tiles/tile-environment";
 import "../../shared-seismogram/shared-seismogram-registration";
 import { registerTileContentInfo } from "../../../models/tiles/tile-content-info";
@@ -108,6 +109,23 @@ function setupTileInDocument() {
   });
   docModel.treeMonitor!.enableMonitoring();
 
+  return docContent.tileMap.get("tile1")!.content as WaveRunnerContentModelType;
+}
+
+const kModelA = { label: "Earthquake Model", metadataUrl: "https://models.example.com/v1/quake-v1/metadata.json" };
+const kModelB = { label: "Traffic Model", metadataUrl: "https://models.example.com/v1/traffic-v1/metadata.json" };
+
+// As setupTileInDocument, with a tile environment that carries the unit's model list - the tile
+// reads it through getAppConfig(self).
+function setupTileWithModels(models: ModelListEntry[] = [kModelA, kModelB]) {
+  const unitAppConfig = specAppConfig({ config: { settings: { "wave-runner": { models } } } as any });
+  const docContent = DocumentContentModel.create({
+    tileMap: { tile1: { id: "tile1", content: { type: kWaveRunnerTileType } } }
+  });
+  const docModel = createDocumentModelWithEnv(unitAppConfig, {
+    uid: "1", type: ProblemDocument, key: "test", content: docContent as any
+  });
+  docModel.treeMonitor!.enableMonitoring();
   return docContent.tileMap.get("tile1")!.content as WaveRunnerContentModelType;
 }
 
@@ -226,8 +244,75 @@ describe("WaveRunnerContent", () => {
 
   it("has no model selected initially", () => {
     const content = WaveRunnerContentModel.create();
-    expect(content.selectedModelUrl).toBeUndefined();
-    expect(content.selectedModelMetadata).toBeNull();
+    expect(content.hasSelectedModels).toBe(false);
+    expect(content.selectedModels).toEqual([]);
+  });
+
+  describe("model selection", () => {
+    beforeEach(() => {
+      // toggleModel starts a metadata fetch for a model it adds.
+      jest.spyOn(global, "fetch").mockResolvedValue({
+        ok: true, json: () => Promise.resolve({ ...mockCompactMetadata }),
+      } as Response);
+    });
+
+    it("adds a model, then removes it", () => {
+      const content = setupTileWithModels();
+      content.toggleModel(kModelA.metadataUrl);
+      expect(content.selectedModelUrls.has(kModelA.metadataUrl)).toBe(true);
+      expect(content.hasSelectedModels).toBe(true);
+
+      content.toggleModel(kModelA.metadataUrl);
+      expect(content.selectedModelUrls.has(kModelA.metadataUrl)).toBe(false);
+      expect(content.hasSelectedModels).toBe(false);
+    });
+
+    it("lists the selected models in the unit's order, not the order chosen", () => {
+      const content = setupTileWithModels();
+      content.toggleModel(kModelB.metadataUrl);
+      content.toggleModel(kModelA.metadataUrl);
+      expect(content.selectedModels).toEqual([kModelA, kModelB]);
+    });
+
+    it("puts a selected model the unit no longer lists last, named from its URL", () => {
+      const content = setupTileWithModels([kModelA]);
+      content.toggleModel(kModelB.metadataUrl);
+      content.toggleModel(kModelA.metadataUrl);
+      expect(content.selectedModels).toEqual([
+        kModelA,
+        { label: "traffic-v1", metadataUrl: kModelB.metadataUrl }
+      ]);
+    });
+
+    it("clears the events table when the selection changes", () => {
+      const content = setupTileWithModels();
+      content.getOrCreateEventsDataSet();
+      expect(content.eventsDataSet).toBeDefined();
+
+      content.toggleModel(kModelA.metadataUrl);
+      expect(content.eventsDataSet).toBeUndefined();
+    });
+
+    it("saves the selection as a map from URL to true, with the version", () => {
+      const content = setupTileWithModels();
+      content.toggleModel(kModelA.metadataUrl);
+      const snapshot = getSnapshot(content) as any;
+      expect(snapshot.version).toBe("2");
+      expect(snapshot.selectedModelUrls).toEqual({ [kModelA.metadataUrl]: true });
+    });
+
+    it("only logs a metadata fetch that fails when a model is chosen", async () => {
+      const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      (global.fetch as jest.Mock).mockRejectedValue(new Error("offline"));
+      const content = setupTileWithModels();
+
+      content.toggleModel(kModelA.metadataUrl);
+      await new Promise(resolve => setTimeout(resolve, 0));
+
+      expect(content.selectedModelUrls.has(kModelA.metadataUrl)).toBe(true);
+      expect(content.runError).toBeNull();
+      expect(consoleError).toHaveBeenCalled();
+    });
   });
 
   it("exports a JSON string including persisted fields", () => {
@@ -235,7 +320,7 @@ describe("WaveRunnerContent", () => {
       startDate: "2026-02-01",
       endDate: "2026-02-03",
       station: { network: "AK", station: "K204", location: "", channel: "HNZ", label: "Anchorage Airport" },
-      selectedModelUrl: "https://example.com/model/metadata.json"
+      selectedModelUrls: { "https://example.com/model/metadata.json": true }
     });
     const json = content.exportJson();
     expect(typeof json).toBe("string");
@@ -245,7 +330,7 @@ describe("WaveRunnerContent", () => {
     expect(parsed.startDate).toBe("2026-02-01");
     expect(parsed.endDate).toBe("2026-02-03");
     expect(parsed.station).toMatchObject({ network: "AK", station: "K204", channel: "HNZ" });
-    expect(parsed.selectedModelUrl).toBe("https://example.com/model/metadata.json");
+    expect(parsed.selectedModelUrls).toEqual({ "https://example.com/model/metadata.json": true });
   });
 
   it("addDetectedEvents drops events duplicating an existing windowStart+eventType", () => {
@@ -399,79 +484,62 @@ describe("WaveRunnerContent", () => {
   });
 
   describe("ensureModelMetadata", () => {
-    it("fetches metadata and resolves relative weightsUrl", async () => {
+    const url = "https://models.example.com/v1/compact-v1/metadata.json";
+
+    it("fetches metadata and resolves the relative weightsUrl, without selecting the model", async () => {
       const content = WaveRunnerContentModel.create();
       jest.spyOn(global, "fetch").mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve({ ...mockCompactMetadata }),
+        ok: true, json: () => Promise.resolve({ ...mockCompactMetadata }),
       } as Response);
 
-      await content.ensureModelMetadata("https://models.example.com/v1/compact-v1/metadata.json");
+      const metadata = await content.ensureModelMetadata(url);
 
-      expect(content.selectedModelUrl).toBe("https://models.example.com/v1/compact-v1/metadata.json");
-      expect(content.selectedModelMetadata?.id).toBe("compact-v1");
-      expect(content.selectedModelMetadata?.weightsUrl)
-        .toBe("https://models.example.com/v1/compact-v1/weights.json");
-      expect(content.modelLoadError).toBeNull();
+      expect(metadata.id).toBe("compact-v1");
+      expect(metadata.weightsUrl).toBe("https://models.example.com/v1/compact-v1/weights.json");
+      expect(content.hasSelectedModels).toBe(false);
     });
 
-    it("sets error on fetch failure", async () => {
+    it("rejects when the fetch fails", async () => {
       const content = WaveRunnerContentModel.create();
-      jest.spyOn(global, "fetch").mockResolvedValue({
-        ok: false,
-        status: 404,
-      } as Response);
-
-      await content.ensureModelMetadata("https://example.com/bad-url.json");
-
-      expect(content.selectedModelMetadata).toBeNull();
-      expect(content.modelLoadError).toContain("404");
+      jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, status: 404 } as Response);
+      await expect(content.ensureModelMetadata(url)).rejects.toThrow("404");
     });
 
-    it("rejects unsupported schema version", async () => {
+    it("rejects an unsupported schema version", async () => {
       const content = WaveRunnerContentModel.create();
       const badMetadata = { ...mockCompactMetadata, $schema: "https://example.com/schemas/seismic-model/v99.json" };
       jest.spyOn(global, "fetch").mockResolvedValue({
-        ok: true,
-        json: () => Promise.resolve(badMetadata),
+        ok: true, json: () => Promise.resolve(badMetadata),
       } as Response);
-
-      await content.ensureModelMetadata("https://example.com/metadata.json");
-
-      expect(content.selectedModelMetadata).toBeNull();
-      expect(content.modelLoadError).toContain("Unsupported model schema");
-      expect(content.modelLoadError).toContain("v99");
+      await expect(content.ensureModelMetadata(url)).rejects.toThrow("Unsupported model schema");
     });
 
-    it("sets error on network failure", async () => {
+    it("fetches a model's metadata once", async () => {
       const content = WaveRunnerContentModel.create();
-      jest.spyOn(global, "fetch").mockRejectedValue(new Error("Network error"));
+      const fetchSpy = jest.spyOn(global, "fetch").mockImplementation(() => Promise.resolve({
+        ok: true, json: () => Promise.resolve({ ...mockCompactMetadata }),
+      } as Response));
+      // The global fetch is already a mock here, so the spy starts with earlier tests' calls.
+      fetchSpy.mockClear();
 
-      await content.ensureModelMetadata("https://example.com/metadata.json");
+      await content.ensureModelMetadata(url);
+      await content.ensureModelMetadata(url);
 
-      expect(content.selectedModelMetadata).toBeNull();
-      expect(content.modelLoadError).toContain("Network error");
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     });
 
-    it("skips fetch if URL matches and metadata is already loaded", async () => {
+    it("fetches again after a failure", async () => {
       const content = WaveRunnerContentModel.create();
-      let fetchCount = 0;
-      jest.spyOn(global, "fetch").mockImplementation(() => {
-        fetchCount++;
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ ...mockCompactMetadata }),
+      const fetchSpy = jest.spyOn(global, "fetch")
+        .mockResolvedValueOnce({ ok: false, status: 500 } as Response)
+        .mockResolvedValueOnce({
+          ok: true, json: () => Promise.resolve({ ...mockCompactMetadata }),
         } as Response);
-      });
+      fetchSpy.mockClear();
 
-      const url = "https://models.example.com/v1/compact-v1/metadata.json";
-      await content.ensureModelMetadata(url);
-      expect(fetchCount).toBe(1);
-      expect(content.selectedModelMetadata).not.toBeNull();
-
-      // Second call with same URL — should not fetch again
-      await content.ensureModelMetadata(url);
-      expect(fetchCount).toBe(1);
+      await expect(content.ensureModelMetadata(url)).rejects.toThrow("500");
+      await expect(content.ensureModelMetadata(url)).resolves.toMatchObject({ id: "compact-v1" });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -483,16 +551,16 @@ describe("WaveRunnerContent", () => {
       expect(content.isRunning).toBe(false);
     });
 
-    it("fetches metadata automatically if URL is set but metadata is missing", async () => {
-      const content = WaveRunnerContentModel.create({ selectedModelUrl: "https://example.com/metadata.json" });
-      jest.spyOn(global, "fetch").mockResolvedValue({
-        ok: false,
-        status: 500,
-      } as Response);
+    it("fetches a selected model's metadata when it runs", async () => {
+      jest.spyOn(console, "error").mockImplementation(() => undefined);
+      const content = WaveRunnerContentModel.create({
+        station: { network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" },
+        selectedModelUrls: { "https://example.com/quake-v1/metadata.json": true }
+      });
+      jest.spyOn(global, "fetch").mockResolvedValue({ ok: false, status: 500 } as Response);
 
       await content.runModel();
 
-      // runModel should have tried to fetch metadata and failed
       expect(content.runError).toContain("Failed to fetch model metadata");
       expect(content.isRunning).toBe(false);
     });
@@ -517,7 +585,7 @@ describe("WaveRunnerContent", () => {
       content.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" });
       content.setStartDate("2026-02-01");
       content.setEndDate("2026-02-03");
-      await content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+      content.toggleModel(PLACEHOLDER_MODEL_URL);
 
       await content.runModel();
 
@@ -544,7 +612,7 @@ describe("WaveRunnerContent", () => {
       content.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" });
       content.setStartDate("2026-09-15");
       content.setEndDate("2026-09-15");
-      await content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+      content.toggleModel(PLACEHOLDER_MODEL_URL);
 
       await content.runModel();
 
@@ -575,7 +643,7 @@ describe("WaveRunnerContent", () => {
         content.setStation({ network: "AK", station: "K204", location: "", channel: "HNZ", label: "x" });
         content.setStartDate("2026-02-01");
         content.setEndDate("2026-02-03");
-        await content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+        content.toggleModel(PLACEHOLDER_MODEL_URL);
         return content;
       }
 
@@ -828,7 +896,7 @@ describe("WaveRunnerContent", () => {
           });
           await content.runModel();
 
-          expect(content.runError).toBe("Error running model: bad chunk");
+          expect(content.runError).toBe("Error running placeholder:random-weights: bad chunk");
           expect(content.isPaused).toBe(false);
         });
 
@@ -837,7 +905,7 @@ describe("WaveRunnerContent", () => {
           ["end date", (content: any) => content.setEndDate("2026-02-04")],
           ["station", (content: any) =>
             content.setStation({ network: "AK", station: "DDM", location: "01", channel: "HNZ", label: "y" })],
-          ["model", (content: any) => content.ensureModelMetadata("https://models.example.com/other/metadata.json")],
+          ["model", (content: any) => content.toggleModel("https://models.example.com/other/metadata.json")],
         ])("forgets the paused run when the %s changes", async (_setting, change) => {
           jest.spyOn(console, "error").mockImplementation(() => undefined);
           const { content } = await runAndPauseOnFirstDay();
@@ -874,7 +942,7 @@ describe("WaveRunnerContent", () => {
           content.setStartDate("2026-02-01");
           content.setEndDate("2026-02-03");
           // Selects the model without waiting for its metadata, as after a page reload.
-          content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+          content.toggleModel(PLACEHOLDER_MODEL_URL);
 
           await Promise.all([content.runModel(), content.runModel()]);
 
@@ -939,7 +1007,7 @@ describe("WaveRunnerContent", () => {
             content.setStartDate("2026-02-01");
             content.setEndDate("2026-02-03");
             // Selects the model without waiting for its metadata, as after a page reload.
-            content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+            content.toggleModel(PLACEHOLDER_MODEL_URL);
 
             const run = content.runModel();
             deleteTile(content);
@@ -994,7 +1062,7 @@ describe("cross-operation error clearing", () => {
     const feb1Sec = Date.UTC(2026, 1, 1) / 1000;
     const feb1Day = feb1Sec / SECONDS_PER_DAY;
     (SeismicDownloadService as jest.Mock).mockImplementation(() => makeFakeDownloadService([feb1Day]));
-    await content.ensureModelMetadata(PLACEHOLDER_MODEL_URL);
+    content.toggleModel(PLACEHOLDER_MODEL_URL);
 
     await content.runModel();
 

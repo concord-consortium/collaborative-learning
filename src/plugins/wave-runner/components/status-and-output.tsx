@@ -27,7 +27,7 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
 
   // The graph space is always a rectangle: gray until a station and model are chosen, black once
   // they are, and a waveform once there is data to draw.
-  const isConfigured = !!model.station && !!model.selectedModelUrl;
+  const isConfigured = !!model.station && model.hasSelectedModels;
 
   // One line carries whatever the tile has to say, so the layout reserves exactly that line's
   // height (see _tile-metrics.scss) rather than a row per possible message.

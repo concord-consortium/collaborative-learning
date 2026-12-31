@@ -140,12 +140,9 @@ describe("DataSetup dropdowns", () => {
   });
 
   // Same bug, same fix, for the model dropdown. The only configured model is auto-selected on
-  // mount, so its text already appears in both the closed control and the (hidden but present)
-  // list option - scope the click to the list so it is unambiguous.
+  // mount, so there is nothing to click: a click would deselect it.
   it("keeps both the purpose and the chosen value in the model dropdown's accessible name", () => {
-    const { container } = renderSetup();
-    const option = container.querySelector('[data-testid="wave-runner-model-list"] .list-item')!;
-    fireEvent.click(option);
+    renderSetup();
     const header = screen.getByRole("button", { name: /Model/ });
     expect(header).toHaveAccessibleName(/Model/);
     expect(header).toHaveAccessibleName(/Compact Model/);

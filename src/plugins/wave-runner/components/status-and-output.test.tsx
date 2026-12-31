@@ -56,11 +56,9 @@ describe("StatusAndOutput graph area", () => {
   });
 
   it("turns black once both are chosen", () => {
-    // selectedModelUrl has no setter of its own - it is assigned while loading metadata - so the
-    // chosen state is built from a snapshot.
     const content = WaveRunnerContentModel.create({
       station: { network: "AK", station: "K204", location: "", channel: "HNZ", label: "Anchorage" },
-      selectedModelUrl: "https://models.example.com/v1/compact/metadata.json"
+      selectedModelUrls: { "https://models.example.com/v1/compact/metadata.json": true }
     });
     expect(renderStatus(content)).toHaveClass("configured");
   });
@@ -76,7 +74,7 @@ describe("StatusAndOutput status line priority", () => {
   const modelUrl = "https://models.example.com/v1/compact/metadata.json";
 
   function configuredContent() {
-    return WaveRunnerContentModel.create({ station, selectedModelUrl: modelUrl });
+    return WaveRunnerContentModel.create({ station, selectedModelUrls: { [modelUrl]: true } });
   }
 
   // eventsDataSet is built through the shared model manager, which a bare

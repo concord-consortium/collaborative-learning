@@ -23,12 +23,19 @@ import { getAppConfig, getSharedModelManager } from "../../../models/tiles/tile-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { StationModel, StationSnapshot } from "../../shared-seismogram/station-model";
 import { kWaveRunnerTileType } from "../wave-runner-types";
+import { kWaveRunnerStateVersion } from "./wave-runner-conversion";
 
 const kEventTypeAttributeName = "eventType";
 
 // Exported so the date pickers' Clear can reset to the same dates the model defaults to.
 export const kDefaultStartDate = "2026-09-01";
 export const kDefaultEndDate = "2026-10-01";
+
+/** A name for a model the unit's `models` list does not have: the model's folder in its URL. */
+export function modelLabelFromUrl(metadataUrl: string) {
+  const parts = metadataUrl.split("/");
+  return parts.length > 1 ? parts[parts.length - 2] : metadataUrl;
+}
 
 export function defaultWaveRunnerContent(): WaveRunnerContentModelType {
   return WaveRunnerContentModel.create();
@@ -53,7 +60,9 @@ export const WaveRunnerContentModel = TileContentModel
     startDate: types.optional(types.string, kDefaultStartDate),
     endDate: types.optional(types.string, kDefaultEndDate),
     station: types.maybe(StationModel),
-    selectedModelUrl: types.maybe(types.string),
+    version: types.optional(types.literal(kWaveRunnerStateVersion), kWaveRunnerStateVersion),
+    // A model is selected when its metadata URL is a key.
+    selectedModelUrls: types.map(types.literal(true)),
   })
   .volatile(() => ({
     isRunning: false,
@@ -71,8 +80,10 @@ export const WaveRunnerContentModel = TileContentModel
     loadDaysTotal: 0,
     loadDataError: null as string | null,
     detectedEvents: [] as SeismicEvent[],
-    selectedModelMetadata: null as ModelMetadata | null,
-    modelLoadError: null as string | null,
+    // Fetched metadata by URL.
+    modelMetadata: new Map<string, ModelMetadata>(),
+    // The model a run is on, or was on when it paused.
+    currentModelUrl: undefined as string | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -105,6 +116,25 @@ export const WaveRunnerContentModel = TileContentModel
   .views(self => ({
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
+    },
+    get hasSelectedModels() {
+      return self.selectedModelUrls.size > 0;
+    },
+    /**
+     * The selected models, in the order they run and are listed:
+     * the unit's `models` order, then any selected model the unit no longer lists.
+     */
+    get selectedModels(): ModelListEntry[] {
+      const configured =
+        (getAppConfig(self)?.getSetting("models", "wave-runner") as ModelListEntry[] | undefined) ?? [];
+      const configuredUrls = new Set(configured.map(model => model.metadataUrl));
+      const listed = configured
+        .filter(model => self.selectedModelUrls.has(model.metadataUrl))
+        .map(({ label, metadataUrl }) => ({ label, metadataUrl }));
+      const unlisted = Array.from(self.selectedModelUrls.keys())
+        .filter(url => !configuredUrls.has(url))
+        .map(url => ({ label: modelLabelFromUrl(url), metadataUrl: url }));
+      return [...listed, ...unlisted];
     },
     /** The model's rows: a Timeline sharing the table adds students' events to it. */
     get modelEventCaseIds(): string[] {
@@ -174,6 +204,7 @@ export const WaveRunnerContentModel = TileContentModel
       self.detectedEvents = [];
       self.chunksProcessed = 0;
       self.chunksTotal = 0;
+      self.currentModelUrl = undefined;
     }
   }))
   .actions(self => ({
@@ -233,35 +264,37 @@ export const WaveRunnerContentModel = TileContentModel
       smm.addTileSharedModel(self, sharedDataSet);
       return sharedDataSet;
     },
+    /** The model's metadata, fetched once. Rejects if it cannot be loaded. */
     ensureModelMetadata: flow(function* (metadataUrl: string) {
-      // Already loaded for this URL
-      if (self.selectedModelUrl === metadataUrl && self.selectedModelMetadata) return;
+      const cached = self.modelMetadata.get(metadataUrl);
+      if (cached) return cached;
 
-      self.selectedModelUrl = metadataUrl;
-      self.selectedModelMetadata = null;
-      self.modelLoadError = null;
-      self.clearEventsDataSet();
-      self.clearPausedRun();
-
-      try {
-        const metadata: ModelMetadata = yield fetchModelMetadata(metadataUrl);
-        if (isAlive(self)) self.selectedModelMetadata = metadata;
-      } catch (err: unknown) {
-        console.error("Failed to load model metadata:", err);
-        if (!isAlive(self)) return;
-        const message = err instanceof Error ? err.message : String(err);
-        self.modelLoadError = message;
-      }
+      const metadata: ModelMetadata = yield fetchModelMetadata(metadataUrl);
+      if (isAlive(self)) self.modelMetadata.set(metadataUrl, metadata);
+      return metadata;
     }),
   }))
   .actions(self => ({
+    /** Selects the model, or deselects it if it is selected. */
+    toggleModel(metadataUrl: string) {
+      if (self.selectedModelUrls.has(metadataUrl)) {
+        self.selectedModelUrls.delete(metadataUrl);
+      } else {
+        self.selectedModelUrls.set(metadataUrl, true);
+        // Fetched now so a run need not wait for it.
+        // A failure here is only logged: the run fetches again and reports it.
+        self.ensureModelMetadata(metadataUrl)
+          .catch((err: unknown) => console.error("Failed to load model metadata:", err));
+      }
+      self.clearEventsDataSet();
+      self.clearPausedRun();
+    },
     /** The one place events enter the shared dataset: a run's detections, and the column that
      *  numbers them. */
     recordDetectedEvents() {
       const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (dataSet) {
-        const models = getAppConfig(self)?.getSetting("models", "wave-runner") as ModelListEntry[] | undefined;
-        const modelLabel = models?.find(m => m.metadataUrl === self.selectedModelUrl)?.label ?? "";
+        const modelLabel = self.selectedModels[0]?.label ?? "";
         addCasesToDataSet(dataSet, self.detectedEvents.map(evt => ({
           windowStart: new Date(evt.windowStart).toISOString(),
           windowEnd: new Date(evt.windowEnd).toISOString(),
@@ -288,18 +321,9 @@ export const WaveRunnerContentModel = TileContentModel
       // result indefinitely.
       self.loadDataError = null;
 
-      if (!self.selectedModelUrl) {
+      const model = self.selectedModels[0];
+      if (!model) {
         self.runError = "No model selected";
-        return;
-      }
-
-      // Fetch metadata if not already loaded (e.g., after page reload)
-      yield self.ensureModelMetadata(self.selectedModelUrl);
-      // The tile may have been deleted, or a second click may have started a run, while the
-      // metadata was loading.
-      if (!isAlive(self) || self.isRunning) return;
-      if (!self.selectedModelMetadata) {
-        self.runError = self.modelLoadError || "Failed to load model metadata";
         return;
       }
 
@@ -322,10 +346,11 @@ export const WaveRunnerContentModel = TileContentModel
       const abortController = new AbortController();
       self.runAbortController = abortController;
 
-      const metadata = self.selectedModelMetadata;
-      const modelId = metadata.id;
-
       try {
+        const metadata: ModelMetadata = yield self.ensureModelMetadata(model.metadataUrl);
+        if (!isAlive(self)) return;
+
+        const modelId = metadata.id;
         const startDate = new Date(`${self.startDate}T00:00:00Z`);
         const endDate = new Date(`${self.endDate}T00:00:00Z`);
         const startMs = startDate.getTime();
@@ -378,7 +403,7 @@ export const WaveRunnerContentModel = TileContentModel
         console.error("Wave Runner runModel error:", err);
         if (!isAlive(self)) return;
         const message = err instanceof Error ? err.message : String(err);
-        self.runError = `Error running model: ${message}`;
+        self.runError = `Error running ${model.label}: ${message}`;
         self.isPaused = false;
       } finally {
         if (isAlive(self)) {
