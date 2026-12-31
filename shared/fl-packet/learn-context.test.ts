@@ -141,6 +141,18 @@ describe("learnContext", () => {
     expect(result.run_state).toBeUndefined();
   });
 
+  it("takes a dropped tile out of its question's list", () => {
+    const source = packet("degrees");
+    const question: PacketTile = { tile_id: "tile-q", type: "Other",
+      content: { kind: "Question", tile_ids: ["tile-1", "tile-notes"] } };
+    const notes: PacketTile = { tile_id: "tile-notes", type: "Text", content: { text: "" } };
+    source.workspace_state!.tiles = [question, ...source.workspace_state!.tiles, notes];
+    fillToNearCap(source, notes);
+    const result = learnContext(source);
+    expect(result.workspace_state?.tiles.map(tile => tile.tile_id)).toEqual(["tile-q", "tile-1"]);
+    expect(result.workspace_state?.tiles[0].content).toEqual({ kind: "Question", tile_ids: ["tile-1"] });
+  });
+
   it("drops a text tile before a program that comes after it", () => {
     const source = packet("degrees");
     const notes: PacketTile = { tile_id: "tile-notes", type: "Text", content: { text: "" } };

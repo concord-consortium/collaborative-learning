@@ -58,8 +58,16 @@ export function learnContext(source: ContextPacket) {
   for (const index of dropOrder) {
     if (fits() || out.size >= all.length - 1) break;
     out.add(index);
-    const tiles = all.filter((_, i) => !out.has(i));
-    const tileIds = new Set(tiles.map(tile => tile.tile_id));
+    const remaining = all.filter((_, i) => !out.has(i));
+    const tileIds = new Set(remaining.map(tile => tile.tile_id));
+    // A Question tile lists the tiles inside it, and a dropped tile comes out of that list.
+    const tiles = remaining.map(tile => {
+      const inside = (tile.content as {tile_ids?: string[]}).tile_ids;
+      if (!inside) return tile;
+      const content: Record<string, unknown> = {...tile.content, tile_ids: inside.filter(id => tileIds.has(id))};
+      if (!(content.tile_ids as string[]).length) delete content.tile_ids;
+      return {...tile, content} as typeof tile;
+    });
     const nodesOf = (from: typeof tiles) => new Set(from.flatMap(tile =>
       tile.type === "Dataflow" ? ((tile as ProjectedDataflowTile).content.nodes ?? []).map(node => node.id) : []));
     // A copied tile keeps its node ids, so a value naming a node also in a dropped tile may be the dropped one's.

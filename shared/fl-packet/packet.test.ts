@@ -233,8 +233,8 @@ describe("buildContextPacket", () => {
     expect(packet.workspace_state!.omitted).toContainEqual({ kind: "run_values", count: 5 });
   });
 
-  // A packet over the cap is still returned: the caller decides whether to send it, and silently
-  // shrinking it would hide the very thing worth knowing during the spike.
+  // A packet over the cap with nothing inside a Question tile to leave out is still returned: the
+  // caller decides whether to send it.
   it("flags a packet that exceeds the cap without mangling it", () => {
     const doc = aDocument();
     const values = Array.from({ length: 20000 }, (_, i) => `${i}`);
@@ -352,6 +352,30 @@ describe("buildContextPacket carries the tiles inside a Question tile", () => {
     expect(packet.workspace_state!.tiles.map(t => t.tile_id)).toEqual(["tile-q-1", "tile-tx-1"]);
     expect(packet.workspace_state!.omitted).toEqual([{ kind: "tiles", count: 3 }]);
     expect(packet.run_state).toBeUndefined();
+  });
+
+  it("lists in each question the tiles inside it that the packet carries", () => {
+    const question = (content: any) => build(content).packet.workspace_state!.tiles[0].content;
+    expect(question(docWithQuestion()))
+      .toEqual({ kind: "Question", tile_ids: ["tile-prompt", "tile-df-1", "tile-tbl-1"] });
+
+    const programOnly = docWithQuestion();
+    programOnly.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
+    expect(question(programOnly)).toEqual({ kind: "Question", tile_ids: ["tile-df-1"] });
+
+    const none = docWithQuestion();
+    none.tileMap["tile-tx-1"].content = longText(kMaxPacketBytes - build(aDocument()).bytes);
+    expect(question(none)).toEqual({ kind: "Question" });
+  });
+
+  it("keeps a tile that is also in one of the document's own rows when the question's tiles do not fit", () => {
+    const doc = docWithQuestion();
+    doc.rowMap["row-2"].tiles.push({ tileId: "tile-tbl-1" });
+    doc.tileMap["tile-prompt"].content = longText(kMaxPacketBytes);
+    const { packet } = build(doc);
+    expect(packet.workspace_state!.tiles.map(t => t.tile_id))
+      .toEqual(["tile-q-1", "tile-df-1", "tile-tbl-1", "tile-tx-1"]);
+    expect(packet.workspace_state!.omitted).toEqual([{ kind: "tiles", count: 1 }]);
   });
 
   // The markdown summary and the packet describe the same document to different tutors.

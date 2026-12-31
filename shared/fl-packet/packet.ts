@@ -20,9 +20,9 @@
 // never citable as evidence, and the absence of a ref grammar for them IS the enforcement. Naming
 // what we dropped would hand the diagnostic something to cite.
 //
-// The byte-size check is the one limit that reports rather than enforces. A packet over the cap is
-// returned intact and flagged: silently shrinking one would hide exactly the measurement this
-// spike exists to take, and the caller is better placed to decide what to do about it.
+// The byte-size check reports rather than enforces, with one exception: the tiles inside Question
+// tiles are left out, and declared, before a packet is reported over the cap. A packet still over
+// it is returned intact and flagged, and the caller decides what to do about it.
 
 import { normalize } from "../ai-summarizer/ai-summarizer";
 import { questionTileRows } from "../ai-summarizer/ai-tile-summarizer";
@@ -143,6 +143,10 @@ function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles
   // of a tile the cap later drops would stay behind as evidence that resolves to nothing — the
   // same dangling reference shared_model_ids is filtered above to prevent.
   const allTiles: Array<{ tile: PacketTile; runValues: RunValue[] }> = [];
+  const rows = normalizedModel.sections.flatMap(section => section.rows);
+  // A tile that also sits in one of the document's own rows is not only a question's to leave out.
+  const topLevel = new Set(rows.flatMap(row => row.tiles.map(({ model }) => model?.id)));
+  const insideQuestion = new Map<string, string[]>();
   const added = new Set<string>();
   let embeddedOut = 0;
   const addTile = (model: any, isEmbedded = false) => {
@@ -160,7 +164,8 @@ function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles
     }
     if (!tile) return;
     added.add(model.id);
-    if (isEmbedded && (embedded === "none" || (embedded === "programs" && content.type !== "Dataflow"))) {
+    if (isEmbedded && !topLevel.has(model.id) &&
+        (embedded === "none" || (embedded === "programs" && content.type !== "Dataflow"))) {
       embeddedOut++;
       return;
     }
@@ -168,21 +173,28 @@ function assemblePacket(opts: BuildContextPacketOptions, embedded: EmbeddedTiles
     if (modelIds.length) tile.shared_model_ids = modelIds;
     allTiles.push({ tile, runValues: tileRunValues });
   };
-  for (const section of normalizedModel.sections) {
-    for (const row of section.rows) {
-      for (const { model } of row.tiles) {
-        addTile(model);
-        // The program or the answers a student works on inside a Question tile follow the question
-        // they belong to. Questions cannot nest.
-        questionTileRows(model?.content, opts.content?.tileMap).flat()
-          .filter(inner => inner.content?.type !== "Question")
-          .forEach(inner => addTile(inner, true));
-      }
+  for (const row of rows) {
+    for (const { model } of row.tiles) {
+      addTile(model);
+      // The program or the answers a student works on inside a Question tile follow the question
+      // they belong to. Questions cannot nest.
+      const inside = questionTileRows(model?.content, opts.content?.tileMap).flat()
+        .filter(inner => inner.content?.type !== "Question");
+      inside.forEach(inner => addTile(inner, true));
+      if (inside.length) insideQuestion.set(model.id, inside.map(inner => inner.id));
     }
   }
 
   const kept = allTiles.slice(0, kMaxTiles);
   const tiles = kept.map(k => k.tile);
+  // The tiles follow their question with nothing to mark where it ends, so the question lists the
+  // ones it holds. Only those the packet carries: an id that resolves to nothing reads as a tile
+  // the reader failed to find.
+  const keptIds = new Set(tiles.map(tile => tile.tile_id));
+  for (const tile of tiles) {
+    const tileIds = insideQuestion.get(tile.tile_id)?.filter(id => keptIds.has(id));
+    if (tileIds?.length) (tile.content as Record<string, unknown>).tile_ids = tileIds;
+  }
   const tilesOut = allTiles.length - kept.length + embeddedOut;
   if (tilesOut > 0) {
     omitted.push({ kind: "tiles", count: tilesOut });
