@@ -31,7 +31,7 @@ const kEventTypeAttributeName = "eventType";
 export const kDefaultStartDate = "2026-09-01";
 export const kDefaultEndDate = "2026-10-01";
 
-/** A name for a model the unit's `models` list does not have: the model's folder in its URL. */
+// Use the folder from the URL if the model doesn't have a label defined in the unit.
 export function modelLabelFromUrl(metadataUrl: string) {
   const parts = metadataUrl.split("/");
   return parts.length > 1 ? parts[parts.length - 2] : metadataUrl;
@@ -61,7 +61,7 @@ export const WaveRunnerContentModel = TileContentModel
     endDate: types.optional(types.string, kDefaultEndDate),
     station: types.maybe(StationModel),
     version: types.optional(types.literal(kWaveRunnerStateVersion), kWaveRunnerStateVersion),
-    // A model is selected when its metadata URL is a key.
+    // Keyed by selected model metadata URL.
     selectedModelUrls: types.map(types.literal(true)),
   })
   .volatile(() => ({
@@ -414,8 +414,8 @@ export const WaveRunnerContentModel = TileContentModel
           if (!isAlive(self)) return;
 
           if (abortController.signal.aborted) {
-            // Stay paused, keeping the events found so far for display, if anything is left to
-            // do. An abort that left nothing falls through and completes the run.
+            // If anything is left to do, stay paused, keeping the events found so far for display.
+            // An abort that left nothing falls through and completes the run.
             const isLastModel = model === models[models.length - 1];
             const moreDaysToProcess = days.processed + days.skipped < days.total;
             if (!isLastModel || moreDaysToProcess) return;

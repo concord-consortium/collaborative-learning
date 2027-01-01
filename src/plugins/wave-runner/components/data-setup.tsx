@@ -83,8 +83,8 @@ export const DataSetup: React.FC = observer(function DataSetup() {
   // into an infinite render loop.
   const earliestEndDate = content.startDate < latestSelectableDate ? content.startDate : latestSelectableDate;
 
-  // A selected model the unit no longer lists still runs (see selectedModels), so it is listed
-  // here too: otherwise the student could never deselect it.
+  // A selected model the unit no longer lists still runs, so it is listed here,
+  // which allows the student to deselect it.
   const modelOptions = useMemo(() => {
     const configured = modelConfigs ?? [];
     const configuredUrls = new Set(configured.map(config => config.metadataUrl));

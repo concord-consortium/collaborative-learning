@@ -136,7 +136,6 @@ export const CustomSelect: React.FC<IProps> = (props) => {
       if (index >= 0) handleSelect(itemElements[index], index);
       return;
     }
-
     hookListKeyDown?.(e);
   };
   const showListClass = dropdown?.isOpen ? "show-list" : "";
@@ -188,6 +187,7 @@ export const CustomSelect: React.FC<IProps> = (props) => {
             const itemId = getItemId(item);
             const itemProps = dropdown?.getItemProps(i) ?? {};
             const multiselectExtras = multiSelect
+                  // Replace the hook's onClick, which selects and then closes the list.
                   ? { onClick: (e: React.MouseEvent<HTMLElement>) => handleSelect(e.currentTarget, i) }
                   : {};
             return (
@@ -209,7 +209,6 @@ export const CustomSelect: React.FC<IProps> = (props) => {
                 // readers announce the right option, and the hook's open effect finds it and
                 // focuses it instead of defaulting to the first item.
                 aria-selected={isItemSelected(item) ? true : undefined}
-                // The hook's own onClick selects and then closes the list.
                 {...multiselectExtras}
               >
                 {(showItemChecks !== false) &&
