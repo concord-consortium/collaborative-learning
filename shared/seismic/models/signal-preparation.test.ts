@@ -30,7 +30,7 @@
  */
 import { PreprocessingSettings } from "./seismic-model-types";
 import {
-  bandPass, cutWindows, detrend, lowPassZeroPhase, prepareSegment, resample, taperEnds
+  bandPass, cutWindows, detrend, lowPassZeroPhase, prepareSegment, resample, resampleToRate, taperEnds
 } from "./signal-preparation";
 import reference from "./signal-preparation-reference.json";
 
@@ -119,13 +119,31 @@ describe("taperEnds", () => {
     expect(samples[500]).toBe(1);
   });
 
+  it("follows a Hann curve, not a straight ramp", () => {
+    const samples = new Float32Array(1000).fill(1);
+    taperEnds(samples, 100, 2);
+    // A quarter and three quarters of the way up: (1 - cos(pi/4)) / 2 and (1 - cos(3pi/4)) / 2.
+    expect(samples[50]).toBeCloseTo(0.146447, 5);
+    expect(samples[150]).toBeCloseTo(0.853553, 5);
+    expect(samples[949]).toBeCloseTo(0.146447, 5);
+  });
+
+  it("measures the taper in seconds at the given rate", () => {
+    const samples = new Float32Array(1000).fill(1);
+    taperEnds(samples, 50, 2);
+    expect(samples[50]).toBeCloseTo(0.5, 5);
+    expect(samples[100]).toBe(1);
+  });
+
   it("shortens a taper that is longer than half the samples", () => {
     const samples = new Float32Array(10).fill(1);
     taperEnds(samples, 100, 2);
-    expect(samples[0]).toBe(0);
-    expect(samples[9]).toBe(0);
-    expect(samples[4]).toBeGreaterThan(0);
-    expect(samples[4]).toBeLessThan(1);
+    // The taper is 5 samples at each end, in place of 200.
+    const expected = [0, 0.095492, 0.345492, 0.654508, 0.904508];
+    expected.forEach((factor, i) => {
+      expect(samples[i]).toBeCloseTo(factor, 5);
+      expect(samples[9 - i]).toBeCloseTo(factor, 5);
+    });
   });
 });
 
@@ -138,12 +156,13 @@ describe("lowPassZeroPhase", () => {
   });
 
   it("doesn't shift a pulse in time", () => {
+    // Off center, so that output left reversed would put the peak somewhere else.
     const samples = new Float32Array(401);
-    samples[200] = 1;
+    samples[150] = 1;
     lowPassZeroPhase(samples, 200, 4, 40);
     const peak = samples.indexOf(Math.max(...samples));
-    expect(peak).toBe(200);
-    expect(samples[190]).toBeCloseTo(samples[210], 5);
+    expect(peak).toBe(150);
+    expect(samples[140]).toBeCloseTo(samples[160], 5);
   });
 });
 
@@ -175,11 +194,51 @@ describe("resample", () => {
     expect(Array.from(result)).toEqual([0, 2, 4]);
   });
 
-  it("interpolates from 50 to 100 Hz", () => {
+  it("drops the odd sample at the end of an odd-length input", () => {
+    const result = resample(Float32Array.from([0, 1, 2, 3, 4, 5, 6]), 200, 100);
+    expect(Array.from(result)).toEqual([0, 2, 4]);
+  });
+
+  it("interpolates from 50 to 100 Hz, spreading the output from the first sample to the last", () => {
     const result = resample(Float32Array.from([0, 2, 4]), 50, 100);
     expect(result).toHaveLength(6);
-    expect(result[0]).toBe(0);
-    expect(result[5]).toBe(4);
+    [0, 0.8, 1.6, 2.4, 3.2, 4].forEach((y, i) => expect(result[i]).toBeCloseTo(y, 5));
+  });
+});
+
+describe("resampleToRate", () => {
+  it("returns the same samples when the rates match", () => {
+    const samples = tone(10, 100, 1);
+    expect(resampleToRate(samples, 100, 100)).toBe(samples);
+  });
+
+  it("keeps every other sample from 200 to 100 Hz", () => {
+    const result = resampleToRate(Float32Array.from([0, 1, 2, 3, 4, 5]), 200, 100);
+    expect(Array.from(result)).toEqual([0, 2, 4]);
+  });
+
+  it("from 50 to 100 Hz keeps each input sample and puts the midpoint after it", () => {
+    const result = resampleToRate(Float32Array.from([0, 2, 4, 10]), 50, 100);
+    expect(Array.from(result)).toEqual([0, 1, 2, 3, 4, 7, 10, 10]);
+  });
+
+  it("keeps output sample i at i / targetRate seconds along an hour of data", () => {
+    // A ramp whose value is its own time in seconds, sampled at 50 Hz for an hour.
+    const ramp = Float32Array.from({ length: 3600 * 50 }, (_, i) => i / 50);
+    const result = resampleToRate(ramp, 50, 100);
+    expect(result).toHaveLength(3600 * 100);
+    for (const i of [1, 1001, 180001, 359997]) {
+      expect(result[i]).toBeCloseTo(i / 100, 2);
+    }
+    // resample's output runs late by half an input sample (10 ms) at the end.
+    expect(resample(ramp, 50, 100)[359997]).toBeCloseTo(359997 / 100 - 0.01, 2);
+  });
+
+  it("interpolates when the ratio isn't whole", () => {
+    // 40 to 100 Hz: output sample i is at input position 0.4 * i.
+    const result = resampleToRate(Float32Array.from([0, 10, 20]), 40, 100);
+    expect(result).toHaveLength(8);
+    [0, 4, 8, 12, 16, 20, 20, 20].forEach((y, i) => expect(result[i]).toBeCloseTo(y, 5));
   });
 });
 
@@ -212,22 +271,91 @@ describe("prepareSegment", () => {
   it.each([50, 100, 200])("gives 100 Hz output from a %i Hz station", rate => {
     const prepared = prepareSegment(tone(10, rate, 120), rate, 100, settings)!;
     expect(prepared).toHaveLength(12000);
-    // Linear interpolation from 50 Hz weakens a 10 Hz tone by about 14%.
-    expect(middleRms(prepared) / Math.SQRT1_2).toBeGreaterThan(rate === 50 ? 0.8 : 0.95);
+    // Linear interpolation from 50 Hz weakens a 10 Hz tone by about 9%.
+    expect(middleRms(prepared) / Math.SQRT1_2).toBeGreaterThan(rate === 50 ? 0.88 : 0.95);
+  });
+
+  it("treats a 50 Hz station's data the same wherever it falls in the segment", () => {
+    const prepared = prepareSegment(tone(15, 50, 1200), 50, 100, settings)!;
+    const nearStart = rms(prepared, 2000, 6000);
+    const middle = rms(prepared, 58000, 62000);
+    expect(middle / nearStart).toBeGreaterThan(0.99);
+    expect(middle / nearStart).toBeLessThan(1.01);
+  });
+
+  it("leaves the top of the band alone when it low-passes a 200 Hz station", () => {
+    const at100 = prepareSegment(tone(18, 100, 120), 100, 100, settings)!;
+    const at200 = prepareSegment(tone(18, 200, 120), 200, 100, settings)!;
+    expect(middleRms(at200) / middleRms(at100)).toBeGreaterThan(0.98);
+  });
+
+  it("band-passes at the model's rate, after resampling", () => {
+    // Filtered at the station's rate by mistake, the band would be 1-10 Hz for a 50 Hz station
+    // and 4-40 Hz for a 200 Hz one.
+    const from50 = prepareSegment(tone(15, 50, 120), 50, 100, settings)!;
+    expect(middleRms(from50) / Math.SQRT1_2).toBeGreaterThan(0.75);
+    const from200 = prepareSegment(tone(3, 200, 120), 200, 100, settings)!;
+    expect(middleRms(from200) / Math.SQRT1_2).toBeGreaterThan(0.9);
+  });
+
+  it("delays a pulse and lets almost nothing through ahead of it", () => {
+    const samples = new Float32Array(12000);
+    samples[6000] = 1000;
+    const prepared = prepareSegment(samples, 100, 100, settings)!;
+    expect(rms(prepared, 5900, 6000)).toBeLessThan(0.001 * rms(prepared, 6000, 6100));
   });
 
   it("removes a large offset and drift from integer counts", () => {
+    const level = 100 * Math.SQRT1_2;
     const counts = Int32Array.from({ length: 12000 }, (_, i) =>
-      Math.round(250000 + 3 * i + 100 * Math.sin(2 * Math.PI * 10 * i / 100)));
+      Math.round(5000000 + 30 * i + 100 * Math.sin(2 * Math.PI * 10 * i / 100)));
     const prepared = prepareSegment(counts, 100, 100, settings)!;
-    expect(middleRms(prepared) / (100 * Math.SQRT1_2)).toBeGreaterThan(0.95);
-    expect(middleRms(prepared) / (100 * Math.SQRT1_2)).toBeLessThan(1.05);
+    expect(middleRms(prepared) / level).toBeGreaterThan(0.95);
+    expect(middleRms(prepared) / level).toBeLessThan(1.05);
+    // Without detrending, tapering the offset leaves a swing much larger than the tone here.
+    expect(rms(prepared, 0, 300)).toBeLessThan(level);
+    expect(rms(prepared, 300, 600) / level).toBeGreaterThan(0.95);
+    expect(rms(prepared, 300, 600) / level).toBeLessThan(1.05);
   });
 
-  it("tapers the ends", () => {
-    const prepared = prepareSegment(tone(10, 100, 120), 100, 100, settings)!;
+  it.each([100, 200])("tapers 2 seconds at each end of a %i Hz station's data", rate => {
+    const prepared = prepareSegment(tone(10, rate, 120), rate, 100, settings)!;
     expect(rms(prepared, 0, 50)).toBeLessThan(0.1);
     expect(rms(prepared, 11950, 12000)).toBeLessThan(0.1);
+    // Full strength again soon after the taper ends.
+    expect(rms(prepared, 230, 330) / Math.SQRT1_2).toBeGreaterThan(0.95);
+    expect(rms(prepared, 11670, 11770) / Math.SQRT1_2).toBeGreaterThan(0.95);
+  });
+
+  it("uses the settings it is given", () => {
+    const other: PreprocessingSettings = {
+      taper_seconds: 10,
+      anti_alias: { order: 2, corner_hz: 30 },
+      bandpass: { order: 2, low_hz: 1, high_hz: 8 },
+      min_segment_seconds: 30,
+      edge_seconds: 5,
+    };
+    // 15 Hz is inside the usual band and well outside this one.
+    expect(middleRms(prepareSegment(tone(15, 100, 120), 100, 100, settings)!) / Math.SQRT1_2).toBeGreaterThan(0.9);
+    expect(middleRms(prepareSegment(tone(15, 100, 120), 100, 100, other)!) / Math.SQRT1_2).toBeLessThan(0.35);
+    // 1.5 Hz is the other way around.
+    expect(middleRms(prepareSegment(tone(1.5, 100, 120), 100, 100, settings)!) / Math.SQRT1_2).toBeLessThan(0.4);
+    expect(middleRms(prepareSegment(tone(1.5, 100, 120), 100, 100, other)!) / Math.SQRT1_2).toBeGreaterThan(0.8);
+    // A 10-second taper is still well short of full strength at 3 seconds.
+    expect(rms(prepareSegment(tone(5, 100, 120), 100, 100, other)!, 250, 350) / Math.SQRT1_2).toBeLessThan(0.4);
+    // The minimum segment length.
+    expect(prepareSegment(tone(5, 100, 40), 100, 100, other)).not.toBeNull();
+    expect(prepareSegment(tone(5, 100, 40), 100, 100, settings)).toBeNull();
+  });
+
+  it("uses the low-pass settings it is given", () => {
+    // A 60 Hz tone at 200 Hz folds to 40 Hz, inside this wide band, unless the low-pass stops it.
+    const wideBand = { ...settings, bandpass: { order: 4, low_hz: 2, high_hz: 45 } };
+    const stopped = prepareSegment(tone(60, 200, 120), 200, 100, wideBand)!;
+    expect(middleRms(stopped) / Math.SQRT1_2).toBeLessThan(0.02);
+    const weakLowPass = { ...wideBand, anti_alias: { order: 2, corner_hz: 70 } };
+    const folded = prepareSegment(tone(60, 200, 120), 200, 100, weakLowPass)!;
+    expect(middleRms(folded) / Math.SQRT1_2).toBeGreaterThan(0.6);
   });
 
   it("skips a segment shorter than the minimum", () => {
@@ -235,10 +363,10 @@ describe("prepareSegment", () => {
     expect(prepareSegment(tone(10, 100, 70), 100, 100, settings)).not.toBeNull();
   });
 
-  it("doesn't change its input", () => {
-    const input = tone(10, 200, 120);
+  it.each([50, 100, 200])("doesn't change its input from a %i Hz station", rate => {
+    const input = tone(10, rate, 120);
     const copy = input.slice();
-    prepareSegment(input, 200, 100, settings);
+    prepareSegment(input, rate, 100, settings);
     expect(input).toEqual(copy);
   });
 });
@@ -288,16 +416,46 @@ describe("cutWindows", () => {
   });
 
   it("gives the same windows for the same moment however the segment starts", () => {
-    const a = cutWindows(t0 + 10000, 600 * 100, 100, 60, 2);
-    const b = cutWindows(t0 + 4 * minute + 12340, 600 * 100, 100, 60, 2);
-    const shared = a.filter(w => b.some(other => other.startMs === w.startMs));
-    expect(shared.length).toBeGreaterThan(0);
-    for (const w of [...a, ...b]) expect(w.startMs % minute).toBe(0);
+    // 12:00:10 to 12:10:10, and 12:04:12.34 to 12:14:12.34.
+    const aStart = t0 + 10000;
+    const bStart = t0 + 4 * minute + 12340;
+    const a = cutWindows(aStart, 600 * 100, 100, 60, 2);
+    const b = cutWindows(bStart, 600 * 100, 100, 60, 2);
+    // Both cover the minutes from 12:05 to 12:09, and cut the same windows there.
+    const overlap = [5, 6, 7, 8, 9].map(m => t0 + m * minute);
+    const inOverlap = (w: { startMs: number }) => overlap.includes(w.startMs);
+    expect(a.filter(inOverlap).map(w => w.startMs)).toEqual(overlap);
+    expect(b.filter(inOverlap).map(w => w.startMs)).toEqual(overlap);
+    // Each window's first sample is within half a sample (5 ms) of the window's start.
+    for (const w of a) expect(Math.abs(aStart + w.offset * 10 - w.startMs)).toBeLessThanOrEqual(5);
+    for (const w of b) expect(Math.abs(bStart + w.offset * 10 - w.startMs)).toBeLessThanOrEqual(5);
   });
 
   it("places a window's first sample at the nearest sample when the start falls between two", () => {
-    // The segment starts 4 ms after a sample would fall on the minute.
-    const windows = cutWindows(t0 + 30004, 300 * 100, 100, 60, 2);
-    expect(windows[0]).toEqual({ startMs: t0 + minute, offset: 3000 });
+    // The segment starts 4 ms after a sample would fall on the minute, so the nearest is later.
+    expect(cutWindows(t0 + 30004, 300 * 100, 100, 60, 2)[0]).toEqual({ startMs: t0 + minute, offset: 3000 });
+    // Starting 6 ms after, the nearest sample is the earlier one.
+    expect(cutWindows(t0 + 30006, 300 * 100, 100, 60, 2)[0]).toEqual({ startMs: t0 + minute, offset: 2999 });
+  });
+
+  it("uses the rate, window length and edge it is given", () => {
+    // 12:00:10 to 12:02:10 at 50 Hz, in 30-second windows, keeping 5 seconds clear of each end.
+    const windows = cutWindows(t0 + 10000, 120 * 50, 50, 30, 5);
+    expect(windows).toEqual([
+      { startMs: t0 + 30000, offset: 1000 },
+      { startMs: t0 + 60000, offset: 2500 },
+      { startMs: t0 + 90000, offset: 4000 },
+    ]);
+    // With a 12-second edge, the window that ends at 12:02:00 is too close to the end.
+    expect(cutWindows(t0 + 10000, 120 * 50, 50, 30, 12)).toHaveLength(2);
+  });
+
+  it("never runs past the end when a window isn't a whole number of samples", () => {
+    // 0.5-second windows at 25 Hz are 12.5 samples, cut as 13.
+    for (let count = 13; count < 60; count++) {
+      for (const w of cutWindows(t0 + 20, count, 25, 0.5, 0)) {
+        expect(w.offset + 13).toBeLessThanOrEqual(count);
+      }
+    }
   });
 });

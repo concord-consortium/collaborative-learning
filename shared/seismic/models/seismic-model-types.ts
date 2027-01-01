@@ -20,14 +20,14 @@ export interface ModelMetadata {
 }
 
 /**
- * How a continuous stretch of station data is prepared before a model sees it.
+ * How a segment of station data is prepared before a model sees it.
  * See prepareSegment and cutWindows in signal-preparation.ts for what each setting does.
  */
 export interface PreprocessingSettings {
   taper_seconds: number;                                          // Hann taper at each end
   anti_alias: { order: number; corner_hz: number };               // low-pass before downsampling
   bandpass: { order: number; low_hz: number; high_hz: number };
-  min_segment_seconds: number;                                    // shorter stretches are skipped
+  min_segment_seconds: number;                                    // shorter segments are skipped
   edge_seconds: number;                                           // no window this close to either end
 }
 

@@ -156,7 +156,7 @@ The runner accepts a seisplotjs `Seismogram` directly. This avoids requiring the
 For each chunk, the runner:
 1. **Resamples** from the source sample rate to the model's expected rate if they differ. Two strategies depending on the ratio:
    - **Integer decimation** for exact integer ratios (e.g., 200 Hz → 100 Hz): keeps every Nth sample. Fast O(n) path for the common HHZ downsampling case.
-   - **Linear interpolation** for other ratios (e.g., 50 Hz → 100 Hz for BHZ channels): interpolates between adjacent samples to produce the target number of samples. The training pipeline uses FFT-based resampling (`scipy.signal.resample`), but for bandlimited seismic data the difference is negligible — the per-window normalization (step 3) dominates any interpolation artifacts.
+   - **Linear interpolation** for other ratios (e.g., 50 Hz → 100 Hz for BHZ channels): interpolates between adjacent samples to produce the target number of samples. The training pipeline uses FFT-based resampling (`scipy.signal.resample`). The two are not equivalent at 50 Hz stations, where linear interpolation weakens the upper part of the 10–20 Hz band; see `resample` in `shared/seismic/models/signal-preparation.ts`.
 2. **Windows** the data into non-overlapping segments of `windowDuration × samplingRate` samples. Windows that straddle a gap between seismogram segments are skipped — a gap means we don't know what happened, and classifying partial data would be misleading.
 3. **Preprocesses** each window: detrend (subtract mean) and scale to unit variance.
 4. **Batches** ~50 windows into a single tensor for batched inference.
