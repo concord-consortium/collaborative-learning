@@ -24,6 +24,11 @@ export function dayNeedsDownload(dayEndSec: number, writtenAtSec: number | null,
   return !isSettledCopy(dayEndSec, writtenAtSec) && nowSec - writtenAtSec >= UNSETTLED_FILE_REUSE_SECONDS;
 }
 
+/** The earliest time at which a result computed from data ending at `dataEndSec` is final. */
+export function settledResultAt(dataEndSec: number) {
+  return dataEndSec + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+}
+
 /**
  * Whether a result is final, given the time `computedAtSec` at which the download behind it chose
  * which saved day files to use. The file may have been an unsettled one that was still within its
@@ -31,7 +36,7 @@ export function dayNeedsDownload(dayEndSec: number, writtenAtSec: number | null,
  * an older file that was used because downloading it again failed (`earlierFile` in DownloadEvent).
  */
 export function isSettledResult(dataEndSec: number, computedAtSec: number) {
-  return isSettledCopy(dataEndSec, computedAtSec - UNSETTLED_FILE_REUSE_SECONDS);
+  return computedAtSec >= settledResultAt(dataEndSec);
 }
 
 /**

@@ -65,8 +65,8 @@ export interface SeismicAdminDeps {
     station: StationConfig, startSec: number, endSec: number, onProgress?: DownloadProgress
   ) => Promise<void>;
   eventService?: {
-    getUncoveredRanges: (s: StationData, model: string, range: TimeRange) => Promise<TimeRange[]>;
-    loadEvents: (s: StationData, model: string, range: TimeRange) => Promise<SeismicEvent[]>;
+    getUncoveredRanges: (s: StationData, model: string, range: TimeRange, nowSec?: number) => Promise<TimeRange[]>;
+    loadEvents: (s: StationData, model: string, range: TimeRange, nowSec?: number) => Promise<SeismicEvent[]>;
   };
   processCoverage?: (options: ProcessCoverageOptions) => Promise<{ processed: number; skipped: number; total: number }>;
   listEnvelopeTiles?: (s: StationData) => Promise<EnvelopeTileUploads>;
@@ -287,8 +287,10 @@ export class SeismicAdminStore {
     }
     try {
       const svc = this.deps.eventService ?? { getUncoveredRanges, loadEvents };
-      const gaps = await svc.getUncoveredRanges(station, metadata.id, range);
-      const events = await svc.loadEvents(station, metadata.id, range);
+      // One time for both, so they agree on which days' provisional results still stand.
+      const nowSec = Date.now() / 1000;
+      const gaps = await svc.getUncoveredRanges(station, metadata.id, range, nowSec);
+      const events = await svc.loadEvents(station, metadata.id, range, nowSec);
       runInAction(() => this.modelCoverage.set(key, {
         state: "loaded",
         dayStates: classifyDayCoverage(gaps, range),

@@ -1,4 +1,4 @@
-import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
+import { settledResultAt } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { ModelMetadata } from "../../../../shared/seismic/models/seismic-model-types";
@@ -25,6 +25,7 @@ jest.mock("seisplotjs", () => {
 describe("processUncoveredRanges", () => {
   const feb1Sec = Date.UTC(2026, 1, 1) / 1000;
   const feb1Day = feb1Sec / SECONDS_PER_DAY;
+  const feb1SettledSec = settledResultAt(dayRange(feb1Day).end);
   // Three full UTC days: Feb 1–3
   const threeDayRange: TimeRange = { start: feb1Sec, end: feb1Sec + 3 * SECONDS_PER_DAY };
 
@@ -141,8 +142,6 @@ describe("processUncoveredRanges", () => {
   });
 
   describe("settled and provisional results", () => {
-    const feb1SettledSec = dayRange(feb1Day).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
-
     afterEach(() => jest.restoreAllMocks());
 
     it("saves an unsettled day's events and coverage as provisional, including an empty day's", async () => {
@@ -182,7 +181,6 @@ describe("processUncoveredRanges", () => {
   });
 
   describe("when a settled day's results may still come from unsettled data", () => {
-    const feb1SettledSec = dayRange(feb1Day).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
     const feb1Range = { start: feb1Sec, end: feb1Sec + SECONDS_PER_DAY };
 
     afterEach(() => jest.restoreAllMocks());

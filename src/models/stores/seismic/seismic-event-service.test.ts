@@ -1,5 +1,5 @@
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
-import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
+import { settledResultAt } from "../../../../shared/seismic/raw-data-settle";
 import { dayIndex, dayRange, utcDay } from "../../../../shared/seismic/seismic-day";
 import { StationData, TimeRange } from "../../../../shared/seismic/seismic-types";
 import {
@@ -277,7 +277,7 @@ describe("getUncoveredRanges", () => {
 
   describe("for a day recent enough that its data could have been copied before it settled", () => {
     const day = dayRange(dayIndex(utcDay(2026, 6, 1)));
-    const settledAt = day.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const settledAt = settledResultAt(day.end);
 
     it("counts provisional coverage until the day settles, and not after", async () => {
       await markCovered(stationData, model, day, false);

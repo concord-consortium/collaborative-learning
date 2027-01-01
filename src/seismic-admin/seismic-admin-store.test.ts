@@ -280,9 +280,9 @@ describe("coverage stats", () => {
 
   function makeCoverageStore(overrides: any = {}) {
     const eventService = {
-      getUncoveredRanges: jest.fn(async (_s: any, _m: string, _r: any) =>
+      getUncoveredRanges: jest.fn(async (_s: any, _m: string, _r: any, _nowSec?: number) =>
         [] as Array<{ start: number; end: number }>),
-      loadEvents: jest.fn(async (_s: any, _m: string, _r: any) => [] as any[]),
+      loadEvents: jest.fn(async (_s: any, _m: string, _r: any, _nowSec?: number) => [] as any[]),
     };
     const fetchMetadata = jest.fn(async () => metadata);
     const store = new SeismicAdminStore({
@@ -318,8 +318,11 @@ describe("coverage stats", () => {
 
     // endDate is inclusive: the range extends through the end of Jan 3 UTC.
     const range = { start: utcDay(2026, 1, 1), end: utcDay(2026, 1, 4) };
-    expect(eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", range);
-    expect(eventService.loadEvents).toHaveBeenCalledWith(rc01, "compact-v1", range);
+    // Both are given the same time.
+    const nowSec = eventService.getUncoveredRanges.mock.calls[0][3];
+    expect(nowSec).toEqual(expect.any(Number));
+    expect(eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", range, nowSec);
+    expect(eventService.loadEvents).toHaveBeenCalledWith(rc01, "compact-v1", range, nowSec);
   });
 
   it("records an error state when the event service rejects", async () => {
@@ -618,7 +621,8 @@ describe("update (event generation)", () => {
     expect(processCoverage).toHaveBeenCalledTimes(2);
     expect(seen).toEqual(["Update failed for Rabbit Creek — Compact. -> process:large-v1"]);
     // The failed pair's coverage is still reloaded.
-    expect(ctx.eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", expect.anything());
+    expect(ctx.eventService.getUncoveredRanges)
+      .toHaveBeenCalledWith(rc01, "compact-v1", expect.anything(), expect.any(Number));
     expect(ctx.store.feedback).toBe("Finished updating Rabbit Creek with failures.");
   });
 

@@ -4,7 +4,7 @@ import {
   findUncoveredRanges, getChunkEnd, getChunkIndex, getChunkStart, getWindowIndex, groupWindowsByChunk,
   isTimeCovered, isWindowCovered, modelPath, setWindowBits, uncoveredDaySpans
 } from "./event-database";
-import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../raw-data-settle";
+import { settledResultAt } from "../raw-data-settle";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../seismic-day";
 import { SeismicEvent } from "./seismic-model-types";
 import { StationData, TimeRange } from "../seismic-types";
@@ -187,7 +187,7 @@ describe("findUncoveredRanges", () => {
 describe("currentCoverage", () => {
   // Recent enough that its data could have been copied before it settled.
   const recentDay = dayRange(dayIndex(utcDay(2026, 6, 1)));
-  const settledAt = recentDay.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+  const settledAt = settledResultAt(recentDay.end);
   const chunk = getChunkIndex(recentDay.start);
   const bitmapFor = (range: TimeRange) => {
     const bitmap = new Uint8Array(BYTES_PER_CHUNK);

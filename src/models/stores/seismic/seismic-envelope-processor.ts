@@ -91,12 +91,9 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
   const pending: { level: number; tileIndex: number; tile: EnvelopeTileData }[] = [];
   const queueTile = (level: number, tileIndex: number, tile: EnvelopeTileData) =>
     pending.push({ level, tileIndex, tile });
-  // Uploads a day's queued tiles, stopping when `mustStop` says so before a tile. Returns whether
-  // all were uploaded.
-  // The day's finest-level tiles that lie wholly inside it go last. A day counts as covered by
-  // its tiles' upload times, and a tile shared with a neighboring day also gets a new time from
-  // that day's run. If this run fails partway, an inside tile is then left with its old time, so
-  // the day stays missing until its own run completes.
+  // A day counts as covered by its tiles' upload times, and a neighboring day's run also gives a
+  // new time to the tiles the two share. So the finest-level tiles wholly inside the day go last:
+  // a run that stops partway leaves one with its old time, and the day stays missing.
   const uploadPending = async (day: number, mustStop: () => boolean) => {
     const { start, end } = dayRange(day);
     const isInsideDay = (level: number, tileIndex: number) => {
@@ -137,11 +134,9 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         if (day === DONE) break;
         onDayDownloaded?.(day, downloadService.bytesForDay(day));
 
-        // A tile counts as final if its upload time says its day had settled (see tileCoversDay).
-        // The day's file may be incomplete if the download failed to replace it, or if the day
-        // hadn't settled when the download chose which saved files to use. Tiles from such a
-        // file mustn't get an upload time that late, so leave the day for a later run. This is
-        // checked again before each upload, since the run can be suspended at any point.
+        // Tiles from a possibly incomplete file (see isSettledResult) mustn't get an upload time
+        // that reads as settled. Rechecked before each upload, since the run can be suspended at
+        // any point.
         const dayEnd = dayRange(day).end;
         const fromSettledFile = isSettledResult(dayEnd, downloadStartedAtSec) && !downloadService.usedEarlierFile(day);
         const uploadWouldReadAsSettled = () =>

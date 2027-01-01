@@ -2,8 +2,7 @@ import { quantize } from "../../../../shared/seismic/envelopes/envelope-codec";
 import {
   AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS, NO_DATA_SENTINEL, POINTS_PER_TILE
 } from "../../../../shared/seismic/envelopes/envelope-config";
-import { SETTLED_DAY_FILES_START_SEC } from "../../../../shared/seismic/envelopes/envelope-coverage";
-import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../../../../shared/seismic/raw-data-settle";
+import { settledResultAt } from "../../../../shared/seismic/raw-data-settle";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../../../shared/seismic/seismic-day";
 import { ChannelMetadata, EnvelopeTileData, RawSegment, StationData, TimeRange }
   from "../../../../shared/seismic/seismic-types";
@@ -76,8 +75,8 @@ describe("processEnvelopeCoverage", () => {
   });
 
   it("processes a day again when its tiles were uploaded before its data settled", async () => {
-    // A day recent enough that its data could have been copied before it settled.
-    const recentDay = dayIndex(utcDay(2026, 6, 1));
+    // A day late enough that its tiles' upload times are trusted (see SETTLED_DAY_FILES_START_SEC).
+    const recentDay = dayIndex(utcDay(2027, 3, 1));
     const recentRange = dayRange(recentDay);
     const options = makeOptions();
     options.downloadService = makeFakeDownloadService([recentDay]);
@@ -85,7 +84,7 @@ describe("processEnvelopeCoverage", () => {
       getTileIndicesForViewport(recentRange.start, recentRange.end, FINEST_LEVEL),
       recentRange.end + SECONDS_PER_DAY));
 
-    const now = jest.spyOn(Date, "now").mockReturnValue(SETTLED_DAY_FILES_START_SEC * 1000);
+    const now = jest.spyOn(Date, "now").mockReturnValue(settledResultAt(recentRange.end) * 1000);
     try {
       const result = await processEnvelopeCoverage({ ...options, range: recentRange });
       expect(result).toMatchObject({ processedDays: 1, totalDays: 1 });
@@ -108,7 +107,7 @@ describe("processEnvelopeCoverage", () => {
 
   it("uploads nothing for a day that settles between the start of its download and its upload", async () => {
     const recentDay = dayIndex(utcDay(2027, 3, 1));
-    const settledAt = dayRange(recentDay).end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const settledAt = settledResultAt(dayRange(recentDay).end);
     const options = makeOptions();
     const downloadService = makeFakeDownloadService([recentDay]);
     // The day's file may be an unsettled one still within its reuse time when the download starts.
@@ -143,7 +142,7 @@ describe("processEnvelopeCoverage", () => {
     // A day index divisible by 35, so the day starts on an L2 tile boundary.
     const recentDay = 35 * Math.ceil(dayIndex(utcDay(2027, 3, 1)) / 35);
     const recentRange = dayRange(recentDay);
-    const settledAt = recentRange.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const settledAt = settledResultAt(recentRange.end);
     const options = makeOptions();
     const l2TileDuration = getTileDuration(FINEST_LEVEL);
     options.parseDay.mockReturnValue([

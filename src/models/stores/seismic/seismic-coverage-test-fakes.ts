@@ -3,7 +3,6 @@ import {
 } from "../../../../shared/seismic/envelopes/envelope-coverage";
 import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
-// The DayDownloadService specifier is type-only, so it is erased at runtime.
 import { DONE, type DayDownloadService } from "./seismic-download-service";
 
 /**

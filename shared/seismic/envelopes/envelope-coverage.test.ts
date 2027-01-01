@@ -2,7 +2,7 @@ import {
   classifyEnvelopeDayCoverage, EnvelopeTileUploads, listEnvelopeTiles, missingEnvelopeDaySpans,
   SETTLED_DAY_FILES_START_SEC, tileCoversDay
 } from "./envelope-coverage";
-import { RAW_DATA_SETTLE_SECONDS, UNSETTLED_FILE_REUSE_SECONDS } from "../raw-data-settle";
+import { settledResultAt } from "../raw-data-settle";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../seismic-day";
 import { getTileIndicesForViewport } from "./tile-addressing";
 
@@ -68,7 +68,7 @@ describe("listEnvelopeTiles", () => {
 describe("tileCoversDay", () => {
   // Recent enough that its data could have been copied before it settled.
   const dayEnd = dayRange(dayIndex(utcDay(2027, 2, 1))).end;
-  const settledAt = dayEnd + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+  const settledAt = settledResultAt(dayEnd);
   const earlyUpload = dayEnd + SECONDS_PER_DAY;
 
   it("counts any tile while the day's data is unsettled", () => {
@@ -117,7 +117,7 @@ describe("classifyEnvelopeDayCoverage", () => {
   it("leaves out tiles uploaded before the day's data settled, once it has", () => {
     const recent = dayRange(dayIndex(utcDay(2027, 2, 1)));
     const tiles = tilesAt(getTileIndicesForViewport(recent.start, recent.end, 2), recent.end + SECONDS_PER_DAY);
-    const settledAt = recent.end + RAW_DATA_SETTLE_SECONDS + UNSETTLED_FILE_REUSE_SECONDS;
+    const settledAt = settledResultAt(recent.end);
     const stateAt = (nowSec: number) => classifyEnvelopeDayCoverage(tiles, recent, nowSec).get(dayIndex(recent.start));
     expect(stateAt(settledAt - 1)).toBe("covered");
     expect(stateAt(settledAt)).toBe("uncovered");

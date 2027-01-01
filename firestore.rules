@@ -984,9 +984,6 @@ service cloud.firestore {
     // they'll be denied.
     // The {version} segment tracks EVENT_LAYOUT_VERSION (shared/seismic/models/event-database.ts);
     // rules are version-agnostic so a layout bump doesn't require a rules deploy.
-    //
-    // settledEvents and settledCoverage have the same rules as events and coverage (see
-    // "Provisional and settled results" in the design doc).
     match /services/seismic/versions/{version}/stations/{station}/locations/{location}/channels/{channel}/models/{model} {
 
       function isValidSeismicEvent() {

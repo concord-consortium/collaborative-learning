@@ -113,7 +113,6 @@ describe("Firestore security rules: seismic event database", () => {
     });
   });
 
-  // Results from settled data are kept apart from the others, under the same rules.
   describe("settled events and coverage", () => {
     it("unauthenticated users cannot read or write them", async () => {
       db = initFirestore();
