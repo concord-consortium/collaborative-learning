@@ -116,8 +116,15 @@ export function resample(samples: Float32Array, sourceRate: number, targetRate: 
  * ObsPy does by default, loses far more there (it passes about 65% and 18%).
  */
 export function resampleToRate(samples: Float32Array, sourceRate: number, targetRate: number): Float32Array {
+  if (sourceRate === targetRate) return samples;
+
   const ratio = sourceRate / targetRate;
-  if (Number.isInteger(ratio)) return resample(samples, sourceRate, targetRate);
+  if (Number.isInteger(ratio)) {
+    // Every nth sample, including a last one that an input of uneven length leaves on its own.
+    const kept = new Float32Array(Math.ceil(samples.length / ratio));
+    for (let i = 0; i < kept.length; i++) kept[i] = samples[i * ratio];
+    return kept;
+  }
 
   const out = new Float32Array(Math.round(samples.length / ratio));
   const last = samples.length - 1;

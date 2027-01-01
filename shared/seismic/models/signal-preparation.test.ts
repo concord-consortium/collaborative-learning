@@ -217,6 +217,14 @@ describe("resampleToRate", () => {
     expect(Array.from(result)).toEqual([0, 2, 4]);
   });
 
+  it("keeps the last sample of an odd-length input, which resample drops", () => {
+    const samples = Float32Array.from([0, 1, 2, 3, 4, 5, 6]);
+    expect(Array.from(resampleToRate(samples, 200, 100))).toEqual([0, 2, 4, 6]);
+    expect(Array.from(resample(samples, 200, 100))).toEqual([0, 2, 4]);
+    // One sample left over from five at a quarter of the rate.
+    expect(Array.from(resampleToRate(samples.subarray(0, 5), 400, 100))).toEqual([0, 4]);
+  });
+
   it("from 50 to 100 Hz keeps each input sample and puts the midpoint after it", () => {
     const result = resampleToRate(Float32Array.from([0, 2, 4, 10]), 50, 100);
     expect(Array.from(result)).toEqual([0, 1, 2, 3, 4, 7, 10, 10]);
