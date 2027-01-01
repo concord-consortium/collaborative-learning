@@ -633,6 +633,8 @@ Additional settings:
 
 - `stations`: array of station objects, each with `network`, `station`, `channel`, and `label` properties. These define the seismograph stations available in the station picker dropdown.
 - `defaultStation`: index into the `stations` array specifying which station is selected by default.
+- `models`: array of model objects, each with `label` and `metadataUrl` properties. These define the models available in the model dropdown, in the order they are listed and run. `label` is shown in the dropdown, in the run status, and in the events table's `modelLabel` column. `metadataUrl` is the URL of the model's `metadata.json`; see [deploy-model-for-clue.md](seismic/models/deploy-model-for-clue.md).
+- `defaultModel`: index into the `models` array specifying one model to select by default in a tile with no model selected.
 
 ## Problem Sections
 

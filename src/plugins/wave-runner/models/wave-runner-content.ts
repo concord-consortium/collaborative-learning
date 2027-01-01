@@ -12,7 +12,7 @@ import {
 import { processUncoveredRanges } from "../../../models/stores/seismic/seismic-coverage-processor";
 import { processEnvelopeCoverage } from "../../../models/stores/seismic/seismic-envelope-processor";
 import { getUncoveredRanges, loadEvents } from "../../../models/stores/seismic/seismic-event-service";
-import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
+import { DetectedEvent, ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
 import { addCasesToDataSet } from "../../../models/data/data-set";
 import { addEventNumberColumn } from "../../shared-seismogram/event-number-column";
 import { createEventsDataSet, getEventSource } from "../../shared-seismogram/events-table";
@@ -23,12 +23,19 @@ import { getAppConfig, getSharedModelManager } from "../../../models/tiles/tile-
 import { SharedSeismogram, SharedSeismogramType } from "../../shared-seismogram/shared-seismogram";
 import { StationModel, StationSnapshot } from "../../shared-seismogram/station-model";
 import { kWaveRunnerTileType } from "../wave-runner-types";
+import { kWaveRunnerStateVersion } from "./wave-runner-conversion";
 
 const kEventTypeAttributeName = "eventType";
 
 // Exported so the date pickers' Clear can reset to the same dates the model defaults to.
 export const kDefaultStartDate = "2026-09-01";
 export const kDefaultEndDate = "2026-10-01";
+
+// Use the folder from the URL if the model doesn't have a label defined in the unit.
+export function modelLabelFromUrl(metadataUrl: string) {
+  const parts = metadataUrl.split("/");
+  return parts.length > 1 ? parts[parts.length - 2] : metadataUrl;
+}
 
 export function defaultWaveRunnerContent(): WaveRunnerContentModelType {
   return WaveRunnerContentModel.create();
@@ -53,7 +60,9 @@ export const WaveRunnerContentModel = TileContentModel
     startDate: types.optional(types.string, kDefaultStartDate),
     endDate: types.optional(types.string, kDefaultEndDate),
     station: types.maybe(StationModel),
-    selectedModelUrl: types.maybe(types.string),
+    version: types.optional(types.literal(kWaveRunnerStateVersion), kWaveRunnerStateVersion),
+    // Keyed by selected model metadata URL.
+    selectedModelUrls: types.map(types.literal(true)),
   })
   .volatile(() => ({
     isRunning: false,
@@ -70,9 +79,11 @@ export const WaveRunnerContentModel = TileContentModel
     loadDaysDone: 0,
     loadDaysTotal: 0,
     loadDataError: null as string | null,
-    detectedEvents: [] as SeismicEvent[],
-    selectedModelMetadata: null as ModelMetadata | null,
-    modelLoadError: null as string | null,
+    detectedEvents: [] as DetectedEvent[],
+    // Fetched metadata by URL.
+    modelMetadata: new Map<string, ModelMetadata>(),
+    // The model a run is on, or was on when it paused.
+    currentModelUrl: undefined as string | undefined,
   }))
   .views(self => ({
     get isUserResizable() {
@@ -106,6 +117,25 @@ export const WaveRunnerContentModel = TileContentModel
     get hasStationData() {
       return !!self.sharedSeismogram?.station;
     },
+    get hasSelectedModels() {
+      return self.selectedModelUrls.size > 0;
+    },
+    /**
+     * The selected models, in the order they run and are listed:
+     * the unit's `models` order, then any selected model the unit no longer lists.
+     */
+    get selectedModels(): ModelListEntry[] {
+      const configured =
+        (getAppConfig(self)?.getSetting("models", "wave-runner") as ModelListEntry[] | undefined) ?? [];
+      const configuredUrls = new Set(configured.map(model => model.metadataUrl));
+      const listed = configured
+        .filter(model => self.selectedModelUrls.has(model.metadataUrl))
+        .map(({ label, metadataUrl }) => ({ label, metadataUrl }));
+      const unlisted = Array.from(self.selectedModelUrls.keys())
+        .filter(url => !configuredUrls.has(url))
+        .map(url => ({ label: modelLabelFromUrl(url), metadataUrl: url }));
+      return [...listed, ...unlisted];
+    },
     /** The model's rows: a Timeline sharing the table adds students' events to it. */
     get modelEventCaseIds(): string[] {
       const dataSet = self.eventsDataSet?.dataSet;
@@ -113,6 +143,17 @@ export const WaveRunnerContentModel = TileContentModel
     }
   }))
   .views(self => ({
+    get selectedModel() {
+      return self.selectedModels.find(model => model.metadataUrl === self.currentModelUrl);
+    }
+  }))
+  .views(self => ({
+    get runStatusPrefix() {
+      if (!self.currentModelUrl) return "";
+
+      const label = self.selectedModel?.label;
+      return label ? `${label}: ` : "";
+    },
     get eventsFound() {
       return self.isRunning || self.isPaused
         ? self.detectedEvents.length
@@ -174,6 +215,7 @@ export const WaveRunnerContentModel = TileContentModel
       self.detectedEvents = [];
       self.chunksProcessed = 0;
       self.chunksTotal = 0;
+      self.currentModelUrl = undefined;
     }
   }))
   .actions(self => ({
@@ -213,13 +255,15 @@ export const WaveRunnerContentModel = TileContentModel
       self.loadDaysDone = done;
       self.loadDaysTotal = total;
     },
-    addDetectedEvents(events: SeismicEvent[]) {
-      const seen = new Set(self.detectedEvents.map(eventDocId));
-      const fresh = events.filter(evt => {
-        const key = eventDocId(evt);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
+    addDetectedEvents(modelUrl: string, events: SeismicEvent[]) {
+      const key = (url: string, evt: SeismicEvent) => `${url}|${eventDocId(evt)}`;
+      const seen = new Set(self.detectedEvents.map(evt => key(evt.modelUrl, evt)));
+      const fresh: DetectedEvent[] = [];
+      events.forEach(evt => {
+        const eventKey = key(modelUrl, evt);
+        if (seen.has(eventKey)) return;
+        seen.add(eventKey);
+        fresh.push({ ...evt, modelUrl });
       });
       self.detectedEvents = [...self.detectedEvents, ...fresh];
     },
@@ -233,41 +277,43 @@ export const WaveRunnerContentModel = TileContentModel
       smm.addTileSharedModel(self, sharedDataSet);
       return sharedDataSet;
     },
+    /** The model's metadata, fetched once. Rejects if it cannot be loaded. */
     ensureModelMetadata: flow(function* (metadataUrl: string) {
-      // Already loaded for this URL
-      if (self.selectedModelUrl === metadataUrl && self.selectedModelMetadata) return;
+      const cached = self.modelMetadata.get(metadataUrl);
+      if (cached) return cached;
 
-      self.selectedModelUrl = metadataUrl;
-      self.selectedModelMetadata = null;
-      self.modelLoadError = null;
-      self.clearEventsDataSet();
-      self.clearPausedRun();
-
-      try {
-        const metadata: ModelMetadata = yield fetchModelMetadata(metadataUrl);
-        if (isAlive(self)) self.selectedModelMetadata = metadata;
-      } catch (err: unknown) {
-        console.error("Failed to load model metadata:", err);
-        if (!isAlive(self)) return;
-        const message = err instanceof Error ? err.message : String(err);
-        self.modelLoadError = message;
-      }
+      const metadata: ModelMetadata = yield fetchModelMetadata(metadataUrl);
+      if (isAlive(self)) self.modelMetadata.set(metadataUrl, metadata);
+      return metadata;
     }),
   }))
   .actions(self => ({
+    /** Selects the model, or deselects it if it is selected. */
+    toggleModel(metadataUrl: string) {
+      if (self.selectedModelUrls.has(metadataUrl)) {
+        self.selectedModelUrls.delete(metadataUrl);
+      } else {
+        self.selectedModelUrls.set(metadataUrl, true);
+        // Fetched now so a run need not wait for it.
+        // A failure here is only logged: the run fetches again and reports it.
+        self.ensureModelMetadata(metadataUrl)
+          .catch((err: unknown) => console.error("Failed to load model metadata:", err));
+      }
+      self.clearEventsDataSet();
+      self.clearPausedRun();
+    },
     /** The one place events enter the shared dataset: a run's detections, and the column that
      *  numbers them. */
     recordDetectedEvents() {
       const dataSet = self.getOrCreateEventsDataSet()?.dataSet;
       if (dataSet) {
-        const models = getAppConfig(self)?.getSetting("models", "wave-runner") as ModelListEntry[] | undefined;
-        const modelLabel = models?.find(m => m.metadataUrl === self.selectedModelUrl)?.label ?? "";
+        const labels = new Map(self.selectedModels.map(model => [model.metadataUrl, model.label]));
         addCasesToDataSet(dataSet, self.detectedEvents.map(evt => ({
           windowStart: new Date(evt.windowStart).toISOString(),
           windowEnd: new Date(evt.windowEnd).toISOString(),
           [kEventTypeAttributeName]: evt.eventType,
           confidence: evt.confidence,
-          modelLabel,
+          modelLabel: labels.get(evt.modelUrl) ?? modelLabelFromUrl(evt.modelUrl),
         })));
         // Adding it is all the Wave Runner ever does about the numbers: the formula keeps them in
         // step afterwards, including when a linked table it knows nothing about edits the events.
@@ -288,20 +334,11 @@ export const WaveRunnerContentModel = TileContentModel
       // result indefinitely.
       self.loadDataError = null;
 
-      if (!self.selectedModelUrl) {
+      if (!self.hasSelectedModels) {
         self.runError = "No model selected";
         return;
       }
-
-      // Fetch metadata if not already loaded (e.g., after page reload)
-      yield self.ensureModelMetadata(self.selectedModelUrl);
-      // The tile may have been deleted, or a second click may have started a run, while the
-      // metadata was loading.
-      if (!isAlive(self) || self.isRunning) return;
-      if (!self.selectedModelMetadata) {
-        self.runError = self.modelLoadError || "Failed to load model metadata";
-        return;
-      }
+      const models = self.selectedModels;
 
       if (!self.station) {
         self.runError = "No station selected";
@@ -312,18 +349,20 @@ export const WaveRunnerContentModel = TileContentModel
       self.clearEventsDataSet();
       self.runError = null;
       self.isRunning = true;
-      // Every run starts from empty progress. A resumed run gets the paused run's events back
-      // from the database when it can reach it.
+      // Every run starts from empty progress and from the first model.
+      // A resumed run gets the paused run's events back from the database when it can reach it,
+      // and skips the days and models it has already covered.
       self.isPaused = false;
       self.isDayInProgress = false;
       self.detectedEvents = [];
       self.chunksProcessed = 0;
       self.chunksTotal = 0;
+      self.currentModelUrl = undefined;
       const abortController = new AbortController();
       self.runAbortController = abortController;
 
-      const metadata = self.selectedModelMetadata;
-      const modelId = metadata.id;
+      // The label of the model being run, for the error message.
+      let currentModelLabel = models[0].label;
 
       try {
         const startDate = new Date(`${self.startDate}T00:00:00Z`);
@@ -334,45 +373,57 @@ export const WaveRunnerContentModel = TileContentModel
         // endDate is inclusive, so start == end is a valid single-day range, matching loadEnvelopeData.
         if (isNaN(startMs) || isNaN(endMs) || endMs < startMs) {
           self.runError = "Invalid date range. End date must not be before start date.";
-          self.isRunning = false;
           return;
         }
 
         // endDate is inclusive: the range extends through the end of that UTC day.
         const rangeSec: TimeRange = { start: startMs / 1000, end: endMs / 1000 + SECONDS_PER_DAY };
-
-        // Load previously stored events and coverage; fall back to a full local run if unavailable.
-        let uncovered: TimeRange[] = [rangeSec];
-        try {
-          // One time for both, so they agree on which days' provisional results still stand.
-          const nowSec = Date.now() / 1000;
-          const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec, nowSec);
-          if (!isAlive(self)) return;
-          self.addDetectedEvents(prior);
-          uncovered = yield getUncoveredRanges(station, modelId, rangeSec, nowSec);
-        } catch (err) {
-          console.warn("Seismic event database unavailable; processing the full range:", err);
-        }
-        if (!isAlive(self)) return;
-
-        // Count days already covered by earlier (e.g. paused) runs as done, so progress is
-        // reported against the whole range.
         const rangeDays = (rangeSec.end - rangeSec.start) / SECONDS_PER_DAY;
-        const days: Awaited<ReturnType<typeof processUncoveredRanges>> = yield processUncoveredRanges({
-          stationData: station, metadata, range: rangeSec, uncovered,
-          onEvents: events => isAlive(self) && self.addDetectedEvents(events),
-          onProgress: (progress, total) =>
-            isAlive(self) && self.updateChunkProgress(rangeDays - total + progress, rangeDays),
-          onDayDownloaded: () => isAlive(self) && self.startDay(),
-          signal: abortController.signal,
-        });
-        if (!isAlive(self)) return;
-        // Keep the events found so far for display. An abort that left no day unprocessed (a
-        // pause during the last day, or any pause on a fully covered range) falls through and
-        // completes the run.
-        if (abortController.signal.aborted) {
-          if (days.processed + days.skipped < days.total) return;
-          self.isPaused = false;
+
+        for (const model of models) {
+          currentModelLabel = model.label;
+          self.currentModelUrl = model.metadataUrl;
+          self.updateChunkProgress(0, rangeDays);
+
+          const metadata: ModelMetadata = yield self.ensureModelMetadata(model.metadataUrl);
+          if (!isAlive(self)) return;
+          const modelId = metadata.id;
+
+          // Load previously stored events and coverage; fall back to a full local run if unavailable.
+          let uncovered: TimeRange[] = [rangeSec];
+          try {
+            // One time for both, so they agree on which days' provisional results still stand.
+            const nowSec = Date.now() / 1000;
+            const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec, nowSec);
+            if (!isAlive(self)) return;
+            self.addDetectedEvents(model.metadataUrl, prior);
+            uncovered = yield getUncoveredRanges(station, modelId, rangeSec, nowSec);
+          } catch (err) {
+            console.warn("Seismic event database unavailable; processing the full range:", err);
+          }
+          if (!isAlive(self)) return;
+
+          // Count days already covered by earlier (e.g. paused) runs as done, so progress is
+          // reported against the whole range.
+          const days: Awaited<ReturnType<typeof processUncoveredRanges>> = yield processUncoveredRanges({
+            stationData: station, metadata, range: rangeSec, uncovered,
+            onEvents: events => isAlive(self) && self.addDetectedEvents(model.metadataUrl, events),
+            onProgress: (progress, total) =>
+              isAlive(self) && self.updateChunkProgress(rangeDays - total + progress, rangeDays),
+            onDayDownloaded: () => isAlive(self) && self.startDay(),
+            signal: abortController.signal,
+          });
+          if (!isAlive(self)) return;
+
+          if (abortController.signal.aborted) {
+            // If anything is left to do, stay paused, keeping the events found so far for display.
+            // An abort that left nothing falls through and completes the run.
+            const isLastModel = model === models[models.length - 1];
+            const moreDaysToProcess = days.processed + days.skipped < days.total;
+            if (!isLastModel || moreDaysToProcess) return;
+
+            self.isPaused = false;
+          }
         }
 
         self.recordDetectedEvents();
@@ -380,13 +431,15 @@ export const WaveRunnerContentModel = TileContentModel
         console.error("Wave Runner runModel error:", err);
         if (!isAlive(self)) return;
         const message = err instanceof Error ? err.message : String(err);
-        self.runError = `Error running model: ${message}`;
+        self.runError = `Error running ${currentModelLabel}: ${message}`;
         self.isPaused = false;
       } finally {
         if (isAlive(self)) {
           self.isRunning = false;
           self.isDayInProgress = false;
           self.runAbortController = null;
+          // A paused run keeps its model so the status can name it.
+          if (!self.isPaused) self.currentModelUrl = undefined;
         }
       }
     }),

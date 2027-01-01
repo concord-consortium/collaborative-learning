@@ -30,6 +30,11 @@ export interface SeismicEvent {
   confidence: number;    // 0–1
 }
 
+/** An event a run has found, with the model that found it. */
+export interface DetectedEvent extends SeismicEvent {
+  modelUrl: string;
+}
+
 export interface ModelRunnerCallbacks {
   onProgress: (windowsProcessed: number, windowsTotal: number) => void;
   onEvents: (events: SeismicEvent[]) => void;

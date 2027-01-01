@@ -56,11 +56,9 @@ describe("StatusAndOutput graph area", () => {
   });
 
   it("turns black once both are chosen", () => {
-    // selectedModelUrl has no setter of its own - it is assigned while loading metadata - so the
-    // chosen state is built from a snapshot.
     const content = WaveRunnerContentModel.create({
       station: { network: "AK", station: "K204", location: "", channel: "HNZ", label: "Anchorage" },
-      selectedModelUrl: "https://models.example.com/v1/compact/metadata.json"
+      selectedModelUrls: { "https://models.example.com/v1/compact/metadata.json": true }
     });
     expect(renderStatus(content)).toHaveClass("configured");
   });
@@ -76,7 +74,7 @@ describe("StatusAndOutput status line priority", () => {
   const modelUrl = "https://models.example.com/v1/compact/metadata.json";
 
   function configuredContent() {
-    return WaveRunnerContentModel.create({ station, selectedModelUrl: modelUrl });
+    return WaveRunnerContentModel.create({ station, selectedModelUrls: { [modelUrl]: true } });
   }
 
   // eventsDataSet is built through the shared model manager, which a bare
@@ -159,5 +157,44 @@ describe("StatusAndOutput status line priority", () => {
       { loadDataError: "Error loading data: offline", runError: "Error running model: boom" });
     renderStatus(content);
     expect(screen.getByText("Error loading data: offline")).toBeInTheDocument();
+  });
+
+  describe("naming the model being run", () => {
+    const quakeUrl = "https://models.example.com/v1/quake-v1/metadata.json";
+    const trafficUrl = "https://models.example.com/v1/traffic-v1/metadata.json";
+
+    function runningContent(urls: string[], state: Partial<WaveRunnerContentModelType>) {
+      const content = WaveRunnerContentModel.create({
+        station, selectedModelUrls: Object.fromEntries(urls.map(url => [url, true]))
+      });
+      return withVolatileState(content, { chunksProcessed: 2, chunksTotal: 5, ...state });
+    }
+
+    it.each([
+      ["one model selected", [quakeUrl]],
+      ["two models selected", [quakeUrl, trafficUrl]],
+    ])("puts the model's name before the progress, with %s", (_case, urls) => {
+      renderStatus(runningContent(urls, { isRunning: true, currentModelUrl: quakeUrl }));
+      expect(screen.getByText("quake-v1: Processing day 3 of 5...")).toBeInTheDocument();
+    });
+
+    it("names the model that is pausing, to screen readers too", () => {
+      renderStatus(runningContent([quakeUrl, trafficUrl],
+        { isRunning: true, isPaused: true, isDayInProgress: true, currentModelUrl: trafficUrl }));
+      expect(screen.getByText("traffic-v1: Pausing after day 3 of 5...", { selector: ".status-line" }))
+        .toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("traffic-v1: Pausing after day 3 of 5...");
+    });
+
+    it("names the model a paused run stopped on", () => {
+      renderStatus(runningContent([quakeUrl, trafficUrl], { isPaused: true, currentModelUrl: trafficUrl }));
+      expect(screen.getByText("traffic-v1: Model paused at day 2 of 5. Run to continue.",
+        { selector: ".status-line" })).toBeInTheDocument();
+    });
+
+    it("does not name a model before a run", () => {
+      renderStatus(runningContent([quakeUrl], {}));
+      expect(screen.getByText("Ready to run the model.")).toBeInTheDocument();
+    });
   });
 });

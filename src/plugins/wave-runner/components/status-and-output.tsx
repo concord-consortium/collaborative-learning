@@ -9,7 +9,7 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
   const model = useWaveRunnerContent();
   const {
     hasStationData, sharedSeismogram, startDateISO, endDateISO, isRunning, isPaused, isDayInProgress,
-    isLoadingData, eventsDataSet, runError, loadDataError, chunksProcessed, chunksTotal
+    isLoadingData, eventsDataSet, runError, loadDataError, chunksProcessed, chunksTotal, runStatusPrefix
   } = model;
   const currentDay = `day ${chunksTotal ? Math.min(chunksProcessed + 1, chunksTotal) : chunksProcessed + 1}`
     + ` of ${chunksTotal || "?"}`;
@@ -19,22 +19,22 @@ export const StatusAndOutput: React.FC = observer(function StatusAndOutput() {
   function runStateMessage() {
     if (isRunning) {
       if (!isPaused) return "";
-      return isDayInProgress ? `Pausing after ${currentDay}...` : "Pausing...";
+      return isDayInProgress ? `${runStatusPrefix}Pausing after ${currentDay}...` : `${runStatusPrefix}Pausing...`;
     }
-    if (isPaused) return `Model paused at day ${chunksProcessed} of ${chunksTotal}. Run to continue.`;
+    if (isPaused) return `${runStatusPrefix}Model paused at day ${chunksProcessed} of ${chunksTotal}. Run to continue.`;
     return eventsDataSet ? "Run complete." : "";
   }
 
   // The graph space is always a rectangle: gray until a station and model are chosen, black once
   // they are, and a waveform once there is data to draw.
-  const isConfigured = !!model.station && !!model.selectedModelUrl;
+  const isConfigured = !!model.station && model.hasSelectedModels;
 
   // One line carries whatever the tile has to say, so the layout reserves exactly that line's
   // height (see _tile-metrics.scss) rather than a row per possible message.
   const error = loadDataError || runError;
   const statusMessage = error
     || (isLoadingData && `Loading data: day ${model.loadDaysDone + 1} of ${model.loadDaysTotal || "?"}...`)
-    || (isRunning && !isPaused && `Processing ${currentDay}...`)
+    || (isRunning && !isPaused && `${runStatusPrefix}Processing ${currentDay}...`)
     || runStateMessage()
     || (isConfigured ? "Ready to run the model." : "Set up data then run the model.");
 

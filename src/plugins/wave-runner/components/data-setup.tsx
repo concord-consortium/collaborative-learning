@@ -64,10 +64,10 @@ export const DataSetup: React.FC = observer(function DataSetup() {
 
   // Auto-set default model on mount
   useEffect(() => {
-    if (!content.selectedModelUrl && modelConfigs?.length && defaultModelIndex != null) {
+    if (!content.hasSelectedModels && modelConfigs?.length && defaultModelIndex != null) {
       const defaultModel = modelConfigs[defaultModelIndex];
       if (defaultModel) {
-        content.ensureModelMetadata(defaultModel.metadataUrl);
+        content.toggleModel(defaultModel.metadataUrl);
       }
     }
   }, [content, modelConfigs, defaultModelIndex]);
@@ -83,14 +83,23 @@ export const DataSetup: React.FC = observer(function DataSetup() {
   // into an infinite render loop.
   const earliestEndDate = content.startDate < latestSelectableDate ? content.startDate : latestSelectableDate;
 
-  // CustomSelect resolves its header as `title || selectedItem.text`, so a non-empty title would
-  // permanently mask the chosen station or model. Supply one only while nothing is selected.
+  // A selected model the unit no longer lists still runs, so it is listed here,
+  // which allows the student to deselect it.
+  const modelOptions = useMemo(() => {
+    const configured = modelConfigs ?? [];
+    const configuredUrls = new Set(configured.map(config => config.metadataUrl));
+    const unlisted = content.selectedModels.filter(model => !configuredUrls.has(model.metadataUrl));
+    return [...configured, ...unlisted];
+  }, [modelConfigs, content.selectedModels]);
+
+  // CustomSelect resolves its header as `title ||` the selected text, so a non-empty title would
+  // permanently mask the chosen station or models. Supply one only while nothing is selected.
   const stationPlaceholder = !hasStations
     ? "No stations configured"
     : (currentStationId ? undefined : "Choose a station");
-  const modelPlaceholder = (modelConfigs ?? []).length === 0
+  const modelPlaceholder = modelOptions.length === 0
     ? "No models configured"
-    : (content.selectedModelUrl ? undefined : "Choose a model");
+    : (content.hasSelectedModels ? undefined : "Choose a model");
 
   const stationItems: ICustomDropdownItem[] = dropdownOptions.map(opt => ({
     id: opt.id,
@@ -103,11 +112,11 @@ export const DataSetup: React.FC = observer(function DataSetup() {
     }
   }));
 
-  const modelItems: ICustomDropdownItem[] = (modelConfigs ?? []).map(model => ({
+  const modelItems: ICustomDropdownItem[] = modelOptions.map(model => ({
     id: model.metadataUrl,
     text: model.label,
-    selected: model.metadataUrl === content.selectedModelUrl,
-    onClick: () => content.ensureModelMetadata(model.metadataUrl)
+    selected: content.selectedModelUrls.has(model.metadataUrl),
+    onClick: () => content.toggleModel(model.metadataUrl)
   }));
 
   return (
@@ -134,12 +143,13 @@ export const DataSetup: React.FC = observer(function DataSetup() {
         <div className="field">
           <label className="field-label" id="wave-runner-model-label">Model</label>
           <CustomSelect
-            className={classNames("wave-runner-dropdown", { "is-placeholder": !content.selectedModelUrl })}
+            className={classNames("wave-runner-dropdown", { "is-placeholder": !content.hasSelectedModels })}
             dataTestId="wave-runner-model"
             items={modelItems}
             title={modelPlaceholder}
             ariaLabelledBy="wave-runner-model-label"
             isDisabled={content.isRunning || content.isLoadingData}
+            multiSelect
           />
         </div>
       </div>

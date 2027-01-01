@@ -23,6 +23,21 @@ function openList() {
   fireEvent.click(screen.getByTestId("custom-select-header"));
 }
 
+describe("CustomSelect", () => {
+  it("selects the clicked item and closes the list", async () => {
+    render(<CustomSelect items={makeItems("March")} />);
+    openList();
+    await flushOpenEffect();
+
+    const header = screen.getByTestId("custom-select-header");
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getAllByRole("option").find(o => o.textContent === "April")!);
+
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(header).toHaveTextContent("April");
+  });
+});
+
 describe("CustomSelect accessibility", () => {
 
   // Bug A (part 1): useDropdown's own getItemProps stamps aria-selected onto whichever item has
@@ -192,5 +207,89 @@ describe("CustomSelect allowNoSelection", () => {
   it("still falls back to the first item without the prop", () => {
     render(<CustomSelect items={makeItems("")} />);
     expect(screen.getByTestId("custom-select-header")).toHaveTextContent(/^January$/);
+  });
+});
+
+describe("MultiSelect", () => {
+  // The caller owns the selection, as a real one does: each click toggles its item.
+  function MultiHarness({ initial = [] as string[], title }: { initial?: string[], title?: string }) {
+    const [chosen, setChosen] = React.useState(initial);
+    const items: ICustomDropdownItem[] = ["January", "February", "March"].map(text => ({
+      text,
+      selected: chosen.includes(text),
+      onClick: () => setChosen(prev => prev.includes(text) ? prev.filter(t => t !== text) : [...prev, text])
+    }));
+    return <CustomSelect multiSelect items={items} title={title} />;
+  }
+
+  const header = () => screen.getByTestId("custom-select-header");
+  const option = (name: string) => screen.getAllByRole("option").find(o => o.textContent === name)!;
+
+  it("toggles an item on a click and leaves the list open", async () => {
+    render(<MultiHarness />);
+    openList();
+    await flushOpenEffect();
+
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(option("February"));
+    expect(option("February")).toHaveAttribute("aria-selected", "true");
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(option("February"));
+    expect(option("February")).not.toHaveAttribute("aria-selected");
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("marks every selected item, and the list as multi-selectable", async () => {
+    render(<MultiHarness initial={["January", "March"]} />);
+    openList();
+    await flushOpenEffect();
+
+    expect(screen.getByRole("listbox")).toHaveAttribute("aria-multiselectable", "true");
+    expect(option("January")).toHaveAttribute("aria-selected", "true");
+    expect(option("February")).not.toHaveAttribute("aria-selected");
+    expect(option("March")).toHaveAttribute("aria-selected", "true");
+    expect(option("March")).toHaveClass("selected");
+  });
+
+  it("lists the selected items in the header, in item order, and in its tooltip", () => {
+    render(<MultiHarness initial={["March", "January"]} />);
+    expect(header()).toHaveTextContent("January, March");
+    expect(header()).toHaveAttribute("title", "January, March");
+  });
+
+  it("shows nothing selected rather than defaulting to the first item", () => {
+    render(<MultiHarness />);
+    expect(header()).not.toHaveTextContent("January");
+  });
+
+  it("shows a title in place of the selected items", () => {
+    render(<MultiHarness initial={["January"]} title="Choose months" />);
+    expect(header()).toHaveTextContent("Choose months");
+  });
+
+  it.each([["Enter", "Enter"], ["Space", " "]])("toggles the focused item on %s and stays open", async (_name, key) => {
+    render(<MultiHarness />);
+    openList();
+    await flushOpenEffect();
+
+    expect(option("February")).not.toHaveAttribute("aria-selected");
+    option("February").focus();
+    fireEvent.keyDown(option("February"), { key });
+
+    expect(option("February")).toHaveAttribute("aria-selected", "true");
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("closes on Escape", async () => {
+    render(<MultiHarness />);
+    openList();
+    await flushOpenEffect();
+
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+    option("January").focus();
+    fireEvent.keyDown(option("January"), { key: "Escape" });
+
+    expect(header()).toHaveAttribute("aria-expanded", "false");
   });
 });

@@ -42,13 +42,17 @@ interface IProps {
   /** Shows exactly the item marked `selected`, or nothing, instead of defaulting to the first item.
    *  The caller must mark the chosen item `selected`. */
   allowNoSelection?: boolean;
+  /** Any number of items can be selected. The caller marks each chosen item `selected` and toggles
+   *  it in the item's `onClick`; the component keeps no selection of its own. A click, Enter or
+   *  Space toggles an item and leaves the list open. The header lists every selected item. */
+  multiSelect?: boolean;
 }
 
 export const CustomSelect: React.FC<IProps> = (props) => {
   const {
     className, isDisabled, items, showItemChecks, showItemIcons,
     title, titlePrefix, titleIcon, titleVisuallyHidden,
-    dataTest, dataTestId, ariaLabelledBy, allowNoSelection,
+    dataTest, dataTestId, ariaLabelledBy, allowNoSelection, multiSelect,
   } = props;
 
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -72,10 +76,10 @@ export const CustomSelect: React.FC<IProps> = (props) => {
     const item = items[index];
     if (!item || item.disabled) return;
     item.onClick?.(item);
-    if (!item.isAction) {
+    if (!item.isAction && !multiSelect) {
       setSelected(item.text);
     }
-  }, [items]);
+  }, [items, multiSelect]);
 
   const dropdown = useDropdown({
     triggerRef,
@@ -113,8 +117,27 @@ export const CustomSelect: React.FC<IProps> = (props) => {
     return `${dataTestId || dataTest || "custom-select"}${suffix ? "-" + suffix : ""}`;
   };
 
-  const selectedItem = items.find(i => i.text === selected);
-  const titleText = title || selectedItem?.text;
+  const isItemSelected =
+    (item: ICustomDropdownItem) => multiSelect ? !!item.selected : selected === item.text;
+  const selectedText = multiSelect
+    ? items.filter(item => item.selected).map(item => item.text).join(", ")
+    : items.find(i => i.text === selected)?.text;
+  const titleText = title || selectedText;
+
+  // useDropdown closes the list after every selection, with no option to keep it open. In
+  // multiSelect mode Enter and Space toggle the focused item here, and never reach the hook.
+  const hookListKeyDown = dropdown?.listProps.onKeyDown;
+  const handleListKeyDown = (e: React.KeyboardEvent) => {
+    if (multiSelect && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      const itemElements = Array.from(listRef.current?.querySelectorAll<HTMLElement>(".list-item") ?? []);
+      const focused = itemElements.findIndex(element => element === document.activeElement);
+      const index = focused >= 0 ? focused : (dropdown?.activeIndex ?? -1);
+      if (index >= 0) handleSelect(itemElements[index], index);
+      return;
+    }
+    hookListKeyDown?.(e);
+  };
   const showListClass = dropdown?.isOpen ? "show-list" : "";
   const disabledClass = isDisabled || items.length === 0 ? "disabled" : "";
 
@@ -139,6 +162,7 @@ export const CustomSelect: React.FC<IProps> = (props) => {
         data-test={getDataTest("header")}
         data-testid={getDataTestIdValue("header")}
         aria-labelledby={ariaLabelledBy ? `${ariaLabelledBy} ${headerId}` : undefined}
+        title={multiSelect ? titleText : undefined}
         {...(dropdown?.triggerProps ?? {})}
       >
         {titleIcon && <div className="title-icon">{titleIcon}</div>}
@@ -154,16 +178,22 @@ export const CustomSelect: React.FC<IProps> = (props) => {
           {...(dropdown?.listProps ?? {})}
           // useDropdown names the list from `label`, which a caller may leave out once a value is chosen.
           {...(ariaLabelledBy ? { "aria-labelledby": ariaLabelledBy } : {})}
+          onKeyDown={handleListKeyDown}
+          aria-multiselectable={multiSelect ? true : undefined}
         >
           {items.map((item, i) => {
             const itemDisabledClass = item.disabled ? "disabled" : "enabled";
-            const selectedClass = selected === item.text ? "selected" : "";
+            const selectedClass = isItemSelected(item) ? "selected" : "";
             const itemId = getItemId(item);
             const itemProps = dropdown?.getItemProps(i) ?? {};
+            const multiselectExtras = multiSelect
+                  // Replace the hook's onClick, which selects and then closes the list.
+                  ? { onClick: (e: React.MouseEvent<HTMLElement>) => handleSelect(e.currentTarget, i) }
+                  : {};
             return (
               <div
                 key={`item-${i}-${itemId}`}
-                className={classNames(`list-item ${itemDisabledClass} ${selectedClass}`,
+                className={classNames("list-item", itemDisabledClass, selectedClass,
                   { bottomBorder: item.bottomBorder })}
                 data-test={`list-item-${itemId}`}
                 data-testid={`list-item-${itemId}`}
@@ -178,7 +208,8 @@ export const CustomSelect: React.FC<IProps> = (props) => {
                 // Overriding it here, after the spread, with the real selection fixes both: screen
                 // readers announce the right option, and the hook's open effect finds it and
                 // focuses it instead of defaulting to the first item.
-                aria-selected={selected === item.text ? true : undefined}
+                aria-selected={isItemSelected(item) ? true : undefined}
+                {...multiselectExtras}
               >
                 {(showItemChecks !== false) &&
                   <div className={classNames("check", selectedClass, {
