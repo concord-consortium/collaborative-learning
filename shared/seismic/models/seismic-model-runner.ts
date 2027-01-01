@@ -1,49 +1,10 @@
 import * as tf from "@tensorflow/tfjs";
 import { getArchitecture, loadWeightsFromJson } from "./seismic-architectures";
 import { ModelMetadata, ModelRunnerCallbacks, SeismicEvent } from "./seismic-model-types";
+import { resample } from "./signal-preparation";
 
 const BATCH_SIZE = 50;
 const DEFAULT_DETECTION_THRESHOLD = 0.7;
-
-/**
- * Resample signal to a different sample rate.
- * Uses integer decimation for exact integer ratios (e.g., 200→100 Hz),
- * and linear interpolation for other ratios (e.g., 50→100 Hz).
- *
- * The training pipeline uses scipy.signal.resample (FFT-based), but for
- * bandlimited seismic data the difference from linear interpolation is
- * negligible — the model normalizes each window to zero mean and unit
- * variance, which dominates any interpolation artifacts.
- */
-function resample(samples: Float32Array, sourceRate: number, targetRate: number): Float32Array {
-  if (sourceRate === targetRate) return samples;
-
-  // Fast path: integer decimation (e.g., 200 Hz → 100 Hz)
-  const decimationRatio = sourceRate / targetRate;
-  if (decimationRatio > 1 && Number.isInteger(decimationRatio)) {
-    const decimated = new Float32Array(Math.floor(samples.length / decimationRatio));
-    for (let i = 0; i < decimated.length; i++) {
-      decimated[i] = samples[i * decimationRatio];
-    }
-    return decimated;
-  }
-
-  // General case: linear interpolation (e.g., 50 Hz → 100 Hz)
-  const targetLength = Math.round(samples.length * targetRate / sourceRate);
-  if (targetLength <= 1) {
-    return new Float32Array(targetLength > 0 ? [samples[0]] : []);
-  }
-  const out = new Float32Array(targetLength);
-  const step = (samples.length - 1) / (targetLength - 1);
-  for (let i = 0; i < targetLength; i++) {
-    const srcIdx = i * step;
-    const lo = Math.floor(srcIdx);
-    const hi = Math.min(lo + 1, samples.length - 1);
-    const frac = srcIdx - lo;
-    out[i] = samples[lo] * (1 - frac) + samples[hi] * frac;
-  }
-  return out;
-}
 
 export class SeismicModelRunner {
   private model: tf.LayersModel | null = null;
