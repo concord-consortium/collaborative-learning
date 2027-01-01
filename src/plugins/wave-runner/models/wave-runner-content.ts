@@ -392,10 +392,12 @@ export const WaveRunnerContentModel = TileContentModel
           // Load previously stored events and coverage; fall back to a full local run if unavailable.
           let uncovered: TimeRange[] = [rangeSec];
           try {
-            const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec);
+            // One time for both, so they agree on which days' provisional results still stand.
+            const nowSec = Date.now() / 1000;
+            const prior: SeismicEvent[] = yield loadEvents(station, modelId, rangeSec, nowSec);
             if (!isAlive(self)) return;
             self.addDetectedEvents(model.metadataUrl, prior);
-            uncovered = yield getUncoveredRanges(station, modelId, rangeSec);
+            uncovered = yield getUncoveredRanges(station, modelId, rangeSec, nowSec);
           } catch (err) {
             console.warn("Seismic event database unavailable; processing the full range:", err);
           }

@@ -67,7 +67,7 @@ and a later run re-detects and re-writes its events.
 Coverage needs to track "has this time range been processed?" independently of whether events were found — a time range with no detected events must be distinguishable from an unprocessed range. The bitmap approach:
 
 - **Compact**: 540 bytes per 30-day chunk. At 1,000 station-years, total coverage data is ~6.5 MB.
-- **Efficient reads**: checking a full year of coverage is 13 document reads.
+- **Efficient reads**: checking a full year of coverage is 13 document reads for each of the two kinds (see "Provisional and settled results").
 - **Concurrent writes handled by transactions**: read the bitmap, OR in new bits, write it back. Idempotent — processing the same range twice produces the same result.
 
 #### Why 10-minute coverage windows
@@ -82,7 +82,30 @@ The coverage window granularity is independent of the ML model's classification 
 
 Firestore's `arrayUnion` would avoid transactions by storing coverage as an array of window indices. However, at 1,000 station-years fully covered, this approach uses ~408 MB vs. ~6.5 MB for bitmaps — a 63x difference. The bitmap approach with transactions is more storage-efficient, and concurrent writes to the same station+model+chunk are rare in practice.
 
+### Provisional and settled results
+
+Data can reach EarthScope days after it was recorded, so a day processed soon afterwards may have had gaps that were filled in later. Students still need to process recent days, and classmates should get those results without downloading the day themselves. So results are kept in two places, with the same document shapes:
+
+| | Events | Coverage |
+|---|---|---|
+| **Provisional** | `events` | `coverage` |
+| **Settled** | `settledEvents` | `settledCoverage` |
+
+A result is settled if it was computed from settled data: at least a week after the day ended (`RAW_DATA_SETTLE_SECONDS`), plus the hour for which a day file saved before then may still be reused (`isSettledResult` in [raw-data-settle.ts](../../shared/seismic/raw-data-settle.ts)). The time that counts is when the download started, since that is when it chose which saved day files to use. A day whose file was due to be downloaded again, and was used only because that failed, is never settled. `processUncoveredRanges` decides this for each day, and writes the day's events and coverage to one place or the other. A day with no data is saved the same way, since its data may only be late.
+
+Reading combines the two (`currentCoverage`, `loadEvents`):
+
+- **A settled window is covered for good.** Its events come from `settledEvents` only. Provisional events in that window are left out, including ones the settled run didn't find again, so nothing has to be deleted.
+- **A provisional window is covered while its day is unsettled.** Its events come from `events`. Once the day settles, the window reads as uncovered and its provisional events are no longer loaded, so the next run that includes the day processes it once more, shows only the new results, and saves them as settled.
+- **A provisional window whose day settled before any raw data was copied (`FIRST_RAW_COPY_SEC`) is also covered for good.** Its data was complete whenever it was processed.
+
+So a recent day is normally processed twice at most: once when first used, and once after it settles. It is processed again if that later download or a save fails. Two students may also process the same day at the same moment; event ids and coverage bits make the writes idempotent, so this costs only the repeated work.
+
+Results from clients that know only `events` and `coverage` are provisional too. No record says when each of their days was processed (`updatedAt` covers a 30-day chunk, and only days with events have a `createdAt`), and the day file could have been saved earlier still. So they are trusted only for days that settled before `FIRST_RAW_COPY_SEC`, and the others are processed again the next time they are used.
+
 ## Security Rules
+
+`settledEvents` and `settledCoverage` have the same rules as `events` and `coverage`.
 
 ```javascript
 match /services/seismic/versions/{version}/stations/{station}/locations/{location}/channels/{channel}/models/{model} {
@@ -148,16 +171,18 @@ function modelPath(stationData: StationData, model: string): string {
     `/channels/${stationData.channel}/models/${model}`;
 }
 
-/** Firestore path to a coverage chunk document. */
-function coveragePath(stationData: StationData, model: string, chunkIndex: number): string {
-  return `${modelPath(stationData, model)}/coverage/${chunkIndex}`;
+/** Firestore path to a coverage chunk document, settled or provisional. */
+function coveragePath(stationData: StationData, model: string, chunkIndex: number, settled: boolean): string {
+  return `${modelPath(stationData, model)}/${settled ? "settledCoverage" : "coverage"}/${chunkIndex}`;
 }
 
-/** Firestore path to a model's events collection. */
-function eventsPath(stationData: StationData, model: string): string {
-  return `${modelPath(stationData, model)}/events`;
+/** Firestore path to a model's settled or provisional events collection. */
+function eventsPath(stationData: StationData, model: string, settled: boolean): string {
+  return `${modelPath(stationData, model)}/${settled ? "settledEvents" : "events"}`;
 }
 ```
+
+The samples below show how one coverage document and one events collection are written and read. Each takes `settled` to choose between the two places; see "Provisional and settled results" above. The functions themselves are in [seismic-event-service.ts](../../src/models/stores/seismic/seismic-event-service.ts) and [event-database.ts](../../shared/seismic/models/event-database.ts).
 
 ### Authentication
 
@@ -199,7 +224,7 @@ function getWindowIndex(timeSec: number): number {
 ### Coverage: writing (after running the model)
 
 ```typescript
-async function markCovered(stationData: StationData, model: string, range: TimeRange) {
+async function markCovered(stationData: StationData, model: string, range: TimeRange, settled: boolean) {
   // Group windows by chunk
   const chunkUpdates = new Map<number, number[]>();
   for (let t = range.start; t < range.end; t += WINDOW_DURATION_S) {
@@ -212,7 +237,7 @@ async function markCovered(stationData: StationData, model: string, range: TimeR
   // Transaction per chunk: read bitmap, OR in new bits, write back
   const firestore = firebase.firestore();
   for (const [chunkIndex, windows] of chunkUpdates) {
-    const docRef = firestore.doc(coveragePath(stationData, model, chunkIndex));
+    const docRef = firestore.doc(coveragePath(stationData, model, chunkIndex, settled));
     await firestore.runTransaction(async (txn) => {
       const snap = await txn.get(docRef);
       const bitmap = snap.exists
@@ -232,9 +257,11 @@ async function markCovered(stationData: StationData, model: string, range: TimeR
 
 ### Coverage: reading (to find gaps)
 
+This sample finds the gaps in one kind of coverage. `getUncoveredRanges` fetches both kinds and finds the gaps in their combination (`currentCoverage`), in which a provisional window counts only while its result stands.
+
 ```typescript
-async function getUncoveredRanges(
-  stationData: StationData, model: string, range: TimeRange
+async function findCoverageGaps(
+  stationData: StationData, model: string, range: TimeRange, settled: boolean
 ): Promise<TimeRange[]> {
   const firestore = firebase.firestore();
   const startChunk = getChunkIndex(range.start);
@@ -244,7 +271,7 @@ async function getUncoveredRanges(
   let currentGapStart: number | null = null;
 
   for (let chunk = startChunk; chunk <= endChunk; chunk++) {
-    const docRef = firestore.doc(coveragePath(stationData, model, chunk));
+    const docRef = firestore.doc(coveragePath(stationData, model, chunk, settled));
     const snap = await docRef.get();
     const bitmap = snap.exists
       ? (snap.data()!.bitmap as firebase.firestore.Blob).toUint8Array()
@@ -280,11 +307,11 @@ function eventDocId(event: SeismicEvent): string {
   return `${event.windowStart}_${event.eventType}`;
 }
 
-async function writeEvents(stationData: StationData, model: string, events: SeismicEvent[]) {
+async function writeEvents(stationData: StationData, model: string, events: SeismicEvent[], settled: boolean) {
   const firestore = firebase.firestore();
   const batch = firestore.batch();
   for (const event of events) {
-    const docRef = firestore.collection(eventsPath(stationData, model)).doc(eventDocId(event));
+    const docRef = firestore.collection(eventsPath(stationData, model, settled)).doc(eventDocId(event));
     batch.set(docRef, {
       station: getStationPrefix(stationData),
       location: encodeLocation(stationData.location),
@@ -306,11 +333,13 @@ Firestore batches are limited to 500 writes. If a model run produces more than 5
 
 ### Events: reading (when user clicks "Load Data")
 
+This sample loads one of the two collections. `loadEvents` loads both, leaves out the provisional events that settled results replace or that are due to be replaced, and sorts the rest by `windowStart`.
+
 ```typescript
-async function loadEvents(
-  stationData: StationData, model: string, range: TimeRange, pageSize = 500
+async function loadEventsFrom(
+  stationData: StationData, model: string, range: TimeRange, settled: boolean, pageSize = 500
 ): Promise<SeismicEvent[]> {
-  const eventsRef = firebase.firestore().collection(eventsPath(stationData, model));
+  const eventsRef = firebase.firestore().collection(eventsPath(stationData, model, settled));
   const events: SeismicEvent[] = [];
   let lastDoc: firebase.firestore.QueryDocumentSnapshot | undefined;
 
@@ -348,10 +377,10 @@ Future work: a coverage-preview UI (showing what's been modeled vs. gaps before 
 
 At 1,000 station-years (the large scale scenario from [seismic-cost-estimates.md](seismic-cost-estimates.md)):
 
-**Coverage storage**: 13 docs × 540 bytes × 1,000 = ~7 MB. Negligible.
+**Coverage storage**: 13 docs × 540 bytes × 1,000 = ~7 MB for each of the two kinds. Negligible.
 
 **Event storage**: At 5% event rate with 60s windows, ~26 million event documents. Each doc is small (~200 bytes), total ~5.2 GB. Firestore storage at $0.18/GB = ~$0.94/month.
 
-**Event reads**: Loading a year of events for one station+model = ~26K reads = $0.016. Coverage check for a year = 13 reads = negligible.
+**Event reads**: Loading a year of events for one station+model = ~26K reads = $0.016. A Wave Runner run over a year also reads coverage about 39 times (both kinds to find the gaps, and the settled kind again to load events), which is negligible. Provisional events that settled ones have replaced are still read, since nothing is deleted.
 
 **Event writes**: 26 million writes at $0.18/100K = ~$47 one-time. This is spread across all users contributing model results.

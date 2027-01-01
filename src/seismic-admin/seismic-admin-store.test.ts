@@ -4,6 +4,7 @@ import { saveFilters } from "./utils/admin-persistence";
 import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../shared/seismic/seismic-day";
 import { getTileIndicesForViewport } from "../../shared/seismic/envelopes/tile-addressing";
 import { getStationChannelPrefix } from "../../shared/seismic/station-addressing";
+import { makeTileUploads } from "../models/stores/seismic/seismic-coverage-test-fakes";
 
 /** A cache holding files for the given days, all written at `writtenAt`: by default, long after the days ended. */
 function fakeCache(cached: number[] = [], writtenAt = utcDay(2026, 6, 1)) {
@@ -16,7 +17,8 @@ function fakeCache(cached: number[] = [], writtenAt = utcDay(2026, 6, 1)) {
 }
 
 // Tiles spanning far beyond any range these tests use -> every day classifies as covered.
-const allTiles = () => new Set(getTileIndicesForViewport(utcDay(2025, 12, 1), utcDay(2026, 3, 1), FINEST_LEVEL));
+const allTiles = () =>
+  makeTileUploads(getTileIndicesForViewport(utcDay(2025, 12, 1), utcDay(2026, 3, 1), FINEST_LEVEL));
 
 beforeEach(() => window.localStorage.clear());
 
@@ -278,9 +280,9 @@ describe("coverage stats", () => {
 
   function makeCoverageStore(overrides: any = {}) {
     const eventService = {
-      getUncoveredRanges: jest.fn(async (_s: any, _m: string, _r: any) =>
+      getUncoveredRanges: jest.fn(async (_s: any, _m: string, _r: any, _nowSec?: number) =>
         [] as Array<{ start: number; end: number }>),
-      loadEvents: jest.fn(async (_s: any, _m: string, _r: any) => [] as any[]),
+      loadEvents: jest.fn(async (_s: any, _m: string, _r: any, _nowSec?: number) => [] as any[]),
     };
     const fetchMetadata = jest.fn(async () => metadata);
     const store = new SeismicAdminStore({
@@ -316,8 +318,11 @@ describe("coverage stats", () => {
 
     // endDate is inclusive: the range extends through the end of Jan 3 UTC.
     const range = { start: utcDay(2026, 1, 1), end: utcDay(2026, 1, 4) };
-    expect(eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", range);
-    expect(eventService.loadEvents).toHaveBeenCalledWith(rc01, "compact-v1", range);
+    // Both are given the same time.
+    const nowSec = eventService.getUncoveredRanges.mock.calls[0][3];
+    expect(nowSec).toEqual(expect.any(Number));
+    expect(eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", range, nowSec);
+    expect(eventService.loadEvents).toHaveBeenCalledWith(rc01, "compact-v1", range, nowSec);
   });
 
   it("records an error state when the event service rejects", async () => {
@@ -420,7 +425,7 @@ describe("coverage stats", () => {
     });
 
     it("is not fully covered while envelopes are missing, even when models are covered", async () => {
-      const { store } = makeCoverageStore({ listEnvelopeTiles: jest.fn(async () => new Set()) });
+      const { store } = makeCoverageStore({ listEnvelopeTiles: jest.fn(async () => makeTileUploads()) });
       store.setAuthReady();
       store.setRange("2026-01-01", "2026-01-03");
       await store.refresh();
@@ -616,7 +621,8 @@ describe("update (event generation)", () => {
     expect(processCoverage).toHaveBeenCalledTimes(2);
     expect(seen).toEqual(["Update failed for Rabbit Creek — Compact. -> process:large-v1"]);
     // The failed pair's coverage is still reloaded.
-    expect(ctx.eventService.getUncoveredRanges).toHaveBeenCalledWith(rc01, "compact-v1", expect.anything());
+    expect(ctx.eventService.getUncoveredRanges)
+      .toHaveBeenCalledWith(rc01, "compact-v1", expect.anything(), expect.any(Number));
     expect(ctx.store.feedback).toBe("Finished updating Rabbit Creek with failures.");
   });
 
@@ -762,17 +768,17 @@ describe("update (event generation)", () => {
     // markTileUploaded is a read-only MobX action, so observe its effect: the
     // station's loaded (empty) tile set, captured mid-run before the post-step
     // reconciliation reload replaces it with the listing again.
-    const midRun: Array<Set<number> | undefined> = [];
+    const midRun: number[][] = [];
     const processEnvelopes = jest.fn(async ({ onTileUploaded }: any) => {
       onTileUploaded?.(0, 1);                   // coarse level: ignored
       onTileUploaded?.(FINEST_LEVEL, 56123);
-      midRun.push(new Set(ctx.store.envelopeCoverage.get(rc01Key)?.tileIndices));
+      midRun.push([...ctx.store.envelopeCoverage.get(rc01Key)?.tiles?.keys() ?? []]);
       return { uploadedTiles: 2, processedDays: 1, skippedDays: 0, totalDays: 1 };
     });
-    const ctx = await primed({ processEnvelopes, listEnvelopeTiles: jest.fn(async () => new Set<number>()) });
+    const ctx = await primed({ processEnvelopes, listEnvelopeTiles: jest.fn(async () => makeTileUploads()) });
 
     await ctx.store.updateStation(rc01Key);
-    expect(midRun).toEqual([new Set([56123])]);
+    expect(midRun).toEqual([[56123]]);
   });
 
   it("continues into events and reports failures when processEnvelopes rejects", async () => {
@@ -975,7 +981,7 @@ describe("envelope coverage", () => {
   };
 
   it("loads tile listings per station without auth", async () => {
-    const listEnvelopeTiles = jest.fn(async () => new Set(dayTiles(d30)));
+    const listEnvelopeTiles = jest.fn(async () => makeTileUploads(dayTiles(d30)));
     const store = new SeismicAdminStore({ cache: fakeCache() as any, listEnvelopeTiles });
     store.setRange("2026-01-30", "2026-02-01");   // 3 days
     await store.refresh();                        // note: no setAuthReady()
@@ -996,7 +1002,7 @@ describe("envelope coverage", () => {
   it("classifies days and aggregates stats from the listed tiles", async () => {
     // d30 fully covered, d31 partially (one tile), Feb 1 not at all.
     const d31 = d30 + 1;
-    const listEnvelopeTiles = jest.fn(async () => new Set([...dayTiles(d30), dayTiles(d31)[0]]));
+    const listEnvelopeTiles = jest.fn(async () => makeTileUploads([...dayTiles(d30), dayTiles(d31)[0]]));
     const store = new SeismicAdminStore({ cache: fakeCache() as any, listEnvelopeTiles });
     store.setRange("2026-01-30", "2026-02-01");
     await store.refresh();
@@ -1025,7 +1031,7 @@ describe("envelope coverage", () => {
       deleteDaysInRange: jest.fn(async () => {}),
     };
     // Same lister for both stations: d30 covered, d31 partial (boundary tile), Feb 1 uncovered.
-    const listEnvelopeTiles = jest.fn(async () => new Set(dayTiles(d30)));
+    const listEnvelopeTiles = jest.fn(async () => makeTileUploads(dayTiles(d30)));
     const store = new SeismicAdminStore({
       cache: emptyCache as any, stations: [rc01, rc02], listEnvelopeTiles,
     });
@@ -1042,7 +1048,7 @@ describe("envelope coverage", () => {
   });
 
   it("marks uploaded tiles so days fill in live", async () => {
-    const listEnvelopeTiles = jest.fn(async () => new Set<number>());
+    const listEnvelopeTiles = jest.fn(async () => makeTileUploads());
     const store = new SeismicAdminStore({ cache: fakeCache() as any, listEnvelopeTiles });
     store.setRange("2026-01-30", "2026-02-01");
     await store.refresh();

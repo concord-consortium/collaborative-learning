@@ -47,6 +47,23 @@ describe("SeismicDownloadService", () => {
     expect(service.bytesForDay(999)).toBe(0);
   });
 
+  it("records which ready days use a file the download failed to replace, for one download only", async () => {
+    const service = new SeismicDownloadService(scriptedRunner([
+      { type: "dayWritten", day: 100, earlierFile: true },
+      { type: "dayWritten", day: 101 },
+      { type: "done" },
+    ]));
+
+    service.ensureRange(PARAMS);
+    // Readable as soon as the day is handed out, which is when the processors ask.
+    expect(await service.nextReadyDay()).toBe(100);
+    expect(service.usedEarlierFile(100)).toBe(true);
+    expect(service.usedEarlierFile(101)).toBe(false);
+
+    service.ensureRange(PARAMS);
+    expect(service.usedEarlierFile(100)).toBe(false);
+  });
+
   it("tracks observable progress and errored days", async () => {
     const service = new SeismicDownloadService(scriptedRunner([
       { type: "progress", completed: 1, total: 2 },

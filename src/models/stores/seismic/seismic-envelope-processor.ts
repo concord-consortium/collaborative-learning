@@ -4,17 +4,22 @@ import { quantize } from "../../../../shared/seismic/envelopes/envelope-codec";
 import { AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS } from "../../../../shared/seismic/envelopes/envelope-config";
 import { computeEnvelopesFromRaw } from "../../../../shared/seismic/envelopes/envelope-compute";
 import {
-  listEnvelopeTileIndices, missingEnvelopeDaySpans
+  EnvelopeTileUploads, listEnvelopeTiles, missingEnvelopeDaySpans
 } from "../../../../shared/seismic/envelopes/envelope-coverage";
 import {
   createPipelineState, flushTiles, processL2Point
 } from "../../../../shared/seismic/envelopes/envelope-pipeline";
+import { getTileTimeRange } from "../../../../shared/seismic/envelopes/tile-addressing";
 import { fetchStationMetadata } from "../../../../shared/seismic/earthscope-client";
-import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
+import { isSettledResult } from "../../../../shared/seismic/raw-data-settle";
+import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import {
   ChannelMetadata, EnvelopeTileData, RawSegment, StationData, StationId, TimeRange
 } from "../../../../shared/seismic/seismic-types";
 import { DayDownloadService, DONE, SeismicDownloadService } from "./seismic-download-service";
+
+/** The longest that uploading one tile, or computing a day's tiles, is expected to take: ten minutes. */
+const UPLOAD_ALLOWANCE_SECONDS = 600;
 
 export interface ProcessEnvelopeOptions {
   stationData: StationData;
@@ -30,7 +35,7 @@ export interface ProcessEnvelopeOptions {
   proxy?: boolean;
   /** Test seams; production defaults construct real ones. */
   downloadService?: DayDownloadService;
-  listTiles?: (s: StationData) => Promise<Set<number>>;
+  listTiles?: (s: StationData) => Promise<EnvelopeTileUploads>;
   fetchMetadata?: (s: StationId) => Promise<ChannelMetadata[]>;
   parseDay?: (buffer: ArrayBuffer) => RawSegment[];
 }
@@ -53,7 +58,8 @@ function defaultParseDay(buffer: ArrayBuffer): RawSegment[] {
 /**
  * Generate envelope tiles for every day in range not already fully covered in S3,
  * downloading each missing day's raw data through the envelope pipeline and
- * merge-uploading each flushed tile.
+ * merge-uploading each flushed tile. A day whose tiles were uploaded before its data
+ * settled counts as missing once it has, so data that arrived late is merged in.
  */
 // TODO: Abstract this function so it's reusable by step 5 in main() of generate-envelopes.ts.
 export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
@@ -64,7 +70,7 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
   let processedDays = 0;
   let skippedDays = 0;
 
-  const tiles = await (options.listTiles ?? listEnvelopeTileIndices)(stationData);
+  const tiles = await (options.listTiles ?? listEnvelopeTiles)(stationData);
   const spans = missingEnvelopeDaySpans(tiles, range);
   const totalDays = spans.reduce((sum, s) => sum + (s.endDay - s.startDay + 1), 0);
 
@@ -85,12 +91,25 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
   const pending: { level: number; tileIndex: number; tile: EnvelopeTileData }[] = [];
   const queueTile = (level: number, tileIndex: number, tile: EnvelopeTileData) =>
     pending.push({ level, tileIndex, tile });
-  const uploadPending = async () => {
-    for (const { level, tileIndex, tile } of pending.splice(0)) {
+  // A day counts as covered by its tiles' upload times, and a neighboring day's run also gives a
+  // new time to the tiles the two share. So the finest-level tiles wholly inside the day go last:
+  // a run that stops partway leaves one with its old time, and the day stays missing.
+  const uploadPending = async (day: number, mustStop: () => boolean) => {
+    const { start, end } = dayRange(day);
+    const isInsideDay = (level: number, tileIndex: number) => {
+      if (level !== FINEST_LEVEL) return false;
+      const tileRange = getTileTimeRange(level, tileIndex);
+      return tileRange.start >= start && tileRange.end <= end;
+    };
+    const dayTiles = pending.splice(0)
+      .sort((a, b) => Number(isInsideDay(a.level, a.tileIndex)) - Number(isInsideDay(b.level, b.tileIndex)));
+    for (const { level, tileIndex, tile } of dayTiles) {
+      if (mustStop()) return false;
       await uploadTile(level, tileIndex, tile);
       uploadedTiles++;
       onTileUploaded?.(level, tileIndex);
     }
+    return true;
   };
 
   // Download just the missing spans, processing each day as it lands. Days may arrive
@@ -105,6 +124,7 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
     for (const span of spans) {
       // ensureRange resets the service, so each span is fully drained before the next starts.
       // endSec is inclusive: the day containing it is downloaded (matches the downloader's daysInRange).
+      const downloadStartedAtSec = Date.now() / 1000;
       downloadService.ensureRange({
         ...stationData, startSec: span.startDay * SECONDS_PER_DAY, endSec: span.endDay * SECONDS_PER_DAY, proxy
       });
@@ -113,6 +133,19 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         const day = await downloadService.nextReadyDay();
         if (day === DONE) break;
         onDayDownloaded?.(day, downloadService.bytesForDay(day));
+
+        // Tiles from a possibly incomplete file (see isSettledResult) mustn't get an upload time
+        // that reads as settled. Rechecked before each upload, since the run can be suspended at
+        // any point.
+        const dayEnd = dayRange(day).end;
+        const fromSettledFile = isSettledResult(dayEnd, downloadStartedAtSec) && !downloadService.usedEarlierFile(day);
+        const uploadWouldReadAsSettled = () =>
+          !fromSettledFile && isSettledResult(dayEnd, Date.now() / 1000 + UPLOAD_ALLOWANCE_SECONDS);
+        if (uploadWouldReadAsSettled()) {
+          skippedDays++;
+          updateProgress();
+          continue;
+        }
 
         const buffer = await downloadService.readDay(day);
         if (!buffer) {
@@ -144,15 +177,15 @@ export async function processEnvelopeCoverage(options: ProcessEnvelopeOptions):
         // stranded in memory when a later upload fails or the tab closes, and it lets a midnight-straddling
         // L2 window get both adjacent days' contributions merged in S3 instead of last-write-wins.
         flushTiles(state, queueTile, true);
-        await uploadPending();
-        processedDays++;
+        if (await uploadPending(day, uploadWouldReadAsSettled)) processedDays++;
+        else skippedDays++;
         updateProgress();
       }
 
-      // Empty days (no data at EarthScope) can never get envelopes; errored days are NOT
-      // counted as processed, so a later run retries them. Count this span's errored/empty
-      // days via the live service arrays first, then fold them into skippedDays so they
-      // survive the next span's ensureRange reset.
+      // Empty days (no data at EarthScope) have nothing to upload, and errored days are NOT
+      // counted as processed, so both stay missing and a later run tries them again. Count
+      // this span's errored/empty days via the live service arrays first, then fold them into
+      // skippedDays so they survive the next span's ensureRange reset.
       updateProgress();
       skippedDays += downloadService.erroredDays.length + downloadService.emptyDays.length;
     }

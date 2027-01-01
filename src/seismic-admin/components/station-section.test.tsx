@@ -7,11 +7,13 @@ import { FINEST_LEVEL } from "../../../shared/seismic/envelopes/envelope-config"
 import { getTileIndicesForViewport } from "../../../shared/seismic/envelopes/tile-addressing";
 import { getStationChannelPrefix } from "../../../shared/seismic/station-addressing";
 import { utcDay } from "../../../shared/seismic/seismic-day";
+import { makeTileUploads } from "../../models/stores/seismic/seismic-coverage-test-fakes";
 
 const opfsStation = { network: "AK", station: "K204", channel: "HNZ" };
 
 // Tiles spanning far beyond any range these tests use -> every day classifies as covered.
-const allTiles = () => new Set(getTileIndicesForViewport(utcDay(2025, 12, 1), utcDay(2026, 3, 1), FINEST_LEVEL));
+const allTiles = () =>
+  makeTileUploads(getTileIndicesForViewport(utcDay(2025, 12, 1), utcDay(2026, 3, 1), FINEST_LEVEL));
 
 // The store persists filters (setRange/toggles) to localStorage; isolate the tests.
 beforeEach(() => window.localStorage.clear());
