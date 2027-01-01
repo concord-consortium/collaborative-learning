@@ -1,6 +1,21 @@
 # CLUE-843: Filter seismic data and handle gaps so the earthquake model works as trained
 
-Story: CLUE-843 (epic CLUE-835). Design date 2026-12-18.
+Story: CLUE-843 (epic CLUE-835). Design date 2026-12-18. Revised 2026-12-31.
+
+## Revisions (2026-12-31)
+
+Four changes since the design was written, each marked "(Revised)" where it applies:
+
+- **Two thresholds in place of one.** Events are stored down to a floor (0.7) and filtered to a
+  detection threshold (0.95) when they are shown, so the detection threshold can change after a
+  model is deployed. See "Thresholds" under Approaches, and sections 1, 3 and 4.
+- **Retired and unavailable models are a separate story, CLUE-867.** Sections 4 and 6 still
+  describe the behavior; that story builds it. Marking `compact-v2` and `compact-v1` as retired
+  stays here.
+- **The work lands as several pull requests.** See section 13.
+- **The first pull request (#3136) built the preparation differently in two places.** Detrend
+  and taper are written in CLUE, and the chain resamples with a new function. See section 2,
+  which also has a question about the measurements that is still open.
 
 ## Why
 
@@ -46,7 +61,9 @@ should be visible, and 125 random station-days. Results at the current threshold
 - Prepare data per continuous segment the way the lab does, with CLUE's resampling, for every
   model whose metadata asks for it.
 - Never let a window straddle a gap, and time every window from its own segment.
-- Read the detection threshold from the model's metadata; `compact-v2a` uses 0.95.
+- (Revised) Read two thresholds from the model's metadata: the score at which an event is stored
+  (`compact-v2a` uses 0.7) and the default score at which it is shown (0.95). Let a unit override
+  the second without a new model.
 - Ship the prepared model as a new model id, `compact-v2a` ("Compact Model v2a"), with the same
   weights as `compact-v2`, so its events never mix with `compact-v2`'s in the shared event
   store.
@@ -120,6 +137,19 @@ should be visible, and 125 random station-days. Results at the current threshold
   Better than the lab's on 50 Hz stations, equal elsewhere.
 - **The lab's FFT resampling with a Hann window.** Four times the false events at FIRE and PMR.
 
+### Thresholds (Revised)
+
+- **One threshold, applied before events are stored.** Only events at or above it are written,
+  and covered days are never run again. A deployed model's metadata can't change, so moving the
+  threshold (from 0.95 to 0.9, say) means a new model id and processing every day again.
+- **A storage threshold and a detection threshold (picked).** Events are stored down to a floor
+  and filtered to the detection threshold when they are shown. The floor is part of the model,
+  because every build that writes events under a model id must store the same ones. The
+  detection threshold has a default in the metadata and can be overridden in a unit's model
+  list, so changing it is a configuration change. The cost is a few more stored events: at 0.7
+  the prototype found 4.9 a day at FIRE, 12.6 at PMR and at most 1.9 elsewhere. A floor below
+  0.7 has no measurement behind it.
+
 ## Design
 
 ### 1. Metadata format v2
@@ -127,9 +157,13 @@ should be visible, and 125 random station-days. Results at the current threshold
 `$schema`: `https://collaborative-learning.concord.org/schemas/seismic-model/v2.json`.
 
 The fields of v1 carry over unchanged (`id`, `architecture`, `class_names`, `sampling_rate`,
-`window_duration`, `instrument_types`, `weightsUrl`). Two are added:
+`window_duration`, `instrument_types`, `weightsUrl`). Three are added:
 
-- `detection_threshold` (optional, 0–1). Events at or above it are kept. Missing means 0.7.
+- `detection_threshold` (optional, 0–1). (Revised) The default score at or above which an event
+  is shown. Missing means 0.7. A unit's model list can override it (section 4).
+- `storage_threshold` (optional, 0–1). (Revised) Events at or above it are stored. It must not
+  be above `detection_threshold`, and missing means the same value as `detection_threshold`.
+  `compact-v2a` sets 0.7.
 - `preprocessing` (required). Either the string `"none"` or an object:
 
   ```json
@@ -161,7 +195,8 @@ units in the authoring system couldn't be checked, and the rewrite is one call.)
 `fetchModelMetadata` accepts only v2. Beyond the `$schema` check, it checks the
 `preprocessing` value at load (`"none"`, or an object with exactly the five keys and numeric
 values in sensible ranges) and refuses anything else, so a model whose preparation this CLUE
-can't fully apply never runs. (My call: hand-written checks rather than bundling ajv into the
+can't fully apply never runs. It also refuses a `storage_threshold` above the
+`detection_threshold`. (My call: hand-written checks rather than bundling ajv into the
 app.) `PLACEHOLDER_METADATA` moves to v2 with `preprocessing: "none"`.
 
 ### 2. Runner: per-segment preparation and windowing
@@ -196,6 +231,31 @@ runner converts `taper_seconds` per segment. The chain runs in Float32Array (sei
 filters work on it); the prototype ran in float64, so the CLI check below confirms the
 results still hold.
 
+(Revised) As built in #3136, steps 1–7 are `prepareSegment` and `cutWindows` in
+`shared/seismic/models/signal-preparation.ts`, and two steps differ from the list above:
+
+- **Steps 2 and 3 don't use seisplotjs.** Its `removeTrend` and `rMean` keep the input's array
+  type, and station data arrives as integers, so their results are truncated to whole counts.
+  Detrend and a half-Hann taper are written in CLUE instead, on float arrays. The Butterworth
+  filters are still seisplotjs's, checked against scipy.
+- **Step 5 doesn't use the existing `resample()`.** Its interpolation spreads the output from
+  the first input sample to the last, so from 50 to 100 Hz the output runs up to 10 ms late,
+  and it loses more of the 10–20 Hz band in the middle of a segment than near its ends (about
+  5% more at 10 Hz and 19% more at 20 Hz). The chain uses a new `resampleToRate`, which keeps
+  each output sample at its true time. `resample()` is unchanged, since `compact-v2` still
+  runs through it.
+
+Still open, from the review of #3136, and not yet checked against the prototype by the
+builder:
+
+- The prototype's "CLUE's resampling" runs are reported to interpolate on the exact grid, as
+  `resampleToRate` does, and not as `resample()` does. If so, the FIRE and PMR numbers under
+  "What we measured" describe the chain as now built.
+- The lab's training code is reported to call `scipy.signal.resample` with no window, while the
+  prototype's "lab resampling" runs used ObsPy's resampling, which applies a Hann window by
+  default. Without a window, FFT resampling passes 10–20 Hz at full strength. So the "lab
+  resampling" row may not be what the model was trained on.
+
 Days are processed separately, as today, so the windows at 00:00 and 23:59 UTC fall inside the
 edge rule and are skipped each day: two minutes a day. (My call: this matches the lab's own
 inference code; the prototype found keeping edge windows changed nothing in the results, so
@@ -204,10 +264,22 @@ Scott can reverse this cheaply if the daily two-minute hole matters.)
 The work stays batched as it is today. The builder should time a 200 Hz day in the browser and
 keep the tile responsive.
 
-### 3. Threshold
+### 3. Thresholds (Revised)
 
-`SeismicModelRunner`'s default and `DETECTION_THRESHOLD` in
-`seismic-coverage-processor.ts` are replaced by `metadata.detection_threshold ?? 0.7`.
+`SeismicModelRunner`'s default and `DETECTION_THRESHOLD` in `seismic-coverage-processor.ts` are
+replaced by the model's storage threshold: `metadata.storage_threshold`, else
+`metadata.detection_threshold`, else 0.7. The runner emits, and the coverage processor stores,
+every event at or above it.
+
+The detection threshold is the model list entry's `detectionThreshold` if it has one, else
+`metadata.detection_threshold`, else 0.7. An override below the storage threshold is raised to
+it, since events under the floor were never stored. The detection threshold is applied where
+events enter a tile's events table, to events from a run and to events loaded from the store
+alike. It is applied in the browser rather than in the Firestore query, so no index or rule
+changes.
+
+A saved tile keeps the events it was saved with. A later change to the detection threshold
+affects new runs only.
 
 ### 4. Model list, labels and retired models
 
@@ -220,6 +292,12 @@ The `wave-runner` `models` setting in `src/clue/app-config.json` becomes:
   { "label": "Compact Model v1", "metadataUrl": "https://models-resources.concord.org/tiny-cnn-seismicML/models/v2/compact-v1/metadata.json", "retired": true }
 ]
 ```
+
+(Revised) `ModelListEntry` also gains `detectionThreshold?: number`, which overrides the
+metadata's `detection_threshold` for that unit (section 3). No entry sets it at first.
+
+(Revised) The behavior in the rest of this section, and in section 6, is built by CLUE-867.
+This story adds the `/v2/` addresses and the `retired` flags above.
 
 `ModelListEntry` gains `retired?: boolean`. In the tile:
 
@@ -285,7 +363,8 @@ In `concord-consortium/tiny-cnn-seismicML`:
 1. Sync `main` with `upstream/main` (the fork is 81 commits behind and 15 ahead), following
    `FORK.md`.
 2. Add `models/compact-v2a/` with v2 `metadata.json` (`id` `compact-v2a`, the preprocessing
-   object above, `detection_threshold` 0.95, other fields as deployed `compact-v2`), a copy of
+   object above, `detection_threshold` 0.95, `storage_threshold` 0.7, other fields as deployed
+   `compact-v2`), a copy of
    `compact-v2`'s `weights.json`, and a short README saying what it is and why it exists.
 3. Rewrite `models/compact-v2/metadata.json` in the v2 format with `preprocessing: "none"` and
    no `detection_threshold`, matching the deployed v1 file field for field otherwise
@@ -311,9 +390,10 @@ In `concord-consortium/tiny-cnn-seismicML`:
 
 `shared/seismic/models/run-model-cli.ts` hard-codes `compact-v1`'s v1 address. Replace that
 with a metadata option that takes a URL or a local path, defaulting to `compact-v2a`'s v2
-address, and use the metadata's threshold. A local path or the fork's raw GitHub URL lets the
-model be checked before it is deployed. The CLI prints events and writes nothing to the event
-store.
+address, and use the metadata's thresholds: it prints every event at or above the storage
+threshold with its score, and says which reach the detection threshold. A local path or the
+fork's raw GitHub URL lets the model be checked before it is deployed. The CLI writes nothing
+to the event store.
 
 ### 11. Docs
 
@@ -321,7 +401,8 @@ store.
   option, the model table (`compact-v1`, `compact-v2`, `compact-v2a`), and the order below.
 - `docs/seismic/ml-model-integration-design.md`: describe the preparation and gap handling as
   built, and v2 as the current format.
-- `docs/unit-configuration.md`: section 4.
+- `docs/unit-configuration.md`: section 4. CLUE-867 documents `models`, `defaultModel` and
+  `retired`; this story adds `detectionThreshold`.
 
 ### 12. Tests
 
@@ -335,17 +416,23 @@ store.
 - The filters against a small set of reference values computed with scipy (builder chooses the
   fixture size).
 - Metadata: v2 accepted, v1 refused, unknown or missing `preprocessing` keys refused, the
-  threshold default.
+  threshold defaults, a storage threshold above the detection threshold refused.
+- Thresholds: an event between the two is stored and not shown, from a run and from the store;
+  a model list override changes what is shown; an override below the storage threshold is
+  raised to it.
 - The v1-to-v2 address rewrite, including values it must leave alone.
 - Retired and unavailable models: hidden, shown when current, Run blocked, Load Data allowed;
-  the admin Update skips retired models.
+  the admin Update skips retired models. (Revised: these tests are CLUE-867's.)
 - The schema test compares the generated schema with `v2.json`.
 
 Manual check before deploying `compact-v2a`: run the CLI with the fork's `compact-v2a`
 metadata on the 38 known quakes and on a sample of days at FIRE, PMR and one other station.
 Report the lowest known-quake score and false events per day next to the prototype's numbers
-to Scott, who decides before anything is deployed. As agreed, the threshold stays 0.95 if all
-38 score at least 0.95, and falls back to 0.9 if one drops below. The quake list and waveforms
+to Scott, who decides before anything is deployed. As agreed, the detection threshold stays
+0.95 if all 38 score at least 0.95, and falls back to 0.9 if one drops below. (Revised) That
+choice sets the default in `compact-v2a`'s metadata; it can still be overridden in the model
+list after the deploy. The storage threshold is the value that can't change afterwards, so the
+report also gives events per day at 0.7 for each station checked. The quake list and waveforms
 stay outside the repo.
 
 ### 13. Order of work and release
@@ -368,6 +455,34 @@ stay outside the repo.
 If the runner's output has to change after step 5, the change ships with a new model id
 (`compact-v2b`), deployed the same way, and `compact-v2a` is retired; its events are not
 cleaned up. (My call: it matches "models are immutable" and needs no Firestore cleanup script.)
+(Revised) A change to the detection threshold is not such a change: it is an override in the
+model list. Lowering the storage threshold is, since days already covered hold no events below
+the old one.
+
+#### Pull requests (Revised)
+
+The CLUE work in steps 2–4 lands as four pull requests, so that master is coherent after each
+one and nothing a student sees changes before the last:
+
+1. **Signal preparation as pure functions.** Detrend, taper, the anti-alias low-pass, the
+   band-pass, the resampling change and cutting a segment into windows, with their tests
+   (section 12). Nothing calls them yet.
+2. **Runner, metadata v2 and thresholds, with the v1 path kept.** The runner prepares per
+   segment for a model whose metadata has `preprocessing`. The v2 types, schema and load-time
+   checks, the two thresholds, the CLI option (section 10) and the deploy script changes
+   (section 9) land here. The loader accepts v1 and v2 for now, and a v1 model runs exactly as
+   it does today: `compact-v2` is still the active model, and running it through the new
+   windowing would put differently timed events under its existing id. This is the pull request
+   the CLI check in step 2 runs against.
+3. **Retired and unavailable models (CLUE-867).** Independent of the others, branched from
+   master. No entry is marked retired yet.
+4. **The switch.** The model list moves to the `/v2/` addresses with `compact-v2` and
+   `compact-v1` retired, the v1-to-v2 address rewrite (section 5) goes in, and v1 support and
+   the concatenating path come out. This is the pull request that steps 5–8 gate, and it needs
+   3 merged first.
+
+Pull request 2 overlaps the coverage processor changes in the pull request that replaces
+results made before a day's data settled (#3135), so it starts from master after that merges.
 
 The PR touches no Firebase functions, rules, indexes or migration scripts, so it needs no
 Deploy timing callout. Its description should still state that the S3 steps (3) come before
