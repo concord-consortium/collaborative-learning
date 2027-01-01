@@ -1,7 +1,8 @@
+import {
+  SETTLED_DAY_FILES_START_SEC, type EnvelopeTileUploads
+} from "../../../../shared/seismic/envelopes/envelope-coverage";
 import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
-// The DayDownloadService specifier is type-only: erased at runtime, so requireActual-ing
-// this module inside a jest.mock factory never loads anything extra mid-mock.
 import { DONE, type DayDownloadService } from "./seismic-download-service";
 
 /**
@@ -22,6 +23,7 @@ export function makeFakeDownloadService(days: number[]) {
     nextReadyDay: jest.fn(async () => pending.shift() ?? DONE),
     readDay: jest.fn(async (): Promise<ArrayBuffer | null> => new ArrayBuffer(8)),
     bytesForDay: jest.fn((_day: number) => 0),
+    usedEarlierFile: jest.fn((_day: number) => false),
     cancel: jest.fn(),
     erroredDays: [] as number[],
     emptyDays: [] as number[],
@@ -40,6 +42,19 @@ export function makeFakeModelRunner() {
 }
 
 export type FakeModelRunner = ReturnType<typeof makeFakeModelRunner>;
+
+/**
+ * Envelope tiles as listEnvelopeTiles returns them, all uploaded at one time: by default one
+ * late enough to count as settled data for any day whose data has settled by now. The default
+ * follows the real clock once that passes SETTLED_DAY_FILES_START_SEC.
+ */
+export function makeTileUploads(
+  indices: Iterable<number> = [], uploadedAtSec = Math.max(Date.now() / 1000, SETTLED_DAY_FILES_START_SEC)
+) {
+  const tiles: EnvelopeTileUploads = new Map();
+  for (const index of indices) tiles.set(index, uploadedAtSec);
+  return tiles;
+}
 
 /**
  * Module mock for seismic-event-service. jest.mock factories cannot close over

@@ -2,7 +2,8 @@
  * Seismic event database: pure constants, index math, Firestore path builders,
  * and coverage-bitmap helpers.
  */
-import { dayIndex, SECONDS_PER_DAY } from "../seismic-day";
+import { provisionalResultStands } from "../raw-data-settle";
+import { dayIndex, dayRange, SECONDS_PER_DAY } from "../seismic-day";
 import { SeismicEvent } from "./seismic-model-types";
 import { DayCoverageState, DaySpan, StationData, TimeRange } from "../seismic-types";
 import { encodeLocation, getStationPrefix } from "../station-addressing";
@@ -42,14 +43,20 @@ export function modelPath(stationData: StationData, model: string): string {
     `/channels/${stationData.channel}/models/${model}`;
 }
 
+// Results are kept in one of two places. Those computed from settled data (see isSettledResult)
+// are final and go in `settledCoverage` and `settledEvents`. All others are provisional and go in
+// `coverage` and `events`; a settled result for the same window replaces them.
+
 /** Firestore path to a coverage chunk document. */
-export function coveragePath(stationData: StationData, model: string, chunkIndex: number): string {
-  return `${modelPath(stationData, model)}/coverage/${chunkIndex}`;
+export function coveragePath(
+  stationData: StationData, model: string, chunkIndex: number, settled = false
+): string {
+  return `${modelPath(stationData, model)}/${settled ? "settledCoverage" : "coverage"}/${chunkIndex}`;
 }
 
 /** Firestore path to a model's events collection. */
-export function eventsPath(stationData: StationData, model: string): string {
-  return `${modelPath(stationData, model)}/events`;
+export function eventsPath(stationData: StationData, model: string, settled = false): string {
+  return `${modelPath(stationData, model)}/${settled ? "settledEvents" : "events"}`;
 }
 
 /** Event document ID: windowStart (epoch ms) + eventType. Deduplicates re-detections. */
@@ -83,6 +90,37 @@ export function setWindowBits(bitmap: Uint8Array, windows: number[]): void {
 export function isWindowCovered(bitmap: Uint8Array, window: number): boolean {
   // eslint-disable-next-line no-bitwise
   return (bitmap[Math.floor(window / 8)] & (1 << (window % 8))) !== 0;
+}
+
+/**
+ * Combine the two kinds of coverage into the bitmaps that count at `nowSec`: every settled window,
+ * and each provisional window whose result still stands (see provisionalResultStands). Both maps
+ * are chunkIndex → bitmap. A provisional window left out reads as uncovered, so the next run
+ * processes its day again.
+ */
+export function currentCoverage(
+  provisional: Map<number, Uint8Array>, settled: Map<number, Uint8Array>, nowSec: number
+): Map<number, Uint8Array> {
+  const current = new Map<number, Uint8Array>();
+  settled.forEach((bitmap, chunk) => current.set(chunk, new Uint8Array(bitmap)));
+  provisional.forEach((bitmap, chunk) => {
+    const standing: number[] = [];
+    const chunkStart = getChunkStart(chunk);
+    for (let w = 0; w < WINDOWS_PER_CHUNK; w++) {
+      if (!isWindowCovered(bitmap, w)) continue;
+      const dayEnd = dayRange(dayIndex(chunkStart + w * WINDOW_DURATION_S)).end;
+      if (provisionalResultStands(dayEnd, nowSec)) standing.push(w);
+    }
+    if (!current.has(chunk)) current.set(chunk, new Uint8Array(BYTES_PER_CHUNK));
+    setWindowBits(current.get(chunk)!, standing);
+  });
+  return current;
+}
+
+/** Whether the window containing `timeSec` is covered in `bitmaps` (chunkIndex → bitmap). */
+export function isTimeCovered(bitmaps: Map<number, Uint8Array>, timeSec: number): boolean {
+  const bitmap = bitmaps.get(getChunkIndex(timeSec));
+  return !!bitmap && isWindowCovered(bitmap, getWindowIndex(timeSec));
 }
 
 /**

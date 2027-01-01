@@ -1,3 +1,4 @@
+import { settledResultAt } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { ModelMetadata } from "../../../../shared/seismic/models/seismic-model-types";
@@ -24,6 +25,7 @@ jest.mock("seisplotjs", () => {
 describe("processUncoveredRanges", () => {
   const feb1Sec = Date.UTC(2026, 1, 1) / 1000;
   const feb1Day = feb1Sec / SECONDS_PER_DAY;
+  const feb1SettledSec = settledResultAt(dayRange(feb1Day).end);
   // Three full UTC days: Feb 1–3
   const threeDayRange: TimeRange = { start: feb1Sec, end: feb1Sec + 3 * SECONDS_PER_DAY };
 
@@ -132,11 +134,79 @@ describe("processUncoveredRanges", () => {
 
     expect(onEvents).toHaveBeenCalledWith([evt]);
     expect(writeEvents).toHaveBeenCalledTimes(1);
-    expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt]);
+    expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt], true);
     expect(markCovered).toHaveBeenCalledTimes(1);
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day));
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
     expect((writeEvents as jest.Mock).mock.invocationCallOrder[0])
       .toBeLessThan((markCovered as jest.Mock).mock.invocationCallOrder[0]);
+  });
+
+  describe("settled and provisional results", () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it("saves an unsettled day's events and coverage as provisional, including an empty day's", async () => {
+      // One second before Feb 1's results count as settled; Feb 2 is a day further off.
+      jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec - 1) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      fakeService.emptyDays.push(feb1Day + 1);
+      const runner = makeFakeModelRunner();
+      const evt = makeEvent(Date.UTC(2026, 1, 1, 1));
+      runner.processChunk.mockImplementation(async (_seismogram: any, callbacks: any) => {
+        callbacks.onEvents([evt]);
+        return [];
+      });
+      await processUncoveredRanges({ ...makeOptions(fakeService, runner), uncovered: [threeDayRange] });
+
+      expect(writeEvents).toHaveBeenCalledWith(station, "compact-v1", [evt], false);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), false);
+    });
+
+    it("decides for each day of a run whether its events and coverage are settled", async () => {
+      // Feb 1 has just settled; Feb 2 is a day short of it.
+      jest.spyOn(Date, "now").mockReturnValue(feb1SettledSec * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day, feb1Day + 1]);
+      const runner = makeFakeModelRunner();
+      const evt = makeEvent(Date.UTC(2026, 1, 1, 1));
+      runner.processChunk.mockImplementation(async (_seismogram: any, callbacks: any) => {
+        callbacks.onEvents([evt]);
+        return [];
+      });
+      await processUncoveredRanges({ ...makeOptions(fakeService, runner), uncovered: [threeDayRange] });
+
+      expect((writeEvents as jest.Mock).mock.calls.map(call => call[3])).toEqual([true, false]);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), false);
+    });
+  });
+
+  describe("when a settled day's results may still come from unsettled data", () => {
+    const feb1Range = { start: feb1Sec, end: feb1Sec + SECONDS_PER_DAY };
+
+    afterEach(() => jest.restoreAllMocks());
+
+    it("saves them as provisional if the day's file couldn't be downloaded again", async () => {
+      jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec + SECONDS_PER_DAY) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      fakeService.usedEarlierFile.mockImplementation(day => day === feb1Day);
+      await processUncoveredRanges({ ...makeOptions(fakeService), uncovered: [feb1Range] });
+
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+    });
+
+    it("saves them as provisional if the day settled only after its download started", async () => {
+      const now = jest.spyOn(Date, "now").mockReturnValue((feb1SettledSec - 1) * 1000);
+      const fakeService = makeFakeDownloadService([feb1Day]);
+      // The run takes a day, so the day has settled by the time its results are saved.
+      const ensureRange = fakeService.ensureRange.getMockImplementation()!;
+      fakeService.ensureRange.mockImplementation(params => {
+        ensureRange(params);
+        now.mockReturnValue((feb1SettledSec + SECONDS_PER_DAY) * 1000);
+      });
+      await processUncoveredRanges({ ...makeOptions(fakeService), uncovered: [feb1Range] });
+
+      expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), false);
+    });
   });
 
   it("marks empty days covered without writing events, and skips errored days entirely", async () => {
@@ -152,9 +222,9 @@ describe("processUncoveredRanges", () => {
 
     expect(writeEvents).not.toHaveBeenCalled();
     expect(markCovered).toHaveBeenCalledTimes(2);
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day));
-    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1));
-    expect(markCovered).not.toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 2));
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day), true);
+    expect(markCovered).toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 1), true);
+    expect(markCovered).not.toHaveBeenCalledWith(station, "compact-v1", dayRange(feb1Day + 2), expect.anything());
     expect(result).toEqual({ processed: 1, skipped: 2, total: 3 });
   });
 
@@ -356,7 +426,7 @@ describe("processUncoveredRanges", () => {
 
       expect(runner.processChunk).toHaveBeenCalledTimes(1);
       expect(markCovered).toHaveBeenCalledTimes(1);
-      expect(markCovered).toHaveBeenCalledWith(station, metadata.id, dayRange(feb1Day));
+      expect(markCovered).toHaveBeenCalledWith(station, metadata.id, dayRange(feb1Day), true);
       expect(cancelledOnAbort).toBe(true);
       expect(runner.dispose).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ processed: 1, skipped: 0, total: 3 });

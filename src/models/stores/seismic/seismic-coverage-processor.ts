@@ -1,5 +1,6 @@
 import { miniseed } from "seisplotjs";
 import { uncoveredDaySpans } from "../../../../shared/seismic/models/event-database";
+import { isSettledResult } from "../../../../shared/seismic/raw-data-settle";
 import { dayRange, SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
 import { SeismicModelRunner } from "../../../../shared/seismic/models/seismic-model-runner";
 import { ModelMetadata, SeismicEvent } from "../../../../shared/seismic/models/seismic-model-types";
@@ -43,13 +44,15 @@ export interface ProcessCoverageOptions {
  * fail the local run. Events are written before coverage is marked, so a failed
  * event write can't be hidden behind an already-covered day (see markCovered's
  * ordering contract). Returns true iff the day's results were fully persisted.
+ * Results that aren't `settled` are saved as provisional: classmates get them without processing
+ * the day themselves, and the day is processed again once its data has settled.
  */
 async function saveDayResults(
-  station: StationData, modelId: string, day: number, events: SeismicEvent[]
+  station: StationData, modelId: string, day: number, events: SeismicEvent[], settled: boolean
 ): Promise<boolean> {
   try {
-    if (events.length) await writeEvents(station, modelId, events);
-    await markCovered(station, modelId, dayRange(day));
+    if (events.length) await writeEvents(station, modelId, events, settled);
+    await markCovered(station, modelId, dayRange(day), settled);
     return true;
   } catch (err) {
     console.warn("Failed to save seismic events/coverage:", err);
@@ -101,6 +104,12 @@ export async function processUncoveredRanges(options: ProcessCoverageOptions):
       if (signal?.aborted) break;
       // ensureRange resets the service, so each span is fully drained (unless aborted) before
       // the next starts.
+      // A day's results are final only if its data had settled when this download chose which
+      // saved files to use, however long the run then takes, and its file isn't one the download
+      // failed to replace.
+      const downloadStartedAtSec = Date.now() / 1000;
+      const isSettled = (day: number) =>
+        isSettledResult(dayRange(day).end, downloadStartedAtSec) && !downloadService.usedEarlierFile(day);
       // endSec is inclusive: the day containing it is downloaded (matches the downloader's daysInRange).
       downloadService.ensureRange({
         ...stationData, startSec: span.startDay * SECONDS_PER_DAY, endSec: span.endDay * SECONDS_PER_DAY, proxy
@@ -132,16 +141,17 @@ export async function processUncoveredRanges(options: ProcessCoverageOptions):
           DETECTION_THRESHOLD,
         );
 
-        if (await saveDayResults(stationData, modelId, day, dayEvents)) onDayCovered?.(day);
+        if (await saveDayResults(stationData, modelId, day, dayEvents, isSettled(day))) onDayCovered?.(day);
 
         processed++;
         updateProgress();
       }
 
-      // A day with no data is still processed — mark it covered so nobody re-checks it.
+      // A day with no data is still processed — mark it covered so nobody re-checks it
+      // (until it settles, if it hasn't: its data may just be late).
       // Errored days are NOT marked covered, so a later run retries them.
       for (const day of downloadService.emptyDays) {
-        if (await saveDayResults(stationData, modelId, day, [])) onDayCovered?.(day);
+        if (await saveDayResults(stationData, modelId, day, [], isSettled(day))) onDayCovered?.(day);
       }
       // Count this span's errored/empty days via the live service arrays first, then fold
       // them into skippedDays so they survive the next span's ensureRange reset.

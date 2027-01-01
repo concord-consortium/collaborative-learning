@@ -1,6 +1,8 @@
 import { makeAutoObservable, runInAction } from "mobx";
 import { FINEST_LEVEL } from "../../shared/seismic/envelopes/envelope-config";
-import { classifyEnvelopeDayCoverage, listEnvelopeTileIndices } from "../../shared/seismic/envelopes/envelope-coverage";
+import {
+  classifyEnvelopeDayCoverage, EnvelopeTileUploads, listEnvelopeTiles
+} from "../../shared/seismic/envelopes/envelope-coverage";
 import { classifyDayCoverage } from "../../shared/seismic/models/event-database";
 import { fetchModelMetadata, ModelListEntry } from "../../shared/seismic/models/model-metadata";
 import { createOpfsCache, SeismicCache } from "../../shared/seismic/opfs-seismic-cache";
@@ -63,11 +65,11 @@ export interface SeismicAdminDeps {
     station: StationConfig, startSec: number, endSec: number, onProgress?: DownloadProgress
   ) => Promise<void>;
   eventService?: {
-    getUncoveredRanges: (s: StationData, model: string, range: TimeRange) => Promise<TimeRange[]>;
-    loadEvents: (s: StationData, model: string, range: TimeRange) => Promise<SeismicEvent[]>;
+    getUncoveredRanges: (s: StationData, model: string, range: TimeRange, nowSec?: number) => Promise<TimeRange[]>;
+    loadEvents: (s: StationData, model: string, range: TimeRange, nowSec?: number) => Promise<SeismicEvent[]>;
   };
   processCoverage?: (options: ProcessCoverageOptions) => Promise<{ processed: number; skipped: number; total: number }>;
-  listEnvelopeTiles?: (s: StationData) => Promise<Set<number>>;
+  listEnvelopeTiles?: (s: StationData) => Promise<EnvelopeTileUploads>;
   processEnvelopes?: typeof processEnvelopeCoverage;
   envelopeUploader?: EnvelopeUploader;
 }
@@ -81,10 +83,10 @@ export interface CoverageStats {
   eventCount?: number;
 }
 
-/** One station's envelope coverage: the L2 tile indices listed from S3. */
+/** One station's envelope coverage: the L2 tiles listed from S3. */
 export interface EnvelopeCoverageStats {
   state: CoverageLoadState;
-  tileIndices?: Set<number>;
+  tiles?: EnvelopeTileUploads;
 }
 
 export interface ModelStats {
@@ -285,8 +287,10 @@ export class SeismicAdminStore {
     }
     try {
       const svc = this.deps.eventService ?? { getUncoveredRanges, loadEvents };
-      const gaps = await svc.getUncoveredRanges(station, metadata.id, range);
-      const events = await svc.loadEvents(station, metadata.id, range);
+      // One time for both, so they agree on which days' provisional results still stand.
+      const nowSec = Date.now() / 1000;
+      const gaps = await svc.getUncoveredRanges(station, metadata.id, range, nowSec);
+      const events = await svc.loadEvents(station, metadata.id, range, nowSec);
       runInAction(() => this.modelCoverage.set(key, {
         state: "loaded",
         dayStates: classifyDayCoverage(gaps, range),
@@ -304,9 +308,9 @@ export class SeismicAdminStore {
     const key = getStationChannelPrefix(station);
     runInAction(() => this.envelopeCoverage.set(key, { state: "pending" }));
     try {
-      const list = this.deps.listEnvelopeTiles ?? listEnvelopeTileIndices;
-      const tileIndices = await list(station);
-      runInAction(() => this.envelopeCoverage.set(key, { state: "loaded", tileIndices }));
+      const list = this.deps.listEnvelopeTiles ?? listEnvelopeTiles;
+      const tiles = await list(station);
+      runInAction(() => this.envelopeCoverage.set(key, { state: "loaded", tiles }));
     } catch (err) {
       console.warn("Failed to list envelope tiles:", err);
       runInAction(() => this.envelopeCoverage.set(key, { state: "error" }));
@@ -400,8 +404,8 @@ export class SeismicAdminStore {
   envelopeDayStates(stationKey: string): Map<number, DayCoverageState> | undefined {
     const stats = this.envelopeCoverage.get(stationKey);
     const range = this.rangeSec;
-    if (stats?.state !== "loaded" || !stats.tileIndices || !range) return;
-    return classifyEnvelopeDayCoverage(stats.tileIndices, range);
+    if (stats?.state !== "loaded" || !stats.tiles || !range) return;
+    return classifyEnvelopeDayCoverage(stats.tiles, range);
   }
 
   /** Envelope coverage stats for one station, or all selected stations when stationKey is absent. */
@@ -668,8 +672,8 @@ export class SeismicAdminStore {
    *  post-upload reload reconciles. */
   markTileUploaded(stationKey: string, tileIndex: number) {
     const stats = this.envelopeCoverage.get(stationKey);
-    if (stats?.state !== "loaded" || !stats.tileIndices) return;
-    stats.tileIndices.add(tileIndex);
+    if (stats?.state !== "loaded" || !stats.tiles) return;
+    stats.tiles.set(tileIndex, Date.now() / 1000);
   }
 
   /** Fold a freshly-downloaded day into a station's stats so its timeline fills in live. */

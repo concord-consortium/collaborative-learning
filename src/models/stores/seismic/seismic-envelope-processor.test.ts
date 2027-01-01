@@ -2,12 +2,13 @@ import { quantize } from "../../../../shared/seismic/envelopes/envelope-codec";
 import {
   AMPLITUDE_RANGES, FINEST_LEVEL, LEVEL_SPACINGS, NO_DATA_SENTINEL, POINTS_PER_TILE
 } from "../../../../shared/seismic/envelopes/envelope-config";
-import { SECONDS_PER_DAY } from "../../../../shared/seismic/seismic-day";
+import { settledResultAt } from "../../../../shared/seismic/raw-data-settle";
+import { dayIndex, dayRange, SECONDS_PER_DAY, utcDay } from "../../../../shared/seismic/seismic-day";
 import { ChannelMetadata, EnvelopeTileData, RawSegment, StationData, TimeRange }
   from "../../../../shared/seismic/seismic-types";
 import { getPointIndexInTile, getTileDuration, getTileIndex, getTileIndicesForViewport }
   from "../../../../shared/seismic/envelopes/tile-addressing";
-import { makeFakeDownloadService } from "./seismic-coverage-test-fakes";
+import { makeFakeDownloadService, makeTileUploads } from "./seismic-coverage-test-fakes";
 import { processEnvelopeCoverage } from "./seismic-envelope-processor";
 
 describe("processEnvelopeCoverage", () => {
@@ -51,7 +52,7 @@ describe("processEnvelopeCoverage", () => {
       stationData: station,
       range: oneDayRange,
       uploadTile: jest.fn(async (level: number, tileIndex: number, tile: EnvelopeTileData) => {}),
-      listTiles: jest.fn(async () => new Set<number>()),
+      listTiles: jest.fn(async () => makeTileUploads()),
       fetchMetadata: jest.fn(async () => makeMetadata()),
       downloadService: makeFakeDownloadService([day]),
       parseDay: jest.fn((): RawSegment[] => []),
@@ -60,7 +61,7 @@ describe("processEnvelopeCoverage", () => {
 
   it("does nothing when the range is fully covered", async () => {
     const options = makeOptions();
-    const covered = new Set(getTileIndicesForViewport(oneDayRange.start, oneDayRange.end, FINEST_LEVEL));
+    const covered = makeTileUploads(getTileIndicesForViewport(oneDayRange.start, oneDayRange.end, FINEST_LEVEL));
     options.listTiles.mockResolvedValue(covered);
     const onProgress = jest.fn();
 
@@ -71,6 +72,111 @@ describe("processEnvelopeCoverage", () => {
     expect(options.downloadService.ensureRange).not.toHaveBeenCalled();
     expect(options.uploadTile).not.toHaveBeenCalled();
     expect(onProgress).toHaveBeenCalledWith(0, 0);
+  });
+
+  it("processes a day again when its tiles were uploaded before its data settled", async () => {
+    // A day late enough that its tiles' upload times are trusted (see SETTLED_DAY_FILES_START_SEC).
+    const recentDay = dayIndex(utcDay(2027, 3, 1));
+    const recentRange = dayRange(recentDay);
+    const options = makeOptions();
+    options.downloadService = makeFakeDownloadService([recentDay]);
+    options.listTiles.mockResolvedValue(makeTileUploads(
+      getTileIndicesForViewport(recentRange.start, recentRange.end, FINEST_LEVEL),
+      recentRange.end + SECONDS_PER_DAY));
+
+    const now = jest.spyOn(Date, "now").mockReturnValue(settledResultAt(recentRange.end) * 1000);
+    try {
+      const result = await processEnvelopeCoverage({ ...options, range: recentRange });
+      expect(result).toMatchObject({ processedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("uploads nothing for a settled day whose file couldn't be downloaded again", async () => {
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([day]);
+    downloadService.usedEarlierFile.mockReturnValue(true);
+    options.downloadService = downloadService;
+
+    const result = await processEnvelopeCoverage(options);
+
+    expect(options.uploadTile).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ processedDays: 0, skippedDays: 1, totalDays: 1 });
+  });
+
+  it("uploads nothing for a day that settles between the start of its download and its upload", async () => {
+    const recentDay = dayIndex(utcDay(2027, 3, 1));
+    const settledAt = settledResultAt(dayRange(recentDay).end);
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([recentDay]);
+    // The day's file may be an unsettled one still within its reuse time when the download starts.
+    const now = jest.spyOn(Date, "now").mockReturnValue((settledAt - 1) * 1000);
+    const ensureRange = downloadService.ensureRange.getMockImplementation()!;
+    downloadService.ensureRange.mockImplementation(params => {
+      ensureRange(params);
+      now.mockReturnValue(settledAt * 1000);
+    });
+    try {
+      const result = await processEnvelopeCoverage({ ...options, downloadService, range: dayRange(recentDay) });
+      expect(options.uploadTile).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ processedDays: 0, skippedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("uploads an unsettled day's tiles even from a file that couldn't be downloaded again", async () => {
+    const recentDay = dayIndex(Date.now() / 1000) - 2;
+    const options = makeOptions();
+    const downloadService = makeFakeDownloadService([recentDay]);
+    downloadService.usedEarlierFile.mockReturnValue(true);
+    options.downloadService = downloadService;
+
+    const result = await processEnvelopeCoverage({ ...options, range: dayRange(recentDay) });
+
+    expect(result).toMatchObject({ processedDays: 1, skippedDays: 0, totalDays: 1 });
+  });
+
+  it("stops uploading a day's tiles if the day settles partway through", async () => {
+    // A day index divisible by 35, so the day starts on an L2 tile boundary.
+    const recentDay = 35 * Math.ceil(dayIndex(utcDay(2027, 3, 1)) / 35);
+    const recentRange = dayRange(recentDay);
+    const settledAt = settledResultAt(recentRange.end);
+    const options = makeOptions();
+    const l2TileDuration = getTileDuration(FINEST_LEVEL);
+    options.parseDay.mockReturnValue([
+      constantSegment(recentRange.start, [0.01]), constantSegment(recentRange.start + l2TileDuration, [0.02]),
+    ]);
+    // An hour before the day settles when the run starts; settled once the first tile is up.
+    const now = jest.spyOn(Date, "now").mockReturnValue((settledAt - 3600) * 1000);
+    options.uploadTile.mockImplementation(async () => { now.mockReturnValue(settledAt * 1000); });
+    try {
+      const result = await processEnvelopeCoverage({
+        ...options, downloadService: makeFakeDownloadService([recentDay]), range: recentRange,
+      });
+      expect(options.uploadTile).toHaveBeenCalledTimes(1);
+      expect(result).toMatchObject({ uploadedTiles: 1, processedDays: 0, skippedDays: 1, totalDays: 1 });
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("uploads the tiles a day shares with its neighbors before the ones wholly inside it", async () => {
+    const options = makeOptions();
+    const l2TileDuration = getTileDuration(FINEST_LEVEL);
+    // The day's first L2 tile is inside it; its third runs past midnight into the next day.
+    options.parseDay.mockReturnValue([
+      constantSegment(dayStart, [0.01]), constantSegment(dayStart + 2 * l2TileDuration, [0.02]),
+    ]);
+
+    await processEnvelopeCoverage(options);
+
+    const l2Tile0 = getTileIndex(dayStart, FINEST_LEVEL);
+    const l2Uploads = options.uploadTile.mock.calls.filter(call => call[0] === FINEST_LEVEL).map(call => call[1]);
+    expect(l2Uploads).toEqual([l2Tile0 + 2, l2Tile0]);
+    // The coarser tiles span several days, so they are never the last.
+    expect(options.uploadTile.mock.calls.at(-1)!.slice(0, 2)).toEqual([FINEST_LEVEL, l2Tile0]);
   });
 
   it("processes a missing day and uploads its tiles with correct contents", async () => {
@@ -225,7 +331,7 @@ describe("processEnvelopeCoverage", () => {
     const options = makeOptions();
     const threeDayRange: TimeRange = { start: dayStart, end: dayStart + 3 * SECONDS_PER_DAY };
     // Middle day fully covered; days 1 and 3 remain missing, forming two one-day spans.
-    const covered = new Set(getTileIndicesForViewport(
+    const covered = makeTileUploads(getTileIndicesForViewport(
       dayStart + SECONDS_PER_DAY, dayStart + 2 * SECONDS_PER_DAY, FINEST_LEVEL));
     options.listTiles.mockResolvedValue(covered);
 

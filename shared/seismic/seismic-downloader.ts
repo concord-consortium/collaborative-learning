@@ -28,7 +28,9 @@ export type DownloadRunner = (
 ) => void;
 
 // `bytes` is the size of the chunk just written; absent when the day's saved file is used.
-export type DownloadEvent = { type: "dayWritten"; day: number; bytes?: number }
+// `earlierFile` marks a saved file that was due to be downloaded again and is used only because
+// that failed: its data may be incomplete however old the day is.
+export type DownloadEvent = { type: "dayWritten"; day: number; bytes?: number; earlierFile?: boolean }
   | { type: "dayEmpty"; day: number }
   | { type: "dayError"; day: number; error: string }
   | { type: "progress"; completed: number; total: number }
@@ -120,7 +122,7 @@ export async function downloadRange(
       console.warn(`Couldn't download day ${day} of raw seismic data again (${problem}), ` +
         "so using the copy saved earlier");
       completed++;
-      onEvent({ type: "dayWritten", day });
+      onEvent({ type: "dayWritten", day, earlierFile: true });
       emitProgress();
     };
 
